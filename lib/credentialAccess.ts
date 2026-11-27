@@ -14,18 +14,28 @@
 //     + isM0Grant(rank·구글 이메일·auth_level).
 //   * driver_id 가 없는 세션(명부에 없는 이름)은 열람자 지정 대상이 될 수 없어
 //     비M0 라면 아무 항목도 보이지 않습니다 — 의도된 동작입니다.
+//   * 분류 제한(2026-11): '금융·결제'·'시스템·전산'(과도기 옛 '은행' 포함)은
+//     M0(관장·부장·master) 또는 회계 직무(employee_roles 'accounting') 보유자만
+//     목록·열람·복사·등록·수정할 수 있습니다. 항목별 열람자 지정과 **둘 다**
+//     통과해야 보입니다(canViewRestricted).
 //   * 서버 전용 모듈("use server" 아님) — 서버 액션·페이지가 import 합니다.
 // =====================================================================
 
 import { getSession, getGoogleSession } from "@/app/actions";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isM0Grant } from "@/lib/authLevels";
+import { hasRole } from "@/lib/employeeRolesServer";
+
+// 제한 분류를 볼 수 있는 직무.
+export const CREDENTIAL_RESTRICTED_ROLE_KEY = "accounting";
 
 export type CredentialAccess = {
   name: string;
   driverId: string | null;
   // M0 = 전 항목 열람 + 등록·수정·삭제·열람자 지정.
   isM0: boolean;
+  // 제한 분류(금융·결제·시스템·전산) 열람 가능 — M0 ∥ 회계 직무.
+  canViewRestricted: boolean;
 };
 
 const WHAT = "비밀번호 관리";
@@ -56,11 +66,12 @@ export async function resolveCredentialAccess(): Promise<CredentialAccess | null
       (prof as { auth_level?: string | null } | null)?.auth_level ?? null;
   }
 
-  return {
-    name: me.name.trim(),
-    driverId,
-    isM0: isM0Grant({ rank: row?.rank ?? null, email: g?.email, authLevel }),
-  };
+  const isM0 = isM0Grant({ rank: row?.rank ?? null, email: g?.email, authLevel });
+  const canViewRestricted =
+    isM0 ||
+    (!!driverId && (await hasRole(driverId, CREDENTIAL_RESTRICTED_ROLE_KEY)));
+
+  return { name: me.name.trim(), driverId, isM0, canViewRestricted };
 }
 
 // 액션용 — 미로그인이면 throw.

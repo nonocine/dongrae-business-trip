@@ -10,13 +10,21 @@
 //     열람자가 됩니다). 수정은 M0 또는 등록자 본인(행의 canEdit). 삭제·열람자
 //     지정은 M0 만(canManage). 이 값들은 모두 표시용이고, 실제 차단은 서버 액션이
 //     다시 확인합니다.
+//   * 분류(2026-11 개편, 9개): 탭은 주소 ?cat=<키>(useUrlTab). 금융·결제·
+//     시스템·전산은 canViewRestricted(M0 ∥ 회계 직무)에게만 탭·선택지가 보입니다
+//     (목록 자체도 서버에서 걸러져 옵니다). 검색은 탭과 무관하게 내가 볼 수 있는
+//     전체 분류를 대상으로 합니다.
 //   * 반응형: 폰은 카드형(쌓임), sm 이상에서 표처럼 한 줄 배치.
 // =====================================================================
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useUrlTab } from "@/app/components/UrlTabs";
+import Tabs from "@/app/components/Tabs";
 import {
   CREDENTIAL_CATEGORIES,
   CREDENTIAL_CATEGORY_BADGE,
+  CREDENTIAL_CATEGORY_KEYS,
+  RESTRICTED_CREDENTIAL_CATEGORIES,
   CREDENTIAL_MASK,
   type CredentialCategory,
   type CredentialRow,
@@ -46,11 +54,12 @@ import {
 // 열어 둔 비밀번호를 자동으로 가리는 시간(ms).
 const AUTO_HIDE_MS = 60_000;
 
-type Filter = "all" | CredentialCategory;
-const FILTERS: { key: Filter; label: string }[] = [
-  { key: "all", label: "전체" },
-  ...CREDENTIAL_CATEGORIES.map((c) => ({ key: c as Filter, label: c })),
-];
+// 탭 키(주소 ?cat=) ↔ 분류.
+const CATEGORY_BY_KEY = new Map<string, CredentialCategory>(
+  CREDENTIAL_CATEGORIES.map((c) => [CREDENTIAL_CATEGORY_KEYS[c], c])
+);
+const isRestricted = (c: CredentialCategory) =>
+  RESTRICTED_CREDENTIAL_CATEGORIES.includes(c);
 
 type FormState = {
   id: string | null; // null = 신규
@@ -90,15 +99,33 @@ export default function CredentialsManager({
   initial,
   canManage,
   canCreate,
+  canViewRestricted,
   keyConfigured,
 }: {
   initial: CredentialRow[];
   canManage: boolean; // M0 — 삭제·열람자 지정
   canCreate: boolean; // 로그인 직원(명부 연결) — 등록
+  canViewRestricted: boolean; // 금융·결제·시스템·전산 (M0 ∥ 회계 직무)
   keyConfigured: boolean;
 }) {
   const [rows, setRows] = useState<CredentialRow[]>(initial);
-  const [filter, setFilter] = useState<Filter>("all");
+  // 내가 볼 수 있는 분류(탭·등록 선택지 공통).
+  const myCategories = useMemo(
+    () =>
+      CREDENTIAL_CATEGORIES.filter((c) => canViewRestricted || !isRestricted(c)),
+    [canViewRestricted]
+  );
+  const tabKeys = useMemo(
+    () => ["all", ...myCategories.map((c) => CREDENTIAL_CATEGORY_KEYS[c])],
+    [myCategories]
+  );
+  const { value: tabKey, select: selectTab } = useUrlTab<string>({
+    keys: tabKeys,
+    defaultKey: "all",
+    param: "cat",
+  });
+  const filter: CredentialCategory | "all" =
+    CATEGORY_BY_KEY.get(tabKey) ?? "all";
   const [q, setQ] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -138,8 +165,8 @@ export default function CredentialsManager({
   const shownRows = useMemo(() => {
     const kw = q.trim().toLowerCase();
     return rows.filter((r) => {
-      if (filter !== "all" && r.category !== filter) return false;
-      if (!kw) return true;
+      // 검색어가 있으면 탭과 무관하게 볼 수 있는 전체 분류에서 찾습니다.
+      if (!kw) return filter === "all" || r.category === filter;
       return (
         r.name.toLowerCase().includes(kw) ||
         r.account.toLowerCase().includes(kw) ||
@@ -152,9 +179,9 @@ export default function CredentialsManager({
   const counts = useMemo(() => {
     // 분야가 늘어도 여기를 손댈 일이 없도록 상수에서 만듭니다
     //   (관장 8/25 요청으로 4개 → 7개가 되면서 하드코딩을 걷어냈습니다).
-    const c = { all: rows.length } as Record<Filter, number>;
-    for (const cat of CREDENTIAL_CATEGORIES) c[cat] = 0;
-    for (const r of rows) c[r.category]++;
+    const c: Record<string, number> = { all: rows.length };
+    for (const cat of CREDENTIAL_CATEGORIES) c[CREDENTIAL_CATEGORY_KEYS[cat]] = 0;
+    for (const r of rows) c[CREDENTIAL_CATEGORY_KEYS[r.category]]++;
     return c;
   }, [rows]);
 
@@ -207,7 +234,7 @@ export default function CredentialsManager({
             memo: row.memo,
             viewerIds: row.viewerIds,
           }
-        : emptyForm()
+        : { ...emptyForm(), category: filter === "all" ? "기타" : filter }
     );
     // 열람자 지정은 M0 만 — 그 외에는 명단을 요청하지 않습니다(서버도 거부).
     if (canManage && staff === null) {
@@ -299,30 +326,28 @@ export default function CredentialsManager({
           )}
         </div>
 
+        <Tabs
+          items={[
+            { key: "all", label: "전체", count: counts.all },
+            ...myCategories.map((c) => ({
+              key: CREDENTIAL_CATEGORY_KEYS[c],
+              label: c,
+              count: counts[CREDENTIAL_CATEGORY_KEYS[c]] ?? 0,
+            })),
+          ]}
+          value={tabKey}
+          onChange={selectTab}
+          ariaLabel="비밀번호 분류"
+          idPrefix="cred-cat"
+          className="mb-3"
+        />
+
         <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex flex-wrap gap-1.5">
-            {FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                onClick={() => setFilter(f.key)}
-                className={`min-h-10 rounded-lg border px-3 py-1.5 text-sm sm:min-h-0 font-semibold transition ${
-                  filter === f.key
-                    ? "border-navy bg-navy text-white"
-                    : "border-line bg-card text-ink-body hover:bg-surface"
-                }`}
-              >
-                {f.label}
-                <span
-                  className={`ml-1.5 text-xs font-normal ${
-                    filter === f.key ? "text-white/80" : "text-ink-hint"
-                  }`}
-                >
-                  {counts[f.key]}
-                </span>
-              </button>
-            ))}
-          </div>
+          {q.trim() && filter !== "all" && (
+            <p className="text-xs text-ink-hint">
+              검색은 볼 수 있는 전체 분류에서 찾습니다.
+            </p>
+          )}
           <input
             className={`${inputCls} sm:ml-auto sm:max-w-[240px]`}
             value={q}
@@ -460,6 +485,7 @@ export default function CredentialsManager({
           setForm={setForm}
           staff={staff}
           canManage={canManage}
+          categories={myCategories}
           busy={busy}
           onClose={() => setForm(null)}
           onSubmit={submitForm}
@@ -508,6 +534,7 @@ function FormModal({
   setForm,
   staff,
   canManage,
+  categories,
   busy,
   onClose,
   onSubmit,
@@ -516,6 +543,7 @@ function FormModal({
   setForm: (f: FormState) => void;
   staff: CredentialStaff[] | null;
   canManage: boolean; // 열람자 지정(M0)만 체크박스 목록을 봅니다
+  categories: readonly CredentialCategory[]; // 고를 수 있는 분류(권한 반영)
   busy: boolean;
   onClose: () => void;
   onSubmit: () => void;
@@ -568,9 +596,9 @@ function FormModal({
                 set("category", e.target.value as CredentialCategory)
               }
             >
-              {CREDENTIAL_CATEGORIES.map((c) => (
+              {categories.map((c) => (
                 <option key={c} value={c}>
-                  {c}
+                  {isRestricted(c) ? `${c} (관장·부장·회계만)` : c}
                 </option>
               ))}
             </select>

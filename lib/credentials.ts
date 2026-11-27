@@ -7,21 +7,55 @@
 //     열람 액션(revealCredential)만 반환합니다.
 // =====================================================================
 
-// 분야 — 등록 폼 드롭다운·목록 탭이 모두 이 배열에서 파생됩니다(순서 그대로).
-//   관장 8/25 요청으로 앱·SNS·프로그램을 더해 7개가 되었습니다. 기존에 "기타"로
-//   등록된 항목은 자동으로 옮기지 않습니다 — 화면에서 수정해 옮기면 됩니다.
+// 분류 — 등록 폼 드롭다운·목록 탭이 모두 이 배열에서 파생됩니다(순서 그대로).
+//   2026-11 개편: 옛 7개(메일·앱·SNS·프로그램·구매·은행·기타) → 아래 9개.
+//   * 저장 방식: shared_credentials.category 는 **자유 text 컬럼**(check 제약·별도
+//     표 없음, 기본값 '기타')입니다. 목록은 이 코드 상수로만 관리합니다.
+//   * 옛 값이 남은 행은 normalize 에서 "기타"로 표시됩니다(이동 전 과도기).
+//     단 옛 "은행" 행은 권한 판정에서 금융·결제와 같이 취급합니다(아래 RESTRICTED_RAW).
 export const CREDENTIAL_CATEGORIES = [
-  "메일",
-  "앱",
-  "SNS",
-  "프로그램",
-  "구매",
-  "은행",
+  "공공·행정 시스템",
+  "인증서",
+  "메일·계정",
+  "문자 발송",
+  "홍보·SNS",
+  "업무 도구·구독",
+  "금융·결제",
+  "시스템·전산",
   "기타",
 ] as const;
 export type CredentialCategory = (typeof CREDENTIAL_CATEGORIES)[number];
 
-// 자유 text 컬럼 값 → 알려진 카테고리(모르면 "기타").
+// 주소(?cat=)에 쓰는 탭 키 — 한글 대신 짧은 영문.
+export const CREDENTIAL_CATEGORY_KEYS: Record<CredentialCategory, string> = {
+  "공공·행정 시스템": "public",
+  인증서: "cert",
+  "메일·계정": "mail",
+  "문자 발송": "sms",
+  "홍보·SNS": "sns",
+  "업무 도구·구독": "tools",
+  "금융·결제": "finance",
+  "시스템·전산": "system",
+  기타: "etc",
+};
+
+// 열람 제한 분류 — 관장·부장(M0)·master·회계 직무(accounting)만 볼 수 있습니다.
+//   (항목별 열람자 지정과 **둘 다** 통과해야 보입니다. M0 는 원래 전 항목.)
+export const RESTRICTED_CREDENTIAL_CATEGORIES: readonly CredentialCategory[] = [
+  "금융·결제",
+  "시스템·전산",
+];
+// DB 원값 기준 제한 목록 — 과도기의 옛 "은행" 행도 막습니다(서버 쿼리 필터용).
+export const RESTRICTED_CATEGORY_RAW: readonly string[] = [
+  ...RESTRICTED_CREDENTIAL_CATEGORIES,
+  "은행",
+];
+export function isRestrictedCategoryRaw(v: unknown): boolean {
+  const s = typeof v === "string" ? v.trim() : "";
+  return RESTRICTED_CATEGORY_RAW.includes(s);
+}
+
+// 자유 text 컬럼 값 → 알려진 카테고리(모르면·옛 값이면 "기타").
 export function normalizeCredentialCategory(v: unknown): CredentialCategory {
   const s = typeof v === "string" ? v.trim() : "";
   return (CREDENTIAL_CATEGORIES as readonly string[]).includes(s)
@@ -30,12 +64,14 @@ export function normalizeCredentialCategory(v: unknown): CredentialCategory {
 }
 
 export const CREDENTIAL_CATEGORY_BADGE: Record<CredentialCategory, string> = {
-  메일: "bg-navy-soft text-navy",
-  앱: "bg-brand-blue-soft text-brand-blue",
-  SNS: "bg-violet-100 text-violet-700",
-  프로그램: "bg-brand-yellow/25 text-amber-800",
-  구매: "bg-success-soft text-success",
-  은행: "bg-warning-soft text-warning",
+  "공공·행정 시스템": "bg-navy-soft text-navy",
+  인증서: "bg-brand-yellow/25 text-amber-800",
+  "메일·계정": "bg-brand-blue-soft text-brand-blue",
+  "문자 발송": "bg-success-soft text-success",
+  "홍보·SNS": "bg-violet-100 text-violet-700",
+  "업무 도구·구독": "bg-surface text-ink-body",
+  "금융·결제": "bg-warning-soft text-warning",
+  "시스템·전산": "bg-stamp-soft text-stamp",
   기타: "bg-surface text-ink-muted",
 };
 

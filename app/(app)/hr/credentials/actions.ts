@@ -17,6 +17,9 @@
 //     - 등록 = 로그인 직원 누구나. 등록자는 자동으로 그 항목의 열람자가 됩니다.
 //     - 수정 = M0 또는 등록자 본인(created_by_driver_id 일치).
 //     - 삭제·열람자 지정 = M0 만. 비M0 가 보낸 viewerIds 는 서버에서 무시합니다.
+//   * 분류 제한(2026-11): 금융·결제·시스템·전산(+과도기 옛 '은행')은
+//     canViewRestricted(M0 ∥ 회계 직무)만 목록·열람(복사)·등록·수정. 열람자 지정과
+//     둘 다 통과해야 보입니다. 권한 없는 사람에게는 존재 자체를 숨깁니다.
 //   * shared_credentials·credential_viewers 는 RLS on(정책 0개) → service_role
 //     경유만 가능합니다.
 //   * 열람자는 credential_id FK on delete cascade — 항목을 지우면 함께 지워집니다.
@@ -35,6 +38,7 @@ import {
   isCredentialKeyConfigured,
 } from "@/lib/credentialCrypto";
 import {
+  isRestrictedCategoryRaw,
   normalizeCredentialCategory,
   type CredentialRow,
   type CredentialStaff,
@@ -113,7 +117,10 @@ export async function listCredentials(): Promise<CredentialRow[]> {
 
   const { data, error } = await q;
   if (error) throw new Error(error.message);
-  const rows = (data ?? []) as Record<string, unknown>[];
+  // 제한 분류는 권한 없는 사람에게 내려보내지 않습니다(탭·검색 모두에서 숨김).
+  const rows = ((data ?? []) as Record<string, unknown>[]).filter(
+    (r) => ctx.canViewRestricted || !isRestrictedCategoryRaw(r.category)
+  );
   if (rows.length === 0) return [];
 
   // 열람자 명단은 관리 화면(M0)에서만 필요합니다 — 그 외 직원에게 "누가 더 보는지"
@@ -171,11 +178,13 @@ export async function listCredentials(): Promise<CredentialRow[]> {
 export async function getCredentialContext(): Promise<{
   canManage: boolean;
   canCreate: boolean;
+  canViewRestricted: boolean;
   keyConfigured: boolean;
 }> {
   const ctx = await requireCredentialAccess();
   return {
     canManage: ctx.isM0,
+    canViewRestricted: ctx.canViewRestricted,
     canCreate: ctx.isM0 || !!ctx.driverId,
     keyConfigured: isCredentialKeyConfigured(),
   };
@@ -218,11 +227,17 @@ export async function revealCredential(
 
     const { data, error } = await supabaseAdmin
       .from(CRED)
-      .select("password_encrypted")
+      .select("password_encrypted, category")
       .eq("id", target)
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return { ok: false, message: "열람 권한이 없습니다." };
+    // 분류 제한 — 열람자로 지정돼 있어도 권한 없는 분류면 같은 답(존재 숨김).
+    if (
+      !ctx.canViewRestricted &&
+      isRestrictedCategoryRaw((data as { category?: unknown }).category)
+    )
+      return { ok: false, message: "열람 권한이 없습니다." };
 
     const enc = String(
       (data as { password_encrypted?: unknown }).password_encrypted ?? ""
@@ -268,11 +283,15 @@ async function replaceViewers(credentialId: string, viewerIds: string[]) {
 // 공통 입력 검증 — 통과하면 정리된 값, 아니면 안내 문구(문자열).
 //   ⚠️ 비밀번호는 여기서 다루지 않습니다(로그·메시지에 섞일 여지를 없앱니다).
 function validate(
-  input: CredentialInput
+  input: CredentialInput,
+  ctx: { canViewRestricted: boolean }
 ): { name: string; category: string } | string {
   const name = trim(input.name, 120);
   if (!name) return "이름을 입력하세요.";
-  return { name, category: normalizeCredentialCategory(input.category) };
+  const category = normalizeCredentialCategory(input.category);
+  if (!ctx.canViewRestricted && isRestrictedCategoryRaw(category))
+    return "금융·결제, 시스템·전산 분류는 관장·부장·회계 담당만 선택할 수 있습니다.";
+  return { name, category };
 }
 
 // 등록 — 로그인 직원 누구나. 등록자는 자동으로 열람자가 됩니다.
@@ -283,7 +302,7 @@ export async function createCredential(
 ): Promise<ActionResult> {
   try {
     const ctx = await requireCredentialWriter();
-    const checked = validate(input);
+    const checked = validate(input, ctx);
     if (typeof checked === "string") return { ok: false, message: checked };
     const password = String(input.password ?? "");
     if (!password.trim()) return { ok: false, message: "비밀번호를 입력하세요." };
@@ -329,8 +348,20 @@ export async function updateCredential(
     const ctx = await requireCredentialAccess();
     const target = trim(id, 60);
     if (!target) return { ok: false, message: "대상이 없습니다." };
-    const checked = validate(input);
+    const checked = validate(input, ctx);
     if (typeof checked === "string") return { ok: false, message: checked };
+
+    // 지금 제한 분류에 있는 항목은 권한 없는 사람이 고칠 수 없습니다(등록자라도).
+    if (!ctx.canViewRestricted) {
+      const { data: cur, error: curErr } = await supabaseAdmin
+        .from(CRED)
+        .select("category")
+        .eq("id", target)
+        .maybeSingle();
+      if (curErr) throw new Error(curErr.message);
+      if (!cur || isRestrictedCategoryRaw((cur as { category?: unknown }).category))
+        return { ok: false, message: "항목을 찾을 수 없습니다." };
+    }
 
     const fields: Record<string, unknown> = {
       name: checked.name,
@@ -395,13 +426,19 @@ export async function getMyCredentialSummary(): Promise<{
       if (error) throw new Error(error.message);
       return { count: count ?? 0, canManage: true };
     }
-    if (!ctx.driverId) return { count: 0, canManage: false };
-    const { count, error } = await supabaseAdmin
-      .from(VIEWERS)
-      .select("id", { count: "exact", head: true })
-      .eq("driver_id", ctx.driverId);
+    const ids = await visibleIdsFor(ctx);
+    if (!ids || ids.length === 0) return { count: 0, canManage: false };
+    const { data, error } = await supabaseAdmin
+      .from(CRED)
+      .select("category")
+      .in("id", ids);
     if (error) throw new Error(error.message);
-    return { count: count ?? 0, canManage: false };
+    const count = (data ?? []).filter(
+      (r) =>
+        ctx.canViewRestricted ||
+        !isRestrictedCategoryRaw((r as { category?: unknown }).category)
+    ).length;
+    return { count, canManage: false };
   } catch {
     return null;
   }

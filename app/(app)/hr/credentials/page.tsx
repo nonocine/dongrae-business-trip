@@ -56,6 +56,9 @@ export default async function CredentialsPage() {
         // 등록 = 로그인 직원 누구나. 비M0 는 명부 연결(driver_id)이 있어야
         //   본인이 열람자로 들어갈 수 있어 그때만 등록을 엽니다.
         canCreate={access.isM0 || !!access.driverId}
+        // 금융·결제·시스템·전산 — M0 ∥ 회계 직무(탭·분류 선택지 표시용. 목록은
+        //   서버에서 이미 걸러져 내려옵니다).
+        canViewRestricted={access.canViewRestricted}
         keyConfigured={isCredentialKeyConfigured()}
       />
     </div>
