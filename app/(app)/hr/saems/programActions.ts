@@ -456,6 +456,7 @@ export async function copyTerm(input: {
           tuition_tiers: p.tuition_tiers,
           session_minutes: p.session_minutes,
           instructor_mode: p.instructor_mode,
+          monthly_fee_check: p.monthly_fee_check,
           status: "active",
           sort_order: p.sort_order,
           // 복제 프로그램도 자기 스케줄을 갖는다(이후 개별 수정 가능).
@@ -509,6 +510,8 @@ export type ProgramInput = {
   session_fee?: number | null;
   session_minutes?: number | null;
   instructor_mode?: InstructorMode;
+  // 월별 수강료 납부 확인 사용. undefined 면 건드리지 않음.
+  monthly_fee_check?: boolean;
   // 수강료 구간(분배제). undefined 면 건드리지 않음, 빈 배열이면 비움(tuition 하나 = '정상').
   tuition_tiers?: { label: string; fee: number }[] | null;
   // 실제 스케줄 — 저장 시 이 값으로 회차를 생성·재생성한다.
@@ -555,6 +558,9 @@ function progPayload(i: ProgramInput) {
           })(),
         }),
     session_minutes: posInt(i.session_minutes),
+    ...(i.monthly_fee_check === undefined
+      ? {}
+      : { monthly_fee_check: i.monthly_fee_check === true }),
     period_no: num(i.period_no),
     time_start: clean(i.time_start),
     time_end: clean(i.time_end),

@@ -20,6 +20,11 @@ import {
   type GroupMatch,
   type MatchTarget,
 } from "@/lib/saemEnrollment";
+import {
+  isYearMonth,
+  MONTHLY_FEE_TABLE,
+  type MonthlyFeeCheck,
+} from "@/lib/saemMonthlyFee";
 
 const PROG = "saem_programs";
 const ENROLL = "saem_enrollments";
@@ -102,10 +107,11 @@ export type EnrollmentOverviewRow = {
   activeCount: number;
   cancelledCount: number;
   manualCount: number; // 수동 추가(erp_no 없음) 활성 인원
+  monthlyFeeCheck: boolean; // 월별 수강료 납부 확인 사용
 };
 
 const PROG_COLS =
-  "id, name, instructor_id, period_no, time_start, time_end, capacity, sort_order";
+  "id, name, instructor_id, period_no, time_start, time_end, capacity, sort_order, monthly_fee_check";
 
 type ProgRow = {
   id: string;
@@ -116,6 +122,7 @@ type ProgRow = {
   time_end: string | null;
   capacity: number | null;
   sort_order: number | null;
+  monthly_fee_check?: boolean | null;
 };
 
 async function loadTermPrograms(termId: string): Promise<ProgRow[]> {
@@ -197,6 +204,7 @@ export async function listEnrollmentOverview(
       activeCount: st?.active ?? 0,
       cancelledCount: st?.cancelled ?? 0,
       manualCount: st?.manual ?? 0,
+      monthlyFeeCheck: p.monthly_fee_check === true,
     };
   });
 }
@@ -902,6 +910,110 @@ export async function deleteEnrollment(
     await renumberProgram(String((row as { program_id: string }).program_id));
     revalidatePath("/hr/saems/enrollments");
     return { ok: true };
+  } catch (e) {
+    return { ok: false, message: describeError(e) };
+  }
+}
+
+// =====================================================================
+// 월별 수강료 납부 확인 (2026-11 이민정 선생님 요청)
+//   * 수강생 명단 창(listProgramEnrollments)과 같은 권한 — requireSaemAccess.
+//     직원 세션만 통과하므로 강사 앱(동래샘들)에서는 부를 수 없다.
+//   * 프로그램의 monthly_fee_check 가 켜져 있을 때만 읽고 쓴다.
+//   * 체크 = paid true, 해제 = paid false 로 갱신(행은 지우지 않음 — 누가 해제했는지 남김).
+// =====================================================================
+async function assertFeeCheckProgram(programId: string): Promise<string | null> {
+  if (!programId) return "프로그램이 지정되지 않았습니다.";
+  const { data, error } = await supabaseAdmin
+    .from(PROG)
+    .select("id, monthly_fee_check")
+    .eq("id", programId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return "프로그램을 찾을 수 없습니다.";
+  if ((data as { monthly_fee_check?: boolean }).monthly_fee_check !== true)
+    return "이 프로그램은 월별 수강료 납부 확인을 사용하지 않습니다.";
+  return null;
+}
+
+function toFeeCheck(r: Record<string, unknown>): MonthlyFeeCheck {
+  return {
+    enrollment_id: String(r.enrollment_id ?? ""),
+    paid: r.paid === true,
+    checked_by_name: (r.checked_by_name as string | null) ?? null,
+    checked_at: (r.checked_at as string | null) ?? null,
+  };
+}
+
+export async function listMonthlyFeeChecks(input: {
+  programId: string;
+  yearMonth: string;
+}): Promise<
+  { ok: true; checks: MonthlyFeeCheck[] } | { ok: false; message: string }
+> {
+  try {
+    await requireSaemAccess();
+    if (!isYearMonth(input.yearMonth))
+      return { ok: false, message: "월이 올바르지 않습니다." };
+    const bad = await assertFeeCheckProgram(input.programId);
+    if (bad) return { ok: false, message: bad };
+    const { data, error } = await supabaseAdmin
+      .from(MONTHLY_FEE_TABLE)
+      .select("enrollment_id, paid, checked_by_name, checked_at")
+      .eq("program_id", input.programId)
+      .eq("year_month", input.yearMonth);
+    if (error) throw new Error(error.message);
+    return {
+      ok: true,
+      checks: (data ?? []).map((r) => toFeeCheck(r as Record<string, unknown>)),
+    };
+  } catch (e) {
+    return { ok: false, message: describeError(e) };
+  }
+}
+
+export async function setMonthlyFeeCheck(input: {
+  programId: string;
+  enrollmentId: string;
+  yearMonth: string;
+  paid: boolean;
+}): Promise<
+  { ok: true; check: MonthlyFeeCheck } | { ok: false; message: string }
+> {
+  try {
+    const me = await requireSaemAccess();
+    if (!isYearMonth(input.yearMonth))
+      return { ok: false, message: "월이 올바르지 않습니다." };
+    const bad = await assertFeeCheckProgram(input.programId);
+    if (bad) return { ok: false, message: bad };
+    // 수강생이 그 프로그램 소속인지 — 다른 프로그램 수강생 id 로 쓰는 것을 막는다.
+    const { data: en, error: enErr } = await supabaseAdmin
+      .from(ENROLL)
+      .select("id, program_id")
+      .eq("id", input.enrollmentId)
+      .maybeSingle();
+    if (enErr) throw new Error(enErr.message);
+    if (!en || String((en as { program_id: unknown }).program_id) !== input.programId)
+      return { ok: false, message: "수강생을 찾을 수 없습니다. 명단을 새로 고쳐주세요." };
+
+    const { data, error } = await supabaseAdmin
+      .from(MONTHLY_FEE_TABLE)
+      .upsert(
+        {
+          program_id: input.programId,
+          enrollment_id: input.enrollmentId,
+          year_month: input.yearMonth,
+          paid: input.paid === true,
+          checked_by: me.driverId,
+          checked_by_name: me.name,
+          checked_at: new Date().toISOString(),
+        },
+        { onConflict: "enrollment_id,year_month" }
+      )
+      .select("enrollment_id, paid, checked_by_name, checked_at")
+      .single();
+    if (error) throw new Error(error.message);
+    return { ok: true, check: toFeeCheck(data as Record<string, unknown>) };
   } catch (e) {
     return { ok: false, message: describeError(e) };
   }

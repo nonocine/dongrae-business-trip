@@ -160,6 +160,8 @@ export type SaemProgram = {
   // 수강료 구간(분배제) — [{label, fee}]. 비면 tuition 하나를 '정상' 구간으로 본다.
   tuition_tiers: { label: string; fee: number }[] | null;
   session_minutes: number | null; // 1회 수업시간(분) — 계약서 칸
+  // 월별 수강료 납부 확인 사용(2026-11 이민정 선생님 요청) — 직원 수강생 명단 창 전용.
+  monthly_fee_check: boolean;
   // 강사 채용 방식 — hire(채용함)일 때만 강사 지정·계약서. lib/instructorContract 참고.
   instructor_mode: "hire" | "staff" | "volunteer" | "external";
   status: string;
@@ -269,6 +271,7 @@ export function toProgram(r: Record<string, unknown>): SaemProgram {
           .filter((t) => t.label || t.fee)
       : null,
     session_minutes: nOrNull(r.session_minutes),
+    monthly_fee_check: r.monthly_fee_check === true,
     instructor_mode:
       r.instructor_mode === "staff" || r.instructor_mode === "volunteer" || r.instructor_mode === "external"
         ? r.instructor_mode

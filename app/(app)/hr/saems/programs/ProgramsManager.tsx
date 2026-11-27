@@ -1739,6 +1739,7 @@ function ProgramModal({
     tuition_tiers: (program?.tuition_tiers ?? []).map((t) => ({ label: t.label, fee: String(t.fee) })),
     session_minutes: program?.session_minutes != null ? String(program.session_minutes) : "",
     instructor_mode: (program?.instructor_mode ?? "hire") as InstructorMode,
+    monthly_fee_check: program?.monthly_fee_check === true,
   });
   // 강사 미등록 — 이 창에서 바로 등록(기존 강사 등록·초대 기능 그대로).
   const [quick, setQuick] = useState<null | { name: string; phone: string }>(null);
@@ -1806,6 +1807,7 @@ function ProgramModal({
       session_fee: numOrNull(f.session_fee),
       session_minutes: numOrNull(f.session_minutes),
       instructor_mode: f.instructor_mode,
+      monthly_fee_check: f.monthly_fee_check,
       tuition_tiers: f.tuition_tiers.map((t) => ({ label: t.label, fee: Number(t.fee) || 0 })),
       session_start: sc.start || null,
       session_weekdays: sc.weekdays,
@@ -1946,6 +1948,19 @@ function ProgramModal({
         </FieldP>
         <FieldP label="수강료">
           <input type="number" value={f.tuition} onChange={(e) => set({ tuition: e.target.value })} className={inCls} />
+        </FieldP>
+        <FieldP label="수강료 납부 확인" full>
+          <label className="flex items-center gap-2 text-sm text-ink-body">
+            <input
+              type="checkbox"
+              checked={f.monthly_fee_check}
+              onChange={(e) => set({ monthly_fee_check: e.target.checked })}
+            />
+            월별 수강료 납부 확인 사용
+          </label>
+          <p className="mt-1 text-[11px] text-ink-hint">
+            켜면 [수강생] 명단 창에 월별 납부 확인 체크 칸이 생깁니다(직원 화면 전용).
+          </p>
         </FieldP>
         {/* ST-5. 강사료 방식 — 시간당/회당/수익배분 중 쓰는 칸만 보여 준다. */}
         <FieldP label="강사료 방식 *">

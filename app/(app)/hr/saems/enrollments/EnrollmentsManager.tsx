@@ -5,7 +5,7 @@
 //   * 연락처·비상연락처는 직원 화면 전용. 강사 앱에는 내려가지 않는다.
 // =====================================================================
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   listEnrollmentOverview,
   listProgramEnrollments,
@@ -17,6 +17,8 @@ import {
   updateEnrollmentSchool,
   setEnrollmentStatus,
   deleteEnrollment,
+  listMonthlyFeeChecks,
+  setMonthlyFeeCheck,
   type EnrollmentOverviewRow,
   type EnrollmentRow,
   type EnrollmentInput,
@@ -27,6 +29,15 @@ import type { TermOption } from "@/app/(app)/hr/saems/logActions";
 import { TERM_STATUS_LABEL, type TermStatus } from "@/lib/saem";
 import { calcGrade, gradeLabelWithLevel } from "@/lib/schoolGrade";
 import { normalizeSchoolName } from "@/lib/schoolName";
+import {
+  countPaid,
+  feeCheckTitle,
+  kstYearMonth,
+  monthOnlyLabel,
+  shiftYearMonth,
+  yearMonthLabel,
+  type MonthlyFeeCheck,
+} from "@/lib/saemMonthlyFee";
 import {
   cardCls,
   btnPrimary,
@@ -850,7 +861,19 @@ function DetailModal({
   onChanged: () => void | Promise<void>;
 }) {
   const programId = program.programId;
+  const feeOn = program.monthlyFeeCheck;
   const [list, setList] = useState<EnrollmentRow[] | null>(null);
+  // 월별 수강료 납부 확인 — 창을 열면 이번 달(한국 시간).
+  const [feeYm, setFeeYm] = useState<string>(() => kstYearMonth());
+  const [feeChecks, setFeeChecks] = useState<Record<string, MonthlyFeeCheck> | null>(
+    null
+  );
+  const [feeSaving, setFeeSaving] = useState<Set<string>>(new Set());
+  // 저장 응답이 올 때 화면이 아직 같은 달인지 — 클로저 값이 아닌 최신 값으로 본다.
+  const feeYmRef = useRef(feeYm);
+  useEffect(() => {
+    feeYmRef.current = feeYm;
+  }, [feeYm]);
   const [editing, setEditing] = useState<EnrollmentRow | "new" | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pending, start] = useTransition();
@@ -887,6 +910,76 @@ function DetailModal({
       alive = false;
     };
   }, [programId]);
+
+  // 월 기록 읽기 — 월이 바뀌면 다시 읽는다(기록 없으면 전부 빈칸).
+  useEffect(() => {
+    if (!feeOn) return;
+    let alive = true;
+    (async () => {
+      const res = await listMonthlyFeeChecks({ programId, yearMonth: feeYm }).catch(
+        () => ({ ok: false as const, message: "납부 확인 기록을 불러오지 못했습니다." })
+      );
+      if (!alive) return;
+      if (!res.ok) {
+        setFeeChecks({});
+        setMsg({ ok: false, text: res.message });
+        return;
+      }
+      const map: Record<string, MonthlyFeeCheck> = {};
+      for (const c of res.checks) map[c.enrollment_id] = c;
+      setFeeChecks(map);
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [feeOn, programId, feeYm]);
+
+  function moveFeeMonth(n: number) {
+    setFeeChecks(null);
+    setFeeYm((ym) => shiftYearMonth(ym, n));
+  }
+
+  // 체크 즉시 저장 — 저장 중엔 그 칸만 잠그고, 실패하면 원래대로 되돌린다.
+  async function toggleFee(enrollmentId: string, paid: boolean) {
+    const ym = feeYm;
+    const before = feeChecks?.[enrollmentId];
+    setFeeSaving((cur) => new Set(cur).add(enrollmentId));
+    setFeeChecks((cur) =>
+      cur
+        ? {
+            ...cur,
+            [enrollmentId]: {
+              enrollment_id: enrollmentId,
+              paid,
+              checked_by_name: before?.checked_by_name ?? null,
+              checked_at: before?.checked_at ?? null,
+            },
+          }
+        : cur
+    );
+    const res = await setMonthlyFeeCheck({
+      programId,
+      enrollmentId,
+      yearMonth: ym,
+      paid,
+    }).catch(() => ({ ok: false as const, message: "저장하지 못했습니다." }));
+    setFeeSaving((cur) => {
+      const next = new Set(cur);
+      next.delete(enrollmentId);
+      return next;
+    });
+    if (ym !== feeYmRef.current) return; // 그새 다른 달로 넘어감 — 화면은 그 달 기록을 다시 읽는다.
+    setFeeChecks((cur) => {
+      if (!cur) return cur;
+      const next = { ...cur };
+      if (res.ok) next[enrollmentId] = res.check;
+      else if (before) next[enrollmentId] = before;
+      else delete next[enrollmentId];
+      return next;
+    });
+    if (!res.ok)
+      setMsg({ ok: false, text: `수강료 납부 확인을 저장하지 못했습니다 — ${res.message}` });
+  }
 
   async function afterChange(text: string) {
     setEditing(null);
@@ -977,6 +1070,37 @@ function DetailModal({
             추가하세요.
           </p>
         ) : (
+          <>
+          {feeOn && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                aria-label="이전 달"
+                onClick={() => moveFeeMonth(-1)}
+                className="rounded border border-line px-2 py-1 text-xs text-ink-muted hover:bg-surface"
+              >
+                ◀
+              </button>
+              <span className="min-w-[6.5rem] text-center text-sm font-semibold text-ink">
+                {yearMonthLabel(feeYm)}
+              </span>
+              <button
+                type="button"
+                aria-label="다음 달"
+                onClick={() => moveFeeMonth(1)}
+                className="rounded border border-line px-2 py-1 text-xs text-ink-muted hover:bg-surface"
+              >
+                ▶
+              </button>
+              <span className="ml-auto text-sm text-ink-muted">
+                수강료 납부 확인{" "}
+                <b className="tabular-nums text-success">
+                  {feeChecks ? countPaid(active.map((e) => e.id), feeChecks) : "-"}
+                </b>{" "}
+                / {active.length}명
+              </span>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full min-w-[900px] border-collapse">
               <thead>
@@ -990,6 +1114,13 @@ function DetailModal({
                   <th className={thCls}>연락처</th>
                   <th className={thCls}>비상연락처</th>
                   <th className={`${thCls} text-right`}>관리</th>
+                  {feeOn && (
+                    <th
+                      className={`${thCls} sticky right-0 z-10 border-l border-line bg-card text-center`}
+                    >
+                      {monthOnlyLabel(feeYm)} 수강료
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -1106,12 +1237,27 @@ function DetailModal({
                           </button>
                         </div>
                       </td>
+                      {feeOn && (
+                        <FeeCheckCell
+                          check={feeChecks?.[e.id] ?? null}
+                          loading={feeChecks === null}
+                          saving={feeSaving.has(e.id)}
+                          name={e.student_name}
+                          onToggle={(paid) => toggleFee(e.id, paid)}
+                        />
+                      )}
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          {feeOn && (
+            <p className="mt-1.5 text-[11px] text-ink-hint">
+              체크하면 바로 저장 · 체크한 사람과 시간이 함께 기록됨
+            </p>
+          )}
+          </>
         )}
 
         <div className="mt-4 flex justify-end">
@@ -1121,6 +1267,46 @@ function DetailModal({
         </div>
       </div>
     </div>
+  );
+}
+
+// 월별 수강료 칸 — 체크=초록 '납부 확인', 해제=회색 '미확인'. 오른쪽 고정(휴대폰 가로 스크롤).
+function FeeCheckCell({
+  check,
+  loading,
+  saving,
+  name,
+  onToggle,
+}: {
+  check: MonthlyFeeCheck | null;
+  loading: boolean;
+  saving: boolean;
+  name: string;
+  onToggle: (paid: boolean) => void;
+}) {
+  const paid = check?.paid === true;
+  return (
+    <td
+      className={`${tdCls} sticky right-0 z-10 border-l border-line bg-card text-center`}
+      title={loading ? "불러오는 중…" : feeCheckTitle(check)}
+    >
+      <label
+        className={`inline-flex cursor-pointer items-center gap-1.5 text-xs ${
+          saving || loading ? "opacity-50" : ""
+        }`}
+      >
+        <input
+          type="checkbox"
+          checked={paid}
+          disabled={saving || loading}
+          aria-label={`${name} 수강료 납부 확인`}
+          onChange={(ev) => onToggle(ev.target.checked)}
+        />
+        <span className={paid ? "font-semibold text-success" : "text-ink-hint"}>
+          {paid ? "납부 확인" : "미확인"}
+        </span>
+      </label>
+    </td>
   );
 }
 
