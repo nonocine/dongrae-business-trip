@@ -11,7 +11,16 @@ import { readFileSync } from "fs";
 import path from "path";
 import fontkit from "@pdf-lib/fontkit";
 import sharp from "sharp";
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import {
+  decodePDFRawStream,
+  PDFArray,
+  PDFDocument,
+  PDFName,
+  PDFRawStream,
+  rgb,
+  type PDFFont,
+  type PDFPage,
+} from "pdf-lib";
 import { boldFont, fitToFont, fkFont, regularFont } from "@/lib/pdfFont";
 import { BK_ALLERGENS } from "@/lib/bangkaMenuParse";
 
@@ -197,9 +206,9 @@ const MP = {
   kcalTop: [335.4, 423.1, 507.9, 595.5, 677.5],
   weekBottom: [353.1, 440.8, 525.5, 610.3, 694.9],
   dateStrip: 17.6, // 주 칸 맨 위 하늘색 "일" 띠 높이
-  // 결재란 머리 칸(담임·팀장·빈칸) — 가운데 x, 글자 기준선. 원본 "담임" 글자 자리 실측.
-  signHead: { base: 153.1, size: 9.9, centers: [387.35, 441.6, 495.75] },
-  damimCover: { x: 375.6, top: 143.6, w: 23.5, h: 11.6 },
+  // 결재란(결재|담임|팀장|빈칸 표) 자리 — 원본 PDF 좌표(아래 기준 y). 2026-11 정다영 선생님 요청으로 지움.
+  //   x 340.0~520.4, y 656.5~698.2(위 기준 142.8~184.5). 선 두께만큼 여유를 둠.
+  signBox: { x0: 338.5, x1: 528.5, y0: 655.5, y1: 699.5 },
   legendBase: 762.8, // 맨 아래 ※ 안내 3줄 다음 줄
   footnote: { x0: 70.9, x1: 524, top: 780, bottom: 834 }, // ③ 칸에 못 넣은 날의 번호 각주 자리(번호표 아래)
 };
@@ -227,6 +236,84 @@ export function mealPlanWeeks(ym: string): string[] {
   return out;
 }
 
+// ---------------------------------------------------------------------
+// 급식계획 양식의 결재란 제거 — meal-plan.pdf 첫 장 내용(content stream)에서
+//   ① 결재란 칸 안의 글자 묶음("결재"·"담임"·"팀장" — 칸마다 clip 사각형으로 감싸여 있음)
+//   ② 결재란 테두리 선(m … l … S)
+//   만 골라 뺍니다. 제목 칸·작성일자 줄·머리 아래 굵은 가로선(y 648.7)은 그대로 둡니다.
+//   ⚠️ 급식계획 전용입니다. 공결확인서(absence.pdf) 등 다른 서식에는 쓰지 않습니다.
+// ---------------------------------------------------------------------
+type Rect = { x0: number; x1: number; y0: number; y1: number };
+const inRect = (r: Rect, x: number, y: number) => x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
+const NUM = String.raw`(-?[\d.]+)`;
+const CLIP_RE = new RegExp(`^${NUM} ${NUM} m ${NUM} ${NUM} l ${NUM} ${NUM} l ${NUM} ${NUM} l h$`);
+const PATH_PT = new RegExp(`${NUM} ${NUM} [ml]\\b`, "g");
+
+export function stripSignBoxFromContent(content: string, box: Rect = MP.signBox): string {
+  const lines = content.split("\n");
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    if (lines[i].trim() !== "q") {
+      out.push(lines[i]);
+      i++;
+      continue;
+    }
+    // 맨 바깥 q … Q 한 묶음.
+    let depth = 0;
+    let j = i;
+    for (; j < lines.length; j++) {
+      const t = lines[j].trim();
+      if (t === "q") depth++;
+      else if (t === "Q" && --depth === 0) break;
+    }
+    const block = lines.slice(i, j + 1);
+    i = j + 1;
+    const clip = CLIP_RE.exec((block[1] ?? "").trim());
+    if (clip) {
+      const xs = [1, 3, 5, 7].map((k) => Number(clip[k]));
+      const ys = [2, 4, 6, 8].map((k) => Number(clip[k]));
+      // ① clip 사각형이 결재란 안에 통째로 들어가는 묶음 → 통째로 뺌.
+      if (xs.every((x, k) => inRect(box, x, ys[k]))) continue;
+    }
+    // ② 그 밖의 묶음 안에서 결재란 안에만 있는 선(스타일 줄 ~ S)을 뺌.
+    const kept: string[] = [];
+    let seg: string[] = [];
+    for (const ln of block) {
+      const t = ln.trim();
+      // 상태·clip 줄(q/Q·"… W* n")은 선이 아님 — 여기서 끊어 선 묶음에 섞이지 않게.
+      if (t === "q" || t === "Q" || /(^|\s)W\*? n$/.test(t) || t === "n") {
+        kept.push(...seg, ln);
+        seg = [];
+        continue;
+      }
+      seg.push(ln);
+      if (t !== "S") continue;
+      const pts = [...seg.join("\n").matchAll(PATH_PT)].map((m) => [Number(m[1]), Number(m[2])]);
+      const inside = pts.length > 0 && pts.every(([x, y]) => inRect(box, x, y));
+      if (!inside) kept.push(...seg);
+      seg = [];
+    }
+    kept.push(...seg);
+    out.push(...kept);
+  }
+  return out.join("\n");
+}
+
+function removeSignBox(pdf: PDFDocument, page: PDFPage) {
+  const raw = page.node.get(PDFName.of("Contents"));
+  const refs = raw instanceof PDFArray ? raw.asArray() : [raw];
+  const parts: string[] = [];
+  for (const ref of refs) {
+    const stream = pdf.context.lookup(ref);
+    if (!(stream instanceof PDFRawStream)) return; // 예상과 다른 양식 — 손대지 않음
+    parts.push(Buffer.from(decodePDFRawStream(stream).decode()).toString("latin1"));
+  }
+  const next = stripSignBoxFromContent(parts.join("\n"));
+  const streamRef = pdf.context.register(pdf.context.flateStream(Buffer.from(next, "latin1")));
+  page.node.set(PDFName.of("Contents"), streamRef);
+}
+
 // 월 → PDF. 6주에 걸치는 달은 둘째 장에 이어서 찍습니다(양식 한 장이 5주).
 export async function buildMealPlanPdf(input: {
   ym: string;
@@ -248,17 +335,14 @@ export async function buildMealPlanPdf(input: {
       pdf.addPage(blank);
     }
     const page = pdf.getPage(p);
+    // 결재란 지우기 — 양식에 그려진 표·글자를 내용에서 빼냅니다(흰 칸으로 덮지 않음 → 글자도 남지 않음).
+    removeSignBox(pdf, page);
     // [ ]월
     text(page, H, String(m), { x: 134.9, base: 172.2, size: 19, font: fonts.bold, bold: true, align: "center" });
     const [wy, wm, wd] = input.writtenOn.split("-").map(Number);
     text(page, H, `${wy}. ${wm}. ${wd}.`, { x: 136, base: 220.4, size: 10, font: fonts.regular });
     text(page, H, input.writer, { x: 378, base: 220.4, size: 10, font: fonts.regular, maxW: 140 });
-    // 결재란: 원본 "담임·팀장·(빈칸)" → "담당·팀장·관장"(2026-10 조유경 팀장 요청). 담임 글자는 흰 칸으로 덮고 다시 씀.
-    const sh = MP.signHead;
-    const dc = MP.damimCover;
-    page.drawRectangle({ x: dc.x, y: H - dc.top - dc.h, width: dc.w, height: dc.h, color: rgb(1, 1, 1) });
-    text(page, H, "담당", { x: sh.centers[0], base: sh.base, size: sh.size, font: fonts.bold, bold: true, align: "center" });
-    text(page, H, "관장", { x: sh.centers[2], base: sh.base, size: sh.size, font: fonts.bold, bold: true, align: "center" });
+    // 결재란 없음(2026-11 정다영 선생님 요청 — 이전 "담당·팀장·관장" 결재란 삭제).
     ALLERGEN_LEGEND.forEach((ln, i) => {
       // 둘째 줄은 "알레르기: " 폭만큼 들여 번호가 줄 맞춰 보이게.
       const indent = i ? fonts.regular.widthOfTextAtSize("알레르기: ", 7.5) : 0;

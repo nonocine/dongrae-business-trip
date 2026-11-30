@@ -9,7 +9,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 // [필수 운영서식 2] 급식계획 PDF — ?ym=2026-10. 작성자 = 로그인 직원, 작성일자 = 오늘(KST).
-//   결재란(담당·팀장·관장)은 비워 둡니다(종이 결재). 메뉴마다 알레르기 번호(업체 표로 올린 날만).
+//   결재란 없음(2026-11 정다영 선생님 요청으로 삭제). 메뉴마다 알레르기 번호(업체 표로 올린 날만).
 //   &photos=0 이 아니면 뒤에 "급식 사진" 장 — bangka-media 는 비공개라 서버가 직접 내려받아 줄여 넣습니다.
 export async function GET(request: Request) {
   const me = await resolveBangkaAccess();
