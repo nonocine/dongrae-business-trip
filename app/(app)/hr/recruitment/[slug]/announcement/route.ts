@@ -41,6 +41,7 @@ export async function GET(
     qualifications: s(r.qualifications),
     disqualifications: s(r.disqualifications),
     ideal_profile: s(r.ideal_profile),
+    please_skip: s(r.please_skip),
     preferred: s(r.preferred),
     salary_grade: s(r.salary_grade), // 컬럼 없으면 null → 빈칸
     work_contract_period: s(r.work_contract_period),

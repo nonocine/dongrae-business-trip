@@ -73,11 +73,14 @@ export default function PostingDetailView({
   ].filter((s) => (s.value ?? "").trim());
 
   // 상세 내용 — 값 있는 것만. 자격요건·지원 불가는 펼친 채로.
-  const sections: { key: string; title: string; body: string | null; open?: boolean; danger?: boolean }[] = [
+  // 자격요건 → 🙌 환영(파랑) → 🙏 지원 말아 주세요(노랑) → 🙅 지원 불가(빨강) → 나머지(회색).
+  //   세 카드는 펼친 채, 비어 있으면 숨김. 이모지는 이 세 카드 제목에만.
+  //   🙌·🙏 는 지원서 필수 확인·합격 취소와 무관 — 안내 문구·체크는 🙅 지원 불가에만.
+  const sections: { key: string; title: string; body: string | null; open?: boolean; tone?: SectionTone }[] = [
     { key: "qual", title: "자격요건", body: posting.qualifications, open: true },
-    { key: "disq", title: "지원 불가", body: posting.disqualifications, open: true, danger: true },
-    // 인재상 — 지원 불가 다음, 회색 카드(빨강 아님). 지원서 필수 확인과 무관.
-    { key: "ideal", title: "인재상 · 이런 분과는 함께하기 어려워요", body: posting.ideal_profile, open: true },
+    { key: "ideal", title: "🙌 이런 분은 환영해요", body: posting.ideal_profile, open: true, tone: "welcome" as const },
+    { key: "skip", title: "🙏 이런 분은 지원하지 말아 주세요", body: posting.please_skip, open: true, tone: "skip" as const },
+    { key: "disq", title: "🙅 지원 불가", body: posting.disqualifications, open: true, tone: "danger" as const },
     { key: "pref", title: "우대사항", body: posting.preferred },
     { key: "salary", title: "임금", body: posting.salary_info },
     { key: "duties", title: "주요업무", body: posting.work_duties },
@@ -199,21 +202,18 @@ export default function PostingDetailView({
                 <details
                   key={s.key}
                   open={s.open}
-                  className={`group rounded-[20px] ${s.danger ? "bg-[#FFF2F2]" : "bg-[#F9FAFB]"}`}
+                  className={`group rounded-[20px] ${TONE[s.tone ?? "plain"].bg}`}
                 >
                   <summary
                     className={`flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-base font-bold [&::-webkit-details-marker]:hidden ${
-                      s.danger ? "text-[#D22030]" : ""
+                      TONE[s.tone ?? "plain"].title
                     }`}
                   >
-                    <span className="flex items-center gap-2">
-                      {s.danger && <Icon name="alert" size={18} />}
-                      {s.title}
-                    </span>
+                    <span>{s.title}</span>
                     <Icon name="chevronDown" size={20} className="shrink-0 text-[#8B95A1] transition group-open:rotate-180" />
                   </summary>
                   <div className="px-5 pb-5">
-                    {s.danger && (
+                    {s.tone === "danger" && (
                       <p className="mb-2 text-sm text-[#D22030]">
                         아래에 해당하면 지원할 수 없어요. 확인되면 합격·임용이 취소될 수 있어요.
                       </p>
@@ -267,3 +267,12 @@ export default function PostingDetailView({
 function stripLead(v: string | null | undefined): string {
   return (v ?? "").replace(/^[\s·•∙ㆍ\-–—*]+/, "").trim();
 }
+
+// 상세 카드 색 — 기본 회색, 🙌 연한 파랑, 🙏 연한 노랑, 🙅 연한 빨강.
+type SectionTone = "plain" | "welcome" | "skip" | "danger";
+const TONE: Record<SectionTone, { bg: string; title: string }> = {
+  plain: { bg: "bg-[#F9FAFB]", title: "" },
+  welcome: { bg: "bg-[#E8F1FF]", title: "text-[#1B64DA]" },
+  skip: { bg: "bg-[#FFF8E1]", title: "text-[#8A5A00]" },
+  danger: { bg: "bg-[#FFF2F2]", title: "text-[#D22030]" },
+};

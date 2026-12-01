@@ -445,9 +445,10 @@ function PostingForm({
   //   status 는 draft 로, id 는 넘기지 않는다(insert → 새 공고 생성).
   const [slug, setSlug] = useState(isEdit ? (initial?.slug ?? "") : "");
   const [title, setTitle] = useState(initial?.title ?? "");
-  // 지원자 화면 큰 제목·인재상 — 복제 때도 initial 에서 그대로 복사됩니다.
+  // 지원자 화면 큰 제목·🙌 환영·🙏 지원 말아 주세요 — 복제 때도 initial 에서 그대로 복사됩니다.
   const [headline, setHeadline] = useState(initial?.headline ?? "");
   const [idealProfile, setIdealProfile] = useState(initial?.ideal_profile ?? "");
+  const [pleaseSkip, setPleaseSkip] = useState(initial?.please_skip ?? "");
   const [field, setField] = useState(initial?.field ?? "");
   const [recruitCount, setRecruitCount] = useState(
     String(initial?.recruit_count ?? 1)
@@ -535,6 +536,7 @@ function PostingForm({
         fd.set("disqualifications", disqualifications);
         fd.set("headline", headline);
         fd.set("ideal_profile", idealProfile);
+        fd.set("please_skip", pleaseSkip);
         fd.set("preferred", preferred);
         fd.set("salary_info", salaryInfo);
         fd.set("work_contract_period", workContractPeriod);
@@ -718,9 +720,42 @@ function PostingForm({
           />
         </div>
 
+        {/* 자격요건 다음 세 칸 — 공고 화면·공고문 워드에 같은 순서(🙌 → 🙏 → 🙅)로 나갑니다. */}
         <div className="sm:col-span-2">
           <label className={labelCls}>
-            지원 불가(결격사유){" "}
+            🙌 이런 분은 환영해요{" "}
+            <span className="font-normal text-ink-hint">— 선택</span>
+          </label>
+          <AutoGrowTextarea
+            value={idealProfile}
+            onChange={(e) => setIdealProfile(e.target.value)}
+            placeholder={"- 청소년의 이야기를 끝까지 들어 주는 분\n- 새로운 프로그램을 먼저 제안해 보는 분"}
+            className={longTextCls}
+          />
+          <p className="mt-1 text-[11px] text-ink-hint">
+            공고 화면에 연한 파랑 카드로 표시됩니다. 지원서 필수 확인과는 관계없습니다.
+          </p>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className={labelCls}>
+            🙏 이런 분은 지원하지 말아 주세요{" "}
+            <span className="font-normal text-ink-hint">— 선택</span>
+          </label>
+          <AutoGrowTextarea
+            value={pleaseSkip}
+            onChange={(e) => setPleaseSkip(e.target.value)}
+            placeholder={"- 주말·저녁 행사 근무가 어려운 분\n- 장기 근무가 어려운 분"}
+            className={longTextCls}
+          />
+          <p className="mt-1 text-[11px] text-ink-hint">
+            공고 화면에 연한 노랑 카드로 표시됩니다. 지원서 필수 확인·합격 취소와는 관계없습니다.
+          </p>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className={labelCls}>
+            🙅 지원 불가(결격사유){" "}
             <span className="font-normal text-ink-hint">— 선택</span>
           </label>
           <AutoGrowTextarea
@@ -732,22 +767,6 @@ function PostingForm({
           <p className="mt-1 text-[11px] text-ink-hint">
             적으면 공고 화면·공고문 워드에 표시되고, 지원자는 제출 전에
             &ldquo;지원 불가 사항에 해당하지 않음&rdquo;을 확인해야 합니다.
-          </p>
-        </div>
-
-        <div className="sm:col-span-2">
-          <label className={labelCls}>
-            인재상 / 이런 분과는 함께하기 어려워요{" "}
-            <span className="font-normal text-ink-hint">— 선택</span>
-          </label>
-          <AutoGrowTextarea
-            value={idealProfile}
-            onChange={(e) => setIdealProfile(e.target.value)}
-            placeholder={"- 청소년의 이야기를 끝까지 들어 주는 분\n- 주말·저녁 행사 근무가 어려운 분과는 함께하기 어려워요"}
-            className={longTextCls}
-          />
-          <p className="mt-1 text-[11px] text-ink-hint">
-            공고 화면(지원 불가 다음, 회색 카드)과 공고문 워드에 표시됩니다. 지원서 필수 확인과는 관계없습니다.
           </p>
         </div>
 

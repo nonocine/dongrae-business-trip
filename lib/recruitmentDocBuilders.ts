@@ -1224,7 +1224,8 @@ export type AnnouncementPosting = {
   recruit_count: number;
   qualifications: string | null; // 필수
   disqualifications?: string | null; // 지원 불가(결격사유) — 비어 있으면 줄 생략
-  ideal_profile?: string | null; // 인재상 — 비어 있으면 줄 생략
+  ideal_profile?: string | null; // 이런 분은 환영해요 — 비어 있으면 줄 생략
+  please_skip?: string | null; // 이런 분은 지원하지 말아 주세요 — 비어 있으면 줄 생략
   preferred: string | null; // 우대
   salary_grade: string | null; // 기준급수(없으면 빈칸)
   work_contract_period: string | null;
@@ -1460,6 +1461,21 @@ const COMMON_QUALIFICATIONS = [
   "※ 결격사유 해당 시 합격 및 채용 취소",
 ];
 
+// 공고문 '세부 지원자격' 표 아래 추가 줄(라벨 | 내용) — 값이 있는 것만.
+function extraQualRows(rows: [string, string | null | undefined][]): TableRow[] {
+  return rows
+    .filter(([, v]) => (v ?? "").trim())
+    .map(
+      ([label, v]) =>
+        new TableRow({
+          children: [
+            aBodyCell(label, { fill: G_LIGHT, bold: true, align: AlignmentType.CENTER }),
+            aBodyCell(aMultiline(v, ""), { columnSpan: 2 }),
+          ],
+        })
+    );
+}
+
 export async function buildAnnouncementDoc(
   p: AnnouncementPosting
 ): Promise<Buffer> {
@@ -1501,36 +1517,12 @@ export async function buildAnnouncementDoc(
         ),
       ],
     }),
-    // 지원 불가(결격사유) — 공고에 적었을 때만 한 줄(공통 지원자격과 같은 양식).
-    ...(p.disqualifications && p.disqualifications.trim()
-      ? [
-          new TableRow({
-            children: [
-              aBodyCell("지원 불가", {
-                fill: G_LIGHT,
-                bold: true,
-                align: AlignmentType.CENTER,
-              }),
-              aBodyCell(aMultiline(p.disqualifications, ""), { columnSpan: 2 }),
-            ],
-          }),
-        ]
-      : []),
-    // 인재상 — 공고에 적었을 때만 한 줄(같은 양식).
-    ...(p.ideal_profile && p.ideal_profile.trim()
-      ? [
-          new TableRow({
-            children: [
-              aBodyCell("인재상", {
-                fill: G_LIGHT,
-                bold: true,
-                align: AlignmentType.CENTER,
-              }),
-              aBodyCell(aMultiline(p.ideal_profile, ""), { columnSpan: 2 }),
-            ],
-          }),
-        ]
-      : []),
+    // 자격요건 다음 세 줄 — 적었을 때만, 공고 화면과 같은 순서(글자만, 이모지 없음).
+    ...extraQualRows([
+      ["이런 분은 환영해요", p.ideal_profile],
+      ["이런 분은 지원하지 말아 주세요", p.please_skip],
+      ["지원 불가", p.disqualifications],
+    ]),
   ]);
 
   // 1-나. 근무조건
