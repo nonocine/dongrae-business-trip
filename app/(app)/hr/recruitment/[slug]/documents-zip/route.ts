@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { requireHrAdmin } from "@/app/(app)/hr/actions";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { buildApplicantDoc } from "@/lib/applicantDocxBuilder";
+import { APPLICATION_FORM_COLUMNS } from "@/lib/recruitmentApplicationData";
 import {
   mapApplicantRow,
   resolveApplicantDocInput,
@@ -36,7 +37,7 @@ export async function GET(
   // 접수 완료 지원자 + 지원서 본문 join.
   const { data: apps, error: aErr } = await supabaseAdmin
     .from("recruitment_applications")
-    .select("id, status, submitted_at, applicant:recruitment_applicants(*)")
+    .select(`id, status, submitted_at, ${APPLICATION_FORM_COLUMNS}, person:recruitment_applicants(applicant_number)`)
     .eq("posting_id", postingId)
     .neq("status", "draft")
     .order("submitted_at", { ascending: true });
@@ -50,11 +51,13 @@ export async function GET(
   const usedNames = new Map<string, number>();
 
   for (const row of rows) {
+    // 2026-12 — 지원서 입력값은 공고별 지원서 행에, 접수번호만 카카오 계정 행에.
     const r = row as Record<string, unknown>;
-    const app = r.applicant as Record<string, unknown> | null;
-    if (!app) continue;
-
-    const mapped = mapApplicantRow(app);
+    const person = r.person as { applicant_number?: unknown } | null;
+    const mapped = mapApplicantRow({
+      ...r,
+      applicant_number: String(person?.applicant_number ?? ""),
+    });
     const input = await resolveApplicantDocInput(mapped);
     const buffer = await buildApplicantDoc(input);
 

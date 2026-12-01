@@ -33,7 +33,8 @@ export type MappedApplicant = {
   signatureDataUrl: string | null;
 };
 
-// recruitment_applicants 한 행 → 빌더 입력(이미지 제외).
+// 지원서 한 건(recruitment_applications 행 + applicant_number) → 빌더 입력(이미지 제외).
+//   2026-12 부터 지원서 입력값은 공고별 지원서 행에 있습니다. 이전 제출본(versions.data)도 같은 모양.
 export function mapApplicantRow(app: Record<string, unknown>): MappedApplicant {
   const type =
     app.consent_signature_type === "drawn" ||

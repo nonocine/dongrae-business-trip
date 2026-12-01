@@ -7,6 +7,9 @@ import {
   getPostingForAdmin,
   listApplicantsForAdmin,
   listScoresForPosting,
+  listActiveJudgesForPosting,
+  listStatusLogsForPosting,
+  listApplicationVersionsForPosting,
 } from "./actions";
 
 export const dynamic = "force-dynamic";
@@ -18,16 +21,19 @@ export default async function RecruitmentAdminPage({
 }) {
   await enforcePasswordChange();
   const me = await requireHrAdmin("recruitment");
-  // M0(관장·부장·master)만 합격자 직원 전환 버튼 노출.
+  // M0(관장·부장·master)만 합격자 직원 전환 버튼·서류 채점 노출.
   const canManageAuth = me.isM0;
 
   const { slug } = await params;
   const adm = await getPostingForAdmin(slug);
   if (!adm) notFound();
 
-  const [applicants, scores] = await Promise.all([
+  const [applicants, scores, judges, statusLogs, versions] = await Promise.all([
     listApplicantsForAdmin(slug),
     listScoresForPosting(slug),
+    listActiveJudgesForPosting(slug),
+    listStatusLogsForPosting(slug),
+    listApplicationVersionsForPosting(slug),
   ]);
 
   // 최종합격자(면접합격→최종합격 처리) 수 — 최종합격자 공고 버튼 활성 여부.
@@ -39,7 +45,7 @@ export default async function RecruitmentAdminPage({
     <div className="mx-auto w-full max-w-6xl px-4 py-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <Link
-          href="/hr"
+          href="/hr?tab=recruitment"
           className="text-sm text-ink-muted hover:underline"
         >
           ← 채용 관리
@@ -130,6 +136,9 @@ export default async function RecruitmentAdminPage({
         scores={scores}
         myReviewerName={me.name}
         canManageAuth={canManageAuth}
+        judges={judges}
+        statusLogs={statusLogs}
+        versions={versions}
       />
     </div>
   );

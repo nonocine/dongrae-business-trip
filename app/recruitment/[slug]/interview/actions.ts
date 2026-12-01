@@ -87,7 +87,7 @@ export async function listInterviewCandidates(
   const { data: apps, error } = await supabaseAdmin
     .from("recruitment_applications")
     .select(
-      "id, applicant_id, status, applicant:recruitment_applicants(applicant_number, name, birth_date)"
+      "id, applicant_id, status, name, birth_date, person:recruitment_applicants(applicant_number)"
     )
     .eq("posting_id", p.id)
     .in("status", [
@@ -133,7 +133,9 @@ export async function listInterviewCandidates(
 
   return apps.map((row) => {
     const r = row as Record<string, unknown>;
-    const app = r.applicant as Record<string, unknown> | null;
+    // 2026-12 — 이름·생년월일은 이 공고 지원서 행, 접수번호는 카카오 계정 행.
+    const person = r.person as Record<string, unknown> | null;
+    const app: Record<string, unknown> = { ...r, applicant_number: person?.applicant_number };
     const appId = String(r.id ?? "");
     const mine = myScores.get(appId);
     return {
@@ -440,7 +442,7 @@ export async function getInterviewApplicantDetail(
     const { data: appRow, error: aErr } = await supabaseAdmin
       .from("recruitment_applications")
       .select(
-        "id, posting_id, applicant:recruitment_applicants(name, birth_date, address, photo_url, education, career, motivation, self_development, career_summary, philosophy, documents)"
+        "id, posting_id, name, birth_date, address, photo_url, education, career, motivation, self_development, career_summary, philosophy, documents"
       )
       .eq("id", appId)
       .maybeSingle();
@@ -454,8 +456,8 @@ export async function getInterviewApplicantDetail(
     //   별도의 "이 공고의 지원자가 아닙니다" 체크는 여기에 포함됩니다.
     await requireInterviewJudge(postingId);
 
-    const applicant = row.applicant as Record<string, unknown> | null;
-    if (!applicant) return { ok: false, message: "지원자 정보가 없습니다." };
+    // 2026-12 — 지원서 입력값은 이 공고 지원서 행에 있습니다.
+    const applicant = row;
 
     // 공고 분야 + 첨부서류 정의(라벨/순서).
     const { data: posting } = await supabaseAdmin

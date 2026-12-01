@@ -5,7 +5,6 @@ import { hashPassword } from "@/lib/password";
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import {
-  supabase,
   signHrDocument,
   removeHrDocuments,
   uploadStampImage,
@@ -39,6 +38,12 @@ import {
   isValidScreeningValue,
 } from "@/lib/recruitmentScore";
 import { getSession } from "@/app/actions";
+import {
+  APPLICATION_FORM_COLUMNS,
+  applicationFilePaths,
+} from "@/lib/recruitmentApplicationData";
+import { isInPostingFolder } from "@/lib/applicantUpload";
+import { checkStatusChange } from "@/lib/recruitmentDecision";
 
 // =====================================================================
 // 채용 심사 관리 — /hr/recruitment/[slug]
@@ -121,12 +126,40 @@ export type AdminApplicant = {
   // 전환일 표시용 — 전환된 경우 recruitment_applications.updated_at(전환 시점)을 담음.
   //   전환 후에는 이 행이 갱신되지 않으므로 updated_at 이 곧 전환 시각이다. 미전환이면 null.
   converted_at: string | null;
+  // 최종 합격 처리일(YYYY-MM-DD) — 직원 전환 때 입사일 기본값.
+  hired_at: string | null;
+  // 수정 재제출 횟수(0 = 처음 제출본 그대로) · 마지막 제출 시각.
+  revision_count: number;
+  last_submitted_at: string | null;
+  // 지원자가 제출본을 수정 중(아직 다시 제출 전) — 심사는 지금 보이는 제출본 기준.
+  editing: boolean;
+};
+
+// 상태 변경 기록 한 줄(recruitment_status_logs).
+export type StatusLogEntry = {
+  id: string;
+  application_id: string;
+  from_status: string | null;
+  to_status: string;
+  changed_by: string | null;
+  changed_at: string;
+  note: string | null;
+};
+
+// 수정 재제출 때 보관된 이전 제출본(본문 data 는 내려보내지 않고 목록만).
+export type ApplicationVersionEntry = {
+  application_id: string;
+  version: number;
+  submitted_at: string | null;
+  replaced_at: string;
 };
 
 export type ScoreEntry = {
   id: string;
   application_id: string;
   reviewer_name: string;
+  // 서류 = 채점한 관장·부장 이름, 면접 = recruitment_judges.id.
+  reviewer_id: string;
   stage: "screening" | "interview";
   total_score: number | null;
   max_score: number;
@@ -205,7 +238,7 @@ export async function getPostingForAdmin(slug: string): Promise<
 > {
   await requireHrAdmin("recruitment");
   if (!slug) return null;
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from("recruitment_postings")
     .select(
       "id,slug,title,field,recruit_count,status,application_end,view_count,required_documents"
@@ -243,7 +276,7 @@ export async function listApplicantsForAdmin(
   const { data: apps, error: aErr } = await supabaseAdmin
     .from("recruitment_applications")
     .select(
-      "id, applicant_id, status, submitted_at, screening_reject_reason, converted_to_employee_id, updated_at, applicant:recruitment_applicants(*)"
+      `id, applicant_id, status, submitted_at, screening_reject_reason, converted_to_employee_id, updated_at, hired_at, revision_count, last_submitted_at, edit_draft, ${APPLICATION_FORM_COLUMNS}, person:recruitment_applicants(applicant_number)`
     )
     .eq("posting_id", posting.id)
     // 임시저장(draft) 상태는 노출하지 않음 — 접수 완료된 지원서만.
@@ -255,8 +288,10 @@ export async function listApplicantsForAdmin(
   const result: AdminApplicant[] = [];
   for (const row of apps as unknown[]) {
     const r = row as Record<string, unknown>;
-    const app = r.applicant as Record<string, unknown> | null;
-    if (!app) continue;
+    // 2026-12 — 지원서 입력값은 이 공고 지원(recruitment_applications) 행에 있습니다.
+    //   카카오 계정 행(person)에서는 접수번호만 가져옵니다.
+    const app = r;
+    const person = r.person as Record<string, unknown> | null;
 
     const docMap = normalizeDocuments(app.documents);
     const photoUrl = await signHrDocument(
@@ -308,7 +343,7 @@ export async function listApplicantsForAdmin(
     result.push({
       application_id: String(r.id ?? ""),
       applicant_id: String(r.applicant_id ?? ""),
-      applicant_number: String(app.applicant_number ?? ""),
+      applicant_number: String(person?.applicant_number ?? ""),
       name: String(app.name ?? ""),
       email: String(app.email ?? ""),
       phone: String(app.phone ?? ""),
@@ -337,6 +372,10 @@ export async function listApplicantsForAdmin(
         r.converted_to_employee_id != null
           ? ((r.updated_at as string | null) ?? null)
           : null,
+      hired_at: (r.hired_at as string | null) ?? null,
+      revision_count: Number(r.revision_count ?? 0) || 0,
+      last_submitted_at: (r.last_submitted_at as string | null) ?? null,
+      editing: r.edit_draft != null,
     });
   }
   return result;
@@ -374,6 +413,7 @@ export async function listScoresForPosting(
       id: String(r.id ?? ""),
       application_id: String(r.application_id ?? ""),
       reviewer_name: String(r.reviewer_name ?? ""),
+      reviewer_id: String(r.reviewer_id ?? ""),
       stage,
       total_score: r.total_score == null ? null : Number(r.total_score),
       max_score: Number(r.max_score ?? 0),
@@ -399,6 +439,10 @@ export async function saveScreeningScore(
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
     const me = await requireHrAdmin("recruitment");
+    // 2026-12 — 서류 합격 잠금의 기준이 'M0 중 1명의 서류 점수' 이므로 입력도 M0 만.
+    if (!me.isM0) {
+      return { ok: false, message: "서류 점수는 관장·부장만 입력할 수 있습니다." };
+    }
     const slug = String(formData.get("slug") ?? "").trim();
     const applicationId = String(formData.get("application_id") ?? "").trim();
     if (!applicationId)
@@ -484,16 +528,44 @@ export async function updateApplicationStatus(
   slug: string
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
-    await requireHrAdmin("recruitment");
+    const me = await requireHrAdmin("recruitment");
     if (!applicationId)
       return { ok: false, message: "application_id가 누락되었습니다." };
+    if (asAppStatus(status) !== status || status === "draft")
+      return { ok: false, message: "허용되지 않는 상태입니다." };
 
+    // 지원자-공고 소속 검증 — 이 공고(slug)의 지원서인지.
+    const adm = await getPostingForAdmin(slug);
+    if (!adm) return { ok: false, message: "공고를 찾을 수 없습니다." };
+    const { data: appRow, error: appErr } = await supabaseAdmin
+      .from("recruitment_applications")
+      .select("id, posting_id, status")
+      .eq("id", applicationId)
+      .maybeSingle();
+    if (appErr) throw new Error(appErr.message);
+    const cur = appRow as { posting_id?: unknown; status?: unknown } | null;
+    if (!cur || String(cur.posting_id) !== adm.posting.id)
+      return { ok: false, message: "이 공고의 지원자가 아닙니다." };
+    if (cur.status === "draft")
+      return { ok: false, message: "제출되지 않은(작성 중) 지원서입니다." };
+    if (cur.status === status) return { ok: true };
+
+    // 잠금 — 서류 합격은 서류 점수, 면접·최종 결정은 배정 위원 전원의 면접 점수.
+    const ctx = await loadDecisionContext(adm.posting.id, applicationId);
+    const check = checkStatusChange(status, ctx);
+    if (!check.ok) return check;
+
+    const nowIso = new Date().toISOString();
     const patch: Record<string, unknown> = {
       status,
-      updated_at: new Date().toISOString(),
+      // 상태 변경 기록(트리거 → recruitment_status_logs)의 '누가'.
+      status_changed_by: me.name,
+      status_changed_at: nowIso,
+      status_note: null,
+      updated_at: nowIso,
     };
     if (status === "final_passed") {
-      patch.hired_at = new Date().toISOString().slice(0, 10);
+      patch.hired_at = kstTodayYmd();
     }
 
     const { error } = await supabaseAdmin
@@ -513,6 +585,122 @@ export async function updateApplicationStatus(
   }
 }
 
+// KST 오늘 YYYY-MM-DD.
+function kstTodayYmd(): string {
+  return new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
+// 상태 잠금 판단 재료 — 서류 점수 건수, 배정(활성) 면접 위원, 면접 점수 낸 위원.
+async function loadDecisionContext(postingId: string, applicationId: string) {
+  const [{ data: scoreRows, error: sErr }, { data: judgeRows, error: jErr }] =
+    await Promise.all([
+      supabaseAdmin
+        .from("recruitment_scores")
+        .select("stage, reviewer_id, total_score")
+        .eq("application_id", applicationId),
+      supabaseAdmin
+        .from("recruitment_judges")
+        .select("id, name, is_active")
+        .eq("posting_id", postingId),
+    ]);
+  if (sErr) throw new Error(sErr.message);
+  if (jErr) throw new Error(jErr.message);
+  const scores = (scoreRows ?? []) as {
+    stage?: unknown;
+    reviewer_id?: unknown;
+    total_score?: unknown;
+  }[];
+  return {
+    screeningScoreCount: scores.filter(
+      (x) => x.stage === "screening" && x.total_score != null
+    ).length,
+    activeJudges: (
+      (judgeRows ?? []) as { id?: unknown; name?: unknown; is_active?: unknown }[]
+    )
+      .filter((j) => j.is_active !== false)
+      .map((j) => ({ id: String(j.id ?? ""), name: String(j.name ?? "") })),
+    interviewReviewerIds: scores
+      .filter((x) => x.stage === "interview")
+      .map((x) => String(x.reviewer_id ?? "")),
+  };
+}
+
+// =====================================================================
+// 심사 화면 보조 — 배정 위원(잠금 표시용) · 상태 변경 기록 · 수정 재제출 이력 목록
+// =====================================================================
+export async function listActiveJudgesForPosting(
+  slug: string
+): Promise<{ id: string; name: string }[]> {
+  await requireHrAdmin("recruitment");
+  const adm = await getPostingForAdmin(slug);
+  if (!adm) return [];
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_judges")
+    .select("id, name, is_active, display_order")
+    .eq("posting_id", adm.posting.id)
+    .order("display_order", { ascending: true });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as { id?: unknown; name?: unknown; is_active?: unknown }[])
+    .filter((j) => j.is_active !== false)
+    .map((j) => ({ id: String(j.id ?? ""), name: String(j.name ?? "") }));
+}
+
+async function applicationIdsOfPosting(postingId: string): Promise<string[]> {
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_applications")
+    .select("id")
+    .eq("posting_id", postingId);
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as { id: unknown }[]).map((x) => String(x.id));
+}
+
+export async function listStatusLogsForPosting(
+  slug: string
+): Promise<StatusLogEntry[]> {
+  await requireHrAdmin("recruitment");
+  const adm = await getPostingForAdmin(slug);
+  if (!adm) return [];
+  const ids = await applicationIdsOfPosting(adm.posting.id);
+  if (ids.length === 0) return [];
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_status_logs")
+    .select("id, application_id, from_status, to_status, changed_by, changed_at, note")
+    .in("application_id", ids)
+    .order("changed_at", { ascending: true });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    id: String(r.id ?? ""),
+    application_id: String(r.application_id ?? ""),
+    from_status: (r.from_status as string | null) ?? null,
+    to_status: String(r.to_status ?? ""),
+    changed_by: (r.changed_by as string | null) ?? null,
+    changed_at: String(r.changed_at ?? ""),
+    note: (r.note as string | null) ?? null,
+  }));
+}
+
+export async function listApplicationVersionsForPosting(
+  slug: string
+): Promise<ApplicationVersionEntry[]> {
+  await requireHrAdmin("recruitment");
+  const adm = await getPostingForAdmin(slug);
+  if (!adm) return [];
+  const ids = await applicationIdsOfPosting(adm.posting.id);
+  if (ids.length === 0) return [];
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_application_versions")
+    .select("application_id, version, submitted_at, replaced_at")
+    .in("application_id", ids)
+    .order("version", { ascending: true });
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Record<string, unknown>[]).map((r) => ({
+    application_id: String(r.application_id ?? ""),
+    version: Number(r.version ?? 0),
+    submitted_at: (r.submitted_at as string | null) ?? null,
+    replaced_at: String(r.replaced_at ?? ""),
+  }));
+}
+
 // =====================================================================
 // 합격자 → 직원 전환
 //   * M0(관장·부장·master) 공유 권한만 실행. requireHrAdmin 통과자가 곧 M0.
@@ -526,7 +714,8 @@ export async function updateApplicationStatus(
 //   * 순서: drivers → 서류복사 → employee_profiles → 링크. 뒤 단계 실패 시 롤백.
 // =====================================================================
 export async function convertApplicantToEmployee(
-  applicationId: string
+  applicationId: string,
+  joinDateInput?: string
 ): Promise<{ ok: true; driverId: string } | { ok: false; message: string }> {
   try {
     const me = await requireHrAdmin("recruitment");
@@ -537,21 +726,27 @@ export async function convertApplicantToEmployee(
       return { ok: false, message: "application_id가 누락되었습니다." };
     }
 
-    // 1) application + applicant 조회.
+    // 1) 지원서 조회 — 2026-12 부터 지원서 입력값은 이 행에 있습니다.
     const { data: appRow, error: appErr } = await supabaseAdmin
       .from("recruitment_applications")
       .select(
-        "id, posting_id, status, converted_to_employee_id, applicant:recruitment_applicants(*)"
+        `id, posting_id, status, converted_to_employee_id, hired_at, ${APPLICATION_FORM_COLUMNS}`
       )
       .eq("id", applicationId)
       .maybeSingle();
     if (appErr) throw new Error(appErr.message);
     if (!appRow) return { ok: false, message: "지원서를 찾을 수 없습니다." };
-    const a = appRow as Record<string, unknown>;
-    const applicant = a.applicant as Record<string, unknown> | null;
-    if (!applicant) {
-      return { ok: false, message: "지원자 정보를 찾을 수 없습니다." };
+    const a = appRow as unknown as Record<string, unknown>;
+    const applicant = a;
+
+    // 입사일 — 입력값(YYYY-MM-DD) → 없으면 최종 합격일 → 그래도 없으면 오늘(KST).
+    //   인사기록카드 join_date 가 비면 의무교육 대상 판정 등이 늦어지므로 반드시 채웁니다.
+    const joinRaw = String(joinDateInput ?? "").trim();
+    if (joinRaw && !/^\d{4}-\d{2}-\d{2}$/.test(joinRaw)) {
+      return { ok: false, message: "입사일 형식이 올바르지 않습니다(YYYY-MM-DD)." };
     }
+    const joinDate =
+      joinRaw || String(a.hired_at ?? "").slice(0, 10) || kstTodayYmd();
 
     // 2) 상태·중복 전환 가드.
     if (asAppStatus(a.status) !== "final_passed") {
@@ -652,7 +847,7 @@ export async function convertApplicantToEmployee(
       photo_url: newPhotoPath, // 지원서 증명사진(복사 성공 시), 없으면 null
       email: null, // 출근 시점에 인사기록카드에서 입력
       phone: (applicant.phone as string | null) ?? null,
-      join_date: null, // 관리자가 첫 출근일로 입력
+      join_date: joinDate, // 전환 때 입력(기본 최종 합격일) — 인사기록카드에서 고칠 수 있음
       leave_date: null,
       military_service: null,
       education: applicant.education ?? [],
@@ -804,12 +999,15 @@ export async function saveScreeningRejectReason(
 
 // =====================================================================
 // 지원자 개인정보 일괄 익명화 (채용 종료 후 PII 정리)
-//   * recruitment_applicants 의 PII 필드를 익명화 합니다.
-//     (실제 row 삭제는 applications/scores FK 제약으로 불가 — 동등한 효과를
-//     얻기 위해 필수 필드는 placeholder, 그 외는 null/[]/{} 로 비웁니다.)
+//   * 2026-12 — 이 공고의 지원서(recruitment_applications 행)만 대상입니다.
+//     같은 사람이 다른 공고에 낸 지원서는 건드리지 않습니다.
+//   * 지원서 입력값(인적사항·이력·자기소개·동의 서명·수정 중 내용)을 비우고
+//     수정 재제출 이력(recruitment_application_versions)의 본문도 비웁니다.
 //   * applications.converted_to_employee_id 가 설정된 합격자는 제외.
-//   * hr-documents/recruitment/{posting_id}/{applicant_id}/ 의 사진/문서 삭제.
-//   * recruitment_applications / recruitment_scores 행 자체는 보존
+//   * 사진·첨부 파일은 "이 공고 폴더" 것만, 그리고 다른 공고 지원서가 같은 파일을
+//     쓰고 있지 않을 때만 지웁니다(예전 데이터에는 다른 공고 폴더 파일을 가리키는
+//     지원서가 있음).
+//   * recruitment_applications / recruitment_scores / 상태 기록 행 자체는 보존
 //     (감사 기록 + 집계 목적).
 // =====================================================================
 export async function bulkAnonymizeApplicants(slug: string): Promise<
@@ -825,42 +1023,78 @@ export async function bulkAnonymizeApplicants(slug: string): Promise<
     if (!adm) return { ok: false, message: "공고를 찾을 수 없습니다." };
     const postingId = adm.posting.id;
 
-    // 본 공고의 applications + applicants 조회.
     const { data: rows, error } = await supabaseAdmin
       .from("recruitment_applications")
-      .select(
-        "id, applicant_id, converted_to_employee_id, applicant:recruitment_applicants(id, photo_url, documents)"
-      )
+      .select("id, applicant_id, converted_to_employee_id, photo_url, documents, edit_draft")
       .eq("posting_id", postingId);
     if (error) throw new Error(error.message);
 
-    let anonymized = 0;
     let preserved = 0;
-    const pathsToRemove: string[] = [];
-    const applicantIds: string[] = [];
-
-    for (const row of (rows ?? []) as unknown[]) {
-      const r = row as Record<string, unknown>;
-      const converted = r.converted_to_employee_id;
-      const app = r.applicant as Record<string, unknown> | null;
-      if (!app) continue;
-      if (converted != null) {
+    const targets: { id: string; applicantId: string; row: Record<string, unknown> }[] = [];
+    for (const row of (rows ?? []) as Record<string, unknown>[]) {
+      if (row.converted_to_employee_id != null) {
         preserved += 1;
         continue;
       }
-      const id = String(app.id ?? "");
-      if (!id) continue;
-      applicantIds.push(id);
-
-      // 삭제할 Storage 파일 경로 수집.
-      const photoUrl = (app.photo_url as string | null) ?? null;
-      if (photoUrl) pathsToRemove.push(photoUrl);
-      const docs = normalizeDocuments(app.documents);
-      for (const p of Object.values(docs)) {
-        if (p) pathsToRemove.push(p);
-      }
-      anonymized += 1;
+      targets.push({
+        id: String(row.id ?? ""),
+        applicantId: String(row.applicant_id ?? ""),
+        row,
+      });
     }
+    const targetIds = targets.map((t) => t.id);
+
+    // 지울 파일 후보 — 지원서 본문·수정 중 내용·이전 제출본에 기록된 경로.
+    const versionPaths = new Map<string, string[]>();
+    if (targetIds.length > 0) {
+      const { data: vers, error: vErr } = await supabaseAdmin
+        .from("recruitment_application_versions")
+        .select("application_id, data")
+        .in("application_id", targetIds);
+      if (vErr) throw new Error(vErr.message);
+      for (const v of (vers ?? []) as { application_id?: unknown; data?: unknown }[]) {
+        const key = String(v.application_id ?? "");
+        const d = (v.data ?? null) as Record<string, unknown> | null;
+        versionPaths.set(key, [...(versionPaths.get(key) ?? []), ...applicationFilePaths(d)]);
+      }
+    }
+
+    // 다른 공고 지원서(같은 사람)가 쓰는 파일 — 지우지 않습니다.
+    const applicantIds = [...new Set(targets.map((t) => t.applicantId))];
+    const inUseElsewhere = new Set<string>();
+    if (applicantIds.length > 0) {
+      const { data: others, error: oErr } = await supabaseAdmin
+        .from("recruitment_applications")
+        .select("id, posting_id, photo_url, documents, edit_draft")
+        .in("applicant_id", applicantIds)
+        .neq("posting_id", postingId);
+      if (oErr) throw new Error(oErr.message);
+      const otherRows = (others ?? []) as Record<string, unknown>[];
+      for (const o of otherRows) applicationFilePaths(o).forEach((p) => inUseElsewhere.add(p));
+      const otherIds = otherRows.map((o) => String(o.id ?? ""));
+      if (otherIds.length > 0) {
+        const { data: ov, error: ovErr } = await supabaseAdmin
+          .from("recruitment_application_versions")
+          .select("data")
+          .in("application_id", otherIds);
+        if (ovErr) throw new Error(ovErr.message);
+        for (const v of (ov ?? []) as { data?: unknown }[]) {
+          applicationFilePaths((v.data ?? null) as Record<string, unknown> | null).forEach((p) =>
+            inUseElsewhere.add(p)
+          );
+        }
+      }
+    }
+
+    const pathsToRemove = [
+      ...new Set(
+        targets.flatMap((t) =>
+          [...applicationFilePaths(t.row), ...(versionPaths.get(t.id) ?? [])].filter(
+            (p) => isInPostingFolder(p, postingId, t.applicantId) && !inUseElsewhere.has(p)
+          )
+        )
+      ),
+    ];
 
     // Storage 파일 일괄 제거 (실패해도 익명화는 계속 진행).
     let filesRemoved = 0;
@@ -873,41 +1107,49 @@ export async function bulkAnonymizeApplicants(slug: string): Promise<
       }
     }
 
-    // 익명화 — UNIQUE 제약 없는 필드들. NOT NULL 필드는 placeholder.
-    if (applicantIds.length > 0) {
-      // 행마다 다른 placeholder(email) 필요해서 한 줄씩 업데이트.
-      for (const id of applicantIds) {
-        const placeholderEmail = `deleted-${id.slice(0, 8)}@deleted.local`;
-        const { error: upErr } = await supabaseAdmin
-          .from("recruitment_applicants")
-          .update({
-            name: "[개인정보 삭제됨]",
-            name_hanja: null,
-            birth_date: "1900-01-01",
-            gender: null,
-            address: null,
-            email: placeholderEmail,
-            phone: "[삭제됨]",
-            photo_url: null,
-            education: [],
-            licenses: [],
-            career: [],
-            awards: [],
-            trainings: [],
-            motivation: null,
-            self_development: null,
-            career_summary: null,
-            philosophy: null,
-            documents: {},
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", id);
-        if (upErr) throw new Error(upErr.message);
-      }
+    // 익명화 — 이 공고 지원서 행만.
+    if (targetIds.length > 0) {
+      const nowIso = new Date().toISOString();
+      const { error: upErr } = await supabaseAdmin
+        .from("recruitment_applications")
+        .update({
+          name: "[개인정보 삭제됨]",
+          name_hanja: null,
+          birth_date: null,
+          gender: null,
+          address: null,
+          email: null,
+          phone: null,
+          photo_url: null,
+          education: [],
+          licenses: [],
+          career: [],
+          awards: [],
+          trainings: [],
+          motivation: null,
+          self_development: null,
+          career_summary: null,
+          philosophy: null,
+          documents: {},
+          consent_signature: null,
+          consent_signature_type: null,
+          consent_snapshot: null,
+          edit_draft: null,
+          anonymized_at: nowIso,
+          updated_at: nowIso,
+        })
+        .in("id", targetIds);
+      if (upErr) throw new Error(upErr.message);
+
+      const { error: verErr } = await supabaseAdmin
+        .from("recruitment_application_versions")
+        .update({ data: { anonymized: true } })
+        .in("application_id", targetIds);
+      if (verErr) throw new Error(verErr.message);
     }
 
     revalidatePath(`/hr/recruitment/${slug}`);
-    return { ok: true, anonymized, preserved, filesRemoved };
+    return { ok: true, anonymized: targetIds.length, preserved, filesRemoved };
   } catch (e) {
     return {
       ok: false,
@@ -932,7 +1174,7 @@ function normalizePhone(raw: string | null | undefined): string {
 }
 
 async function slugFromPostingId(postingId: string): Promise<string | null> {
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from("recruitment_postings")
     .select("slug")
     .eq("id", postingId)
@@ -1719,7 +1961,7 @@ export async function authenticateExternalJudge(input: {
   if (!poolId) return null;
 
   // 2) 공고 조회.
-  const { data: posting, error: postErr } = await supabase
+  const { data: posting, error: postErr } = await supabaseAdmin
     .from("recruitment_postings")
     .select("*")
     .eq("slug", slug)
@@ -1878,7 +2120,7 @@ export async function requireExternalJudge(): Promise<ExternalJudgeSession> {
   }
 
   // 3) 공고 status 재검증.
-  const { data: posting, error: pErr } = await supabase
+  const { data: posting, error: pErr } = await supabaseAdmin
     .from("recruitment_postings")
     .select("status")
     .eq("id", session.postingId)
@@ -1950,7 +2192,7 @@ export async function requireInterviewJudge(
 
       if (judge) {
         // 공고 status 재검증 — 보관(archived) 공고는 차단(면접은 published/closed 허용).
-        const { data: posting, error: pErr } = await supabase
+        const { data: posting, error: pErr } = await supabaseAdmin
           .from("recruitment_postings")
           .select("status")
           .eq("id", pid)
@@ -2306,7 +2548,8 @@ export async function assignInternalJudgeToPosting(
 // 지원서 수상일("2015-05-01", "2015.05", "2015" 등) → "YYYY-MM-DD". 못 읽으면 null.
 //   월·일이 없으면 1일·1월로 둡니다(관장 이관 때와 같은 규칙).
 function looseYmd(v: string | null | undefined): string | null {
-  const m = String(v ?? "").trim().match(/^(d{4})(?:[.-/s]+(d{1,2}))?(?:[.-/s]+(d{1,2}))?/);
+  // 2026-12: 역슬래시가 빠진 채(/^(d{4})…/) 들어가 있어 날짜를 하나도 못 읽던 것을 고침.
+  const m = String(v ?? "").trim().match(/^(\d{4})(?:[.\-/\s]+(\d{1,2}))?(?:[.\-/\s]+(\d{1,2}))?/);
   if (!m) return null;
   const y = Number(m[1]);
   const mo = m[2] ? Number(m[2]) : 1;

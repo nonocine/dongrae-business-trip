@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import QRCode from "qrcode";
 import { cardCls, btnPrimary, btnSecondary } from "@/lib/ui";
+import { recruitmentJudgeLoginUrl } from "@/lib/siteUrl";
 
 // =====================================================================
 // 위원 로그인 안내 — 로그인 URL 복사 + QR 코드(모달·인쇄) 공유.
-//   * URL 은 클라이언트의 실제 origin 기준으로 구성(로컬/배포 일관).
+//   * URL 은 lib/siteUrl — NEXT_PUBLIC_SITE_URL 또는 운영 주소(dongrae-business-trip.vercel.app).
+//     관리자가 접속한 주소(미리보기·localhost)는 쓰지 않습니다(2026-12).
 //   * QR 은 qrcode 패키지로 data URL 생성(브라우저).
 // =====================================================================
 export default function JudgeLoginShare({
@@ -17,23 +19,11 @@ export default function JudgeLoginShare({
   judgeNames?: string[];
 }) {
   const judgeLabel = judgeNames.join(", ");
-  const [url, setUrl] = useState("");
+  const url = recruitmentJudgeLoginUrl(slug);
   const [copied, setCopied] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
-
-  // 실제 접속 도메인 기준으로 로그인 URL 구성.
-  //   effect 내 동기 setState(연쇄 렌더) 회피 위해 마이크로태스크로 지연.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const origin = window.location.origin;
-    const t = setTimeout(
-      () => setUrl(`${origin}/recruitment/${slug}/judge-login`),
-      0
-    );
-    return () => clearTimeout(t);
-  }, [slug]);
 
   async function handleCopy() {
     if (!url) return;

@@ -126,7 +126,7 @@ export async function loadReportData(
   const { data: apps, error: aErr } = await supabaseAdmin
     .from("recruitment_applications")
     .select(
-      "id, status, submitted_at, screening_reject_reason, applicant:recruitment_applicants(applicant_number, name, phone, birth_date, gender, documents)"
+      "id, status, submitted_at, screening_reject_reason, name, phone, birth_date, gender, documents, person:recruitment_applicants(applicant_number)"
     )
     .eq("posting_id", posting.id)
     .neq("status", "draft")
@@ -137,8 +137,9 @@ export async function loadReportData(
   const appIndex = new Map<string, ReportApplicant>();
   for (const row of (apps ?? []) as unknown[]) {
     const r = row as Record<string, unknown>;
-    const app = r.applicant as Record<string, unknown> | null;
-    if (!app) continue;
+    // 2026-12 — 지원서 입력값은 공고별 지원서 행(r)에, 접수번호만 카카오 계정 행(person)에.
+    const app = r;
+    const person = r.person as { applicant_number?: unknown } | null;
     // 필수서류 미제출 판정 — documents jsonb 에 필수 key 값이 비어있으면 미제출.
     const docMap =
       app.documents != null &&
@@ -152,7 +153,7 @@ export async function loadReportData(
     });
     const a: ReportApplicant = {
       application_id: String(r.id ?? ""),
-      applicant_number: String(app.applicant_number ?? ""),
+      applicant_number: String(person?.applicant_number ?? ""),
       name: String(app.name ?? ""),
       phone: String(app.phone ?? ""),
       birth_date: String(app.birth_date ?? ""),

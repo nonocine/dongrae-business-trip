@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
 import { btnPrimary, btnSecondary } from "@/lib/ui";
+import { recruitmentPostingUrl } from "@/lib/siteUrl";
 
 // =====================================================================
 // 지원자용 공고 공유 — 공개 상세 URL(/recruitment/[slug]) 복사 + QR(모달·인쇄).
 //   * JudgeLoginShare 의 복사/QR/인쇄 패턴을 지원자용 URL 로 재구성.
-//   * 절대 URL 은 NEXT_PUBLIC_SITE_URL(있으면) → 없으면 실제 접속 origin 기준.
-//     (하드코딩 없이 로컬/배포 일관. 홈페이지에 붙여넣기 좋게 복사 명확히 동작)
+//   * 절대 URL 은 lib/siteUrl — NEXT_PUBLIC_SITE_URL(있으면) → 없으면 운영 주소
+//     (dongrae-business-trip.vercel.app). 관리자가 접속한 주소는 쓰지 않습니다(2026-12).
 // =====================================================================
 export default function RecruitmentShareButton({
   slug,
@@ -17,23 +18,11 @@ export default function RecruitmentShareButton({
   slug: string;
   title: string;
 }) {
-  const [url, setUrl] = useState("");
+  const url = recruitmentPostingUrl(slug);
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
-
-  // 공개 상세 URL 구성 — effect 내 동기 setState 연쇄 회피 위해 마이크로태스크 지연.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const origin =
-      process.env.NEXT_PUBLIC_SITE_URL || window.location.origin;
-    const t = setTimeout(
-      () => setUrl(`${origin.replace(/\/+$/, "")}/recruitment/${slug}`),
-      0
-    );
-    return () => clearTimeout(t);
-  }, [slug]);
 
   // 모달이 열리고 URL 이 준비되면 QR 1회 생성.
   useEffect(() => {

@@ -1241,7 +1241,7 @@ export type AnnouncementPosting = {
   final_result_announce_date: string | null;
   appointment_date: string | null;
   notice: string | null;
-  origin: string; // 온라인 지원 URL 구성용(요청 origin)
+  origin: string; // 온라인 지원 URL 구성용(lib/siteUrl 공개 주소)
 };
 
 const G_HEADER = "4CAF50"; // 초록 헤더

@@ -26,7 +26,7 @@ export default async function ExternalJudgesPage() {
             한 번 등록하면 여러 채용에 재사용할 수 있습니다.
           </p>
         </div>
-        <Link href="/hr" className="text-sm text-ink-muted hover:underline">
+        <Link href="/hr?tab=recruitment" className="text-sm text-ink-muted hover:underline">
           ← 인사 관리
         </Link>
       </div>

@@ -5,6 +5,7 @@ import {
   type AnnouncementPosting,
 } from "@/lib/recruitmentDocBuilders";
 import { docxResponse } from "@/lib/recruitmentDocx";
+import { publicSiteUrl } from "@/lib/siteUrl";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ const s = (v: unknown): string | null => {
 };
 
 export async function GET(
-  request: Request,
+  _request: Request,
   { params }: { params: Promise<{ slug: string }> }
 ) {
   await requireHrAdmin("recruitment"); // 미인증 시 '/' redirect
@@ -55,7 +56,8 @@ export async function GET(
     final_result_announce_date: s(r.final_result_announce_date),
     appointment_date: s(r.appointment_date),
     notice: s(r.notice),
-    origin: new URL(request.url).origin,
+    // 공고문 '온라인 지원' 주소 — 관리자가 접속한 주소가 아니라 고정 공개 주소(2026-12).
+    origin: publicSiteUrl(),
   };
 
   const buffer = await buildAnnouncementDoc(posting);

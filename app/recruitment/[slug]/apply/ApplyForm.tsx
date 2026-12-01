@@ -39,6 +39,9 @@ import {
   uploadApplicantDocument,
   deleteApplicantDocument,
   signApplicantStoragePath,
+  startEditApplication,
+  cancelEditApplication,
+  loadPreviousApplication,
   type ApplyPosting,
   type RecruitmentApplicant,
   type RecruitmentApplication,
@@ -157,6 +160,7 @@ export default function ApplyForm({
   initialApplication,
   kakaoNickname,
   viewOnly = false,
+  hasPrevious = false,
 }: {
   posting: ApplyPosting;
   initialApplicant: RecruitmentApplicant | null;
@@ -165,10 +169,17 @@ export default function ApplyForm({
   // 접수 마감 후 열람 모드 — 안내 문구만 달라집니다.
   //   (수정 차단은 alreadySubmitted 로 이미 걸리고, 서버 액션도 마감이면 거부합니다)
   viewOnly?: boolean;
+  // 다른 공고에 낸 지원서가 있음 — [이전 지원서 불러오기] 노출.
+  hasPrevious?: boolean;
 }) {
   // 이미 제출 완료된 지원서면 폼 자체를 비활성화하고 안내만 노출.
   const alreadySubmitted =
     !!initialApplication && initialApplication.status !== "draft";
+  // 제출 후 수정 — 마감 전 + 아직 심사 전(접수완료)일 때만. 수정 중이면 폼을 다시 엽니다.
+  const editing = alreadySubmitted && !viewOnly && initialApplication?.editing === true;
+  const canEdit =
+    alreadySubmitted && !viewOnly && initialApplication?.status === "submitted";
+  const revisionCount = initialApplication?.revision_count ?? 0;
 
   const [tab, setTab] = useState<ApplyTabKey>("basic");
   const [pending, startTransition] = useTransition();
@@ -346,7 +357,7 @@ export default function ApplyForm({
   }
 
   function handleSaveDraft() {
-    if (alreadySubmitted) return;
+    if (readOnly) return;
     setError(null);
     setOk(null);
     startTransition(async () => {
@@ -370,7 +381,7 @@ export default function ApplyForm({
   }
 
   function handleSubmit() {
-    if (alreadySubmitted) return;
+    if (readOnly) return;
     if (!agreedPrivacy || !agreedCriminal || !agreedTruth) {
       setError("모든 동의 항목에 체크해주세요.");
       return;
@@ -379,7 +390,14 @@ export default function ApplyForm({
       setError("서명(직접 서명 또는 이름 입력)을 완료해주세요.");
       return;
     }
-    if (!confirm("제출 후에는 수정할 수 없습니다. 제출하시겠습니까?")) return;
+    if (
+      !confirm(
+        editing
+          ? "수정한 내용으로 다시 제출할까요?\n이전 제출본은 기록으로 보관되고, 심사는 다시 제출한 지원서로 진행됩니다."
+          : "제출하시겠습니까?\n제출 후에도 접수 마감 전까지는 [수정하기]로 고쳐 다시 제출할 수 있습니다."
+      )
+    )
+      return;
     setError(null);
     setOk(null);
     startTransition(async () => {
@@ -528,7 +546,26 @@ export default function ApplyForm({
     if (idx > 0) setTab(TAB_ORDER[idx - 1]);
   }
 
-  const readOnly = alreadySubmitted;
+  const readOnly = alreadySubmitted && !editing;
+
+  // [수정하기] / [수정 취소] / [이전 지원서 불러오기] — 서버에서 상태를 바꾼 뒤 새로 불러옵니다.
+  function runAndReload(
+    action: () => Promise<{ ok: true } | { ok: false; message: string }>,
+    confirmMsg?: string
+  ) {
+    if (confirmMsg && !confirm(confirmMsg)) return;
+    setError(null);
+    setOk(null);
+    startTransition(async () => {
+      try {
+        const res = await action();
+        if (res.ok) window.location.reload();
+        else setError(res.message);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "처리 중 오류가 발생했습니다.");
+      }
+    });
+  }
 
   // 동의 항목 key → 체크 상태/세터 바인딩(CONSENT_ITEMS 순서대로 렌더).
   const consentChecks: Record<
@@ -547,13 +584,72 @@ export default function ApplyForm({
 
   return (
     <div className="space-y-4">
+      {!alreadySubmitted && hasPrevious && (
+        <section className="rounded-xl border border-line border-l-4 border-l-brand-blue bg-card p-4 shadow-sm">
+          <p className="text-sm font-bold text-ink">이전에 낸 지원서가 있습니다</p>
+          <p className="mt-1 text-xs text-ink-muted sm:text-sm">
+            다른 공고에 냈던 지원서 내용(인적사항·이력·자기소개·첨부파일)을 이 지원서로
+            복사해 채웁니다. 이전 지원서는 바뀌지 않으며, 동의·서명은 새로 해야 합니다.
+          </p>
+          <button
+            type="button"
+            disabled={pending}
+            onClick={() =>
+              runAndReload(
+                () => loadPreviousApplication(posting.slug),
+                "지금 작성 중인 내용이 이전 지원서 내용으로 바뀝니다. 불러올까요?"
+              )
+            }
+            className={`${btnSecondary} mt-3`}
+          >
+            {pending ? "불러오는 중…" : "이전 지원서 불러오기"}
+          </button>
+        </section>
+      )}
+
       {alreadySubmitted && (
         <div className="space-y-3">
-          <div className={noticeSuccess}>
+          <div className={editing ? noticeWarning : noticeSuccess}>
             {viewOnly
               ? "접수가 마감되었습니다. 아래는 제출하신 지원서 사본이며 수정할 수 없습니다."
-              : "이미 접수 완료된 지원서입니다. 수정할 수 없습니다."}
+              : editing
+                ? "제출한 지원서를 수정하고 있습니다. 마지막 탭에서 [다시 제출]을 눌러야 반영되며, 그 전까지 심사는 이전 제출본으로 진행됩니다."
+                : canEdit
+                  ? "접수 완료된 지원서입니다. 접수 마감 전까지는 [수정하기]로 고쳐 다시 제출할 수 있습니다."
+                  : "이미 접수 완료된 지원서입니다. 심사가 시작되어 수정할 수 없습니다."}
+            {revisionCount > 0 && (
+              <span className="ml-1 text-xs">({revisionCount}회 수정 제출)</span>
+            )}
           </div>
+          {canEdit && (
+            <div className="flex flex-wrap gap-2">
+              {editing ? (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() =>
+                    runAndReload(
+                      () => cancelEditApplication(posting.slug),
+                      "수정한 내용을 버리고 제출한 지원서로 되돌릴까요?"
+                    )
+                  }
+                  className={btnSecondary}
+                >
+                  수정 취소
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={pending}
+                  onClick={() => runAndReload(() => startEditApplication(posting.slug))}
+                  className={applyBtnPrimary}
+                >
+                  {pending ? "준비 중…" : "수정하기"}
+                </button>
+              )}
+            </div>
+          )}
+          {error && !editing && <p className={noticeError}>{error}</p>}
 
           {/* 접수번호 안내 — 공고에는 뒷 4자리만 공개되므로 그 부분을 크게 강조. */}
           {applicantNumber && (
@@ -604,8 +700,8 @@ export default function ApplyForm({
           <h4 className="text-sm font-bold text-ink sm:text-base">
             {posting.title}
           </h4>
-          <span className={alreadySubmitted ? badgeSuccess : badgeNeutral}>
-            {alreadySubmitted ? "접수 완료" : "작성 중"}
+          <span className={alreadySubmitted && !editing ? badgeSuccess : badgeNeutral}>
+            {editing ? "제출 완료(수정 중)" : alreadySubmitted ? "접수 완료" : "작성 중"}
           </span>
         </div>
 
@@ -984,7 +1080,7 @@ export default function ApplyForm({
                 }
                 className={`${applyBtnPrimary} mt-4 w-full sm:w-auto sm:px-10`}
               >
-                {pending ? "제출 중…" : "최종 제출"}
+                {pending ? "제출 중…" : editing ? "다시 제출" : "최종 제출"}
               </button>
             )}
           </div>

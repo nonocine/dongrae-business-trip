@@ -23,23 +23,38 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { verifyPayload } from "@/lib/signedCookie";
 import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import { sendPlainMail, isMailerConfigured } from "@/lib/mailer";
+import { recruitmentApplyUrl } from "@/lib/siteUrl";
 import {
   APPLICANT_DOC_MAX,
   APPLICANT_DOC_TYPES,
   APPLICANT_PHOTO_MAX,
   APPLICANT_PHOTO_TYPES,
+  applicantFileKindOf,
   applicantStoragePath,
   canSignApplicantPath,
   checkApplicantFile,
+  isInPostingFolder,
   isSafeSlot,
   resolveOwnApplicant,
   type ApplicantFileKind,
 } from "@/lib/applicantUpload";
+import {
+  applicationFilePaths,
+  applicationSnapshot,
+  normalizeDocumentMap,
+} from "@/lib/recruitmentApplicationData";
 
 // =====================================================================
 // 채용 지원 — 외부 지원자가 채용 공고에 직접 접수하는 흐름
 //   * 본인 확인 — 카카오 로그인(kakao_id). 이메일은 연락처로만 사용.
 //   * 임시저장 → 첨부서류 업로드 → 동의 → 최종 제출 순서.
+//   * 2026-12 — 지원서 입력값은 공고별 지원(recruitment_applications)에 저장합니다.
+//     카카오 계정 행(recruitment_applicants)은 '같은 사람' 확인과 접수번호만 씁니다.
+//     → 다른 공고에 지원해도 이전 공고 지원서는 바뀌지 않습니다.
+//     새 공고는 [이전 지원서 불러오기](loadPreviousApplication)로 복사해 채웁니다.
+//   * 제출 후 마감 전 수정 — [수정하기](startEditApplication) → 수정 내용은 edit_draft 에만
+//     저장(심사는 계속 마지막 제출본) → [다시 제출] 때 직전 제출본을
+//     recruitment_application_versions 에 보관하고 본문을 바꿉니다. 마감 후에는 모두 거부.
 //   * 첨부서류는 hr-documents Private 버킷의
 //     recruitment/{posting_id}/{applicant_id}/ 경로에 저장됩니다.
 // =====================================================================
@@ -47,6 +62,9 @@ import {
 // 카카오 세션 쿠키 — /api/auth/kakao/callback 에서 세팅.
 const KAKAO_ID_COOKIE = "kakao_id";
 const KAKAO_NICKNAME_COOKIE = "kakao_nickname";
+
+// 상태 변경 기록(recruitment_status_logs)에 남는 '누가' — 지원자 본인.
+const APPLICANT_ACTOR = "지원자 본인";
 
 export type KakaoSession = {
   kakaoId: string;
@@ -102,7 +120,7 @@ export type ApplyPosting = {
   required_documents: RequiredDoc[];
 };
 
-// 외부 지원자
+// 지원서 입력값(화면 폼) — id·applicant_number 는 카카오 계정 행, 나머지는 이 공고 지원서.
 export type RecruitmentApplicant = {
   id: string;
   applicant_number: string;
@@ -147,6 +165,11 @@ export type RecruitmentApplication = {
   applicant_id: string;
   status: RecruitmentApplicationStatus;
   submitted_at: string | null;
+  // 제출 후 마감 전 수정 중(edit_draft 있음) — 다시 제출 전까지 심사는 마지막 제출본.
+  editing: boolean;
+  // 수정 재제출 횟수(0 = 처음 제출본 그대로).
+  revision_count: number;
+  last_submitted_at: string | null;
 };
 
 function normalizeRequiredDocs(raw: unknown): RequiredDoc[] {
@@ -164,20 +187,28 @@ function normalizeRequiredDocs(raw: unknown): RequiredDoc[] {
     .filter((d) => d.key.length > 0 && d.label.length > 0);
 }
 
-function normalizeDocuments(raw: unknown): Record<string, string> {
-  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-    if (typeof v === "string" && v.trim().length > 0) out[k] = v;
+// jsonb 컬럼은 객체/배열로 내려올 수도, 문자열로 내려올 수도 있어
+// 기존 parseXxxInput(string|null) 헬퍼에 맞춰 문자열로 정규화합니다.
+function jsonbToString(v: unknown): string | null {
+  if (v == null) return null;
+  if (typeof v === "string") return v;
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return null;
   }
-  return out;
 }
 
-function normalizeApplicant(raw: Record<string, unknown>): RecruitmentApplicant {
+// 지원서 입력값(form) + 카카오 계정(id·접수번호) → 화면용 지원자.
+function formToApplicant(
+  form: Record<string, unknown> | null,
+  person: { id: string; applicant_number: string; kakao_id: string | null }
+): RecruitmentApplicant {
+  const raw = form ?? {};
   return {
-    id: String(raw.id ?? ""),
-    applicant_number: String(raw.applicant_number ?? ""),
-    kakao_id: (raw.kakao_id as string | null) ?? null,
+    id: person.id,
+    applicant_number: person.applicant_number,
+    kakao_id: person.kakao_id,
     name: String(raw.name ?? ""),
     birth_date: String(raw.birth_date ?? ""),
     gender: (raw.gender as "M" | "F" | null) ?? null,
@@ -194,7 +225,7 @@ function normalizeApplicant(raw: Record<string, unknown>): RecruitmentApplicant 
     self_development: (raw.self_development as string | null) ?? null,
     career_summary: (raw.career_summary as string | null) ?? null,
     philosophy: (raw.philosophy as string | null) ?? null,
-    documents: normalizeDocuments(raw.documents),
+    documents: normalizeDocumentMap(raw.documents),
     agreed_privacy: raw.agreed_privacy === true,
     agreed_criminal_check: raw.agreed_criminal_check === true,
     agreed_truth: raw.agreed_truth === true,
@@ -207,16 +238,11 @@ function normalizeApplicant(raw: Record<string, unknown>): RecruitmentApplicant 
   };
 }
 
-// jsonb 컬럼은 객체/배열로 내려올 수도, 문자열로 내려올 수도 있어
-// 기존 parseXxxInput(string|null) 헬퍼에 맞춰 문자열로 정규화합니다.
-function jsonbToString(v: unknown): string | null {
-  if (v == null) return null;
-  if (typeof v === "string") return v;
-  try {
-    return JSON.stringify(v);
-  } catch {
-    return null;
-  }
+function editDraftOf(raw: Record<string, unknown>): Record<string, unknown> | null {
+  const d = raw.edit_draft;
+  return d != null && typeof d === "object" && !Array.isArray(d)
+    ? (d as Record<string, unknown>)
+    : null;
 }
 
 function normalizeApplication(
@@ -228,6 +254,9 @@ function normalizeApplication(
     applicant_id: String(raw.applicant_id ?? ""),
     status: (raw.status as RecruitmentApplicationStatus) ?? "draft",
     submitted_at: (raw.submitted_at as string | null) ?? null,
+    editing: editDraftOf(raw) != null,
+    revision_count: Number(raw.revision_count ?? 0) || 0,
+    last_submitted_at: (raw.last_submitted_at as string | null) ?? null,
   };
 }
 
@@ -263,47 +292,104 @@ export async function getApplyPosting(
   };
 }
 
+// 카카오 계정 행(같은 사람) — 없으면 null.
+async function findPerson(
+  kakaoId: string
+): Promise<{ id: string; applicant_number: string; kakao_id: string | null } | null> {
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_applicants")
+    .select("id, applicant_number, kakao_id")
+    .eq("kakao_id", kakaoId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) return null;
+  const r = data as Record<string, unknown>;
+  return {
+    id: String(r.id ?? ""),
+    applicant_number: String(r.applicant_number ?? ""),
+    kakao_id: (r.kakao_id as string | null) ?? null,
+  };
+}
+
+// 카카오 계정 행 — 없으면 만듭니다(지원서 내용은 넣지 않음).
+async function ensurePerson(
+  kakaoId: string
+): Promise<{ id: string; applicant_number: string; kakao_id: string | null }> {
+  const found = await findPerson(kakaoId);
+  if (found) return found;
+  const applicantNumber = generateApplicantNumber();
+  const { data: inserted, error: insErr } = await supabaseAdmin
+    .from("recruitment_applicants")
+    .insert({ applicant_number: applicantNumber, kakao_id: kakaoId })
+    .select("id")
+    .single();
+  if (insErr) throw new Error(insErr.message);
+  return {
+    id: String((inserted as { id: unknown }).id),
+    applicant_number: applicantNumber,
+    kakao_id: kakaoId,
+  };
+}
+
+// 이 사람의 '다른 공고' 지원서 중 불러올 만한 것 — 제출본 우선, 최근 것.
+async function findPreviousApplication(
+  applicantId: string,
+  excludePostingId: string
+): Promise<Record<string, unknown> | null> {
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_applications")
+    .select("*")
+    .eq("applicant_id", applicantId)
+    .neq("posting_id", excludePostingId)
+    .is("anonymized_at", null);
+  if (error) throw new Error(error.message);
+  const rows = ((data ?? []) as Record<string, unknown>[]).filter(
+    (r) => typeof r.name === "string" && r.name.trim().length > 0
+  );
+  if (rows.length === 0) return null;
+  const time = (r: Record<string, unknown>) =>
+    new Date(
+      String(r.last_submitted_at ?? r.submitted_at ?? r.updated_at ?? 0)
+    ).getTime() || 0;
+  rows.sort((a, b) => {
+    const as = a.status !== "draft" ? 1 : 0;
+    const bs = b.status !== "draft" ? 1 : 0;
+    if (as !== bs) return bs - as;
+    return time(b) - time(a);
+  });
+  return rows[0];
+}
+
 // =====================================================================
-// 임시저장 지원서 조회 — 카카오 세션의 kakao_id 로 본인 행을 찾습니다.
-//   * 같은 사람이 여러 공고에 지원해도 applicant 행은 1개(kakao_id unique).
-//   * 공고별 application 행은 별도 — 본 공고와 매칭되는 것만 반환합니다.
-//   * application 이 없으면 applicant 만 로드(applicant 만 있어도 폼 자동 채움).
+// 지원서 조회 — 카카오 세션의 본인 + 이 공고 지원서.
+//   * applicant  = 이 공고 지원서의 '마지막 제출본(또는 작성 중)' 입력값
+//   * editApplicant = 제출 후 수정 중이면 그 수정 내용(아니면 null)
+//   * hasPrevious = 다른 공고에 낸 지원서가 있어 [이전 지원서 불러오기] 가능
 // =====================================================================
-export async function getApplicationDraft(
-  slug: string
-): Promise<
-  | { applicant: RecruitmentApplicant; application: RecruitmentApplication | null }
-  | null
-> {
+export async function getApplicationDraft(slug: string): Promise<{
+  applicant: RecruitmentApplicant;
+  editApplicant: RecruitmentApplicant | null;
+  application: RecruitmentApplication | null;
+  hasPrevious: boolean;
+} | null> {
   const session = await getKakaoSession();
   if (!session || !slug) return null;
 
   const posting = await getApplyPosting(slug);
   if (!posting) return null;
 
-  const { data: appRaw, error: aErr } = await supabaseAdmin
-    .from("recruitment_applicants")
-    .select("*")
-    .eq("kakao_id", session.kakaoId)
-    .maybeSingle();
-  if (aErr) throw new Error(aErr.message);
-  if (!appRaw) return null;
+  const person = await findPerson(session.kakaoId);
+  if (!person) return null;
 
-  const applicant = normalizeApplicant(appRaw as Record<string, unknown>);
-
-  const { data: rowRaw, error: rErr } = await supabaseAdmin
-    .from("recruitment_applications")
-    .select("*")
-    .eq("posting_id", posting.id)
-    .eq("applicant_id", applicant.id)
-    .maybeSingle();
-  if (rErr) throw new Error(rErr.message);
+  const row = await findExistingApplication(posting.id, person.id);
+  const prev = await findPreviousApplication(person.id, posting.id);
+  const draft = row ? editDraftOf(row) : null;
 
   return {
-    applicant,
-    application: rowRaw
-      ? normalizeApplication(rowRaw as Record<string, unknown>)
-      : null,
+    applicant: formToApplicant(row, person),
+    editApplicant: draft ? formToApplicant(draft, person) : null,
+    application: row ? normalizeApplication(row) : null,
+    hasPrevious: prev != null,
   };
 }
 
@@ -366,13 +452,11 @@ function parseConsentSnapshot(
   }
 }
 
-// 폼에서 지원자 입력값을 뽑아 row 모양으로 만듭니다.
-//   * draft / submit 공통 사용. 미입력 텍스트 필드는 null 로 둡니다.
-//   * draft 는 어떤 필드도 필수 아님 — 호출 쪽에서 별도 검증 없음.
+// 폼에서 지원서 입력값을 뽑아 row 모양으로 만듭니다(사진·첨부 경로는 업로드 액션이 관리).
+//   * draft / submit / 수정 중 공통 사용. 미입력 텍스트 필드는 null 로 둡니다.
 //   * submit 은 호출 쪽에서 필수값(이름·생년월일·이메일·전화·동의 3종) 사전 검증.
-//   * 따라서 컬럼 NOT NULL 제약은 DB 에서 해제되어 있어야 합니다.
 //   * 동의 서명/스냅샷은 입력돼 있을 때만 채웁니다(서명 시각 = 저장 시각).
-function buildApplicantRow(
+function buildApplicationFormRow(
   formData: FormData,
   kakaoId: string | null
 ): Record<string, unknown> {
@@ -421,12 +505,11 @@ function buildApplicantRow(
     consent_snapshot: consentSnapshot,
     // 서명이 들어온 경우에만 동의 시각을 기록(제출 시 = 제출 시각).
     consent_at: consentSignature ? new Date().toISOString() : null,
-    updated_at: new Date().toISOString(),
   };
 }
 
 // posting 조회 + 접수 기간(시작 전/마감) 검증. 통과하면 posting 반환.
-//   * 클라이언트 우회로 기간 밖 지원·임시저장·업로드가 들어와도 서버에서 차단.
+//   * 클라이언트 우회로 기간 밖 지원·임시저장·업로드·수정이 들어와도 서버에서 차단.
 async function loadOpenPosting(slug: string): Promise<ApplyPosting> {
   const posting = await getApplyPosting(slug);
   if (!posting) throw new Error("공고를 찾을 수 없습니다.");
@@ -440,11 +523,11 @@ async function loadOpenPosting(slug: string): Promise<ApplyPosting> {
   return posting;
 }
 
-// 기존에 같은 공고로 제출 완료된 지원서가 있는지 확인.
+// 이 공고의 본인 지원서 행(전체 칸) — 없으면 null.
 async function findExistingApplication(
   postingId: string,
   applicantId: string
-): Promise<RecruitmentApplication | null> {
+): Promise<Record<string, unknown> | null> {
   const { data, error } = await supabaseAdmin
     .from("recruitment_applications")
     .select("*")
@@ -452,8 +535,7 @@ async function findExistingApplication(
     .eq("applicant_id", applicantId)
     .maybeSingle();
   if (error) throw new Error(error.message);
-  if (!data) return null;
-  return normalizeApplication(data as Record<string, unknown>);
+  return (data as Record<string, unknown> | null) ?? null;
 }
 
 // =====================================================================
@@ -475,8 +557,7 @@ async function sendApplicationReceiptMail(input: {
   if (!to || !isMailerConfigured()) return;
 
   const last4 = applicantNumberLast4(input.applicantNumber);
-  const base = siteBaseUrl();
-  const applyUrl = base ? `${base}/recruitment/${input.slug}/apply` : "";
+  const applyUrl = recruitmentApplyUrl(input.slug);
 
   // null = 값이 없어 생략할 줄, "" = 의도한 빈 줄.
   const lines: (string | null)[] = [
@@ -494,9 +575,10 @@ async function sendApplicationReceiptMail(input: {
     `접수번호를 비공개 처리합니다. 본인 여부는 위 접수번호 뒷 4자리(${last4})로`,
     "확인해 주시기 바랍니다.",
     "",
-    "접수가 마감된 뒤에도 채용 절차가 끝나기 전까지는, 지원 당시 사용하신",
-    "카카오 계정으로 로그인하시면 제출한 지원서를 다시 확인하실 수 있습니다.",
-    applyUrl || null,
+    "접수 마감 전까지는 같은 카카오 계정으로 로그인해 제출한 지원서를 수정해",
+    "다시 제출할 수 있고, 마감 뒤에도 채용 절차가 끝나기 전까지는 제출한",
+    "지원서를 다시 확인하실 수 있습니다.",
+    applyUrl,
     "",
     "본 메일은 발신 전용입니다.",
     "동래구청소년센터",
@@ -509,10 +591,35 @@ async function sendApplicationReceiptMail(input: {
   });
 }
 
+// 관리자 채널 알림(부가기능) — 실패해도 지원 제출에는 절대 영향 없게 완전 격리.
+async function notifyAdmins(posting: ApplyPosting, slug: string, text: string): Promise<void> {
+  try {
+    const { count } = await supabaseAdmin
+      .from("recruitment_applications")
+      .select("id", { count: "exact", head: true })
+      .eq("posting_id", posting.id)
+      .neq("status", "draft");
+    const base = siteBaseUrl();
+    const link = base
+      ? `\n${slackLink(`${base}/hr/recruitment/${slug}`, "지원자 목록 보기")}`
+      : "";
+    await sendSlack(
+      "SLACK_WEBHOOK_ADMIN",
+      `📥 [${posting.title}] ${text} (누적 ${count ?? 0}명)${link}`
+    );
+  } catch (notifyErr) {
+    console.warn(
+      "[slack] 지원 알림 실패:",
+      notifyErr instanceof Error ? notifyErr.message : notifyErr
+    );
+  }
+}
+
 // =====================================================================
 // 임시저장 — 어느 탭에서든 호출 가능. 어떤 필드도 필수 아님.
-//   * 본인 확인은 카카오 세션으로만 강제(인증 게이트).
-//   * 입력값 검증은 submit 에서만. 여기서는 들어온 값 그대로 저장.
+//   * 작성 중(draft): 이 공고 지원서 본문에 저장.
+//   * 제출 후 수정 중(submitted + 마감 전): edit_draft 에만 저장 — 심사는 마지막 제출본.
+//   * 그 외(심사 진행됨) 는 거부.
 // =====================================================================
 export async function saveApplicationDraft(
   slug: string,
@@ -521,67 +628,49 @@ export async function saveApplicationDraft(
   try {
     const posting = await loadOpenPosting(slug);
     const kakaoId = await requireKakaoId();
+    const person = await ensurePerson(kakaoId);
 
-    // applicant 행 식별 — kakao_id 로만 조회(폼의 applicant_id 는 신뢰하지 않음).
-    let applicantId: string | null = null;
-    let applicantNumber: string | null = null;
+    const existing = await findExistingApplication(posting.id, person.id);
+    const formRow = buildApplicationFormRow(formData, kakaoId);
+    const nowIso = new Date().toISOString();
 
-    const { data: found, error: fErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .select("id, applicant_number")
-      .eq("kakao_id", kakaoId)
-      .maybeSingle();
-    if (fErr) throw new Error(fErr.message);
-    if (found) {
-      applicantId = String((found as { id: unknown }).id);
-      applicantNumber = String(
-        (found as { applicant_number: unknown }).applicant_number
-      );
+    if (existing && existing.status === "submitted") {
+      // 제출본 수정 중 — 사진·첨부는 지금 수정 내용(없으면 제출본)의 것을 그대로.
+      const base = editDraftOf(existing) ?? existing;
+      const draft = {
+        ...applicationSnapshot(base),
+        ...formRow,
+      };
+      const { error } = await supabaseAdmin
+        .from("recruitment_applications")
+        .update({ edit_draft: draft, updated_at: nowIso })
+        .eq("id", String(existing.id));
+      if (error) throw new Error(error.message);
+      revalidatePath(`/recruitment/${slug}/apply`);
+      return {
+        ok: true,
+        applicantId: person.id,
+        applicationId: String(existing.id),
+        applicantNumber: person.applicant_number,
+      };
+    }
+    if (existing && existing.status !== "draft") {
+      return {
+        ok: false,
+        message: "심사가 시작된 지원서는 수정할 수 없습니다.",
+      };
     }
 
-    // 이미 같은 공고에 제출 완료된 상태면 임시저장 불가.
-    if (applicantId) {
-      const existing = await findExistingApplication(posting.id, applicantId);
-      if (existing && existing.status !== "draft") {
-        return {
-          ok: false,
-          message: "이미 접수 완료된 지원서는 수정할 수 없습니다.",
-        };
-      }
-    }
-
-    const row = buildApplicantRow(formData, kakaoId);
-
-    if (applicantId) {
-      const { error: upErr } = await supabaseAdmin
-        .from("recruitment_applicants")
-        .update(row)
-        .eq("id", applicantId);
-      if (upErr) throw new Error(upErr.message);
-    } else {
-      applicantNumber = generateApplicantNumber();
-      const { data: inserted, error: insErr } = await supabaseAdmin
-        .from("recruitment_applicants")
-        .insert({
-          ...row,
-          applicant_number: applicantNumber,
-          kakao_id: kakaoId,
-        })
-        .select("id")
-        .single();
-      if (insErr) throw new Error(insErr.message);
-      applicantId = String((inserted as { id: unknown }).id);
-    }
-
-    // recruitment_applications upsert(draft).
+    // recruitment_applications upsert(draft) — 이 공고 지원서에만 저장.
     const { data: appRow, error: appErr } = await supabaseAdmin
       .from("recruitment_applications")
       .upsert(
         {
           posting_id: posting.id,
-          applicant_id: applicantId,
+          applicant_id: person.id,
           status: "draft",
-          updated_at: new Date().toISOString(),
+          ...formRow,
+          updated_at: nowIso,
         },
         { onConflict: "posting_id,applicant_id" }
       )
@@ -593,9 +682,9 @@ export async function saveApplicationDraft(
     revalidatePath(`/recruitment/${slug}/apply`);
     return {
       ok: true,
-      applicantId,
+      applicantId: person.id,
       applicationId,
-      applicantNumber: applicantNumber ?? "",
+      applicantNumber: person.applicant_number,
     };
   } catch (e) {
     return {
@@ -607,10 +696,10 @@ export async function saveApplicationDraft(
 }
 
 // =====================================================================
-// 최종 제출 — 탭 9 동의 확인 후 호출.
+// 제출 — 탭 9 동의 확인 후 호출.
+//   * 처음 제출(draft → submitted) 과 수정 재제출(submitted 그대로) 둘 다 여기로.
 //   * 필수 입력값(이름/생년월일/연락처/이메일) 및 필수 첨부서류 검증.
-//   * 동의 3종 모두 true 여야 통과.
-//   * 마감 시각 지났으면 거부.
+//   * 동의 3종 모두 true 여야 통과. 마감 시각 지났으면 거부.
 // =====================================================================
 export async function submitApplication(
   slug: string,
@@ -641,68 +730,19 @@ export async function submitApplication(
       return { ok: false, message: "모든 동의 항목에 체크해주세요." };
     }
 
-    // applicant 식별 — kakao_id 로만 조회.
-    let applicantId: string | null = null;
-    let applicantNumber: string | null = null;
+    const person = await ensurePerson(kakaoId);
+    const existing = await findExistingApplication(posting.id, person.id);
+    const formRow = buildApplicationFormRow(formData, kakaoId);
 
-    const { data: found, error: fErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .select("id, applicant_number")
-      .eq("kakao_id", kakaoId)
-      .maybeSingle();
-    if (fErr) throw new Error(fErr.message);
-    if (found) {
-      applicantId = String((found as { id: unknown }).id);
-      applicantNumber = String(
-        (found as { applicant_number: unknown }).applicant_number
-      );
+    if (existing && existing.status === "submitted") {
+      return await resubmit(posting, slug, person, existing, formRow);
+    }
+    if (existing && existing.status !== "draft") {
+      return { ok: false, message: "이미 접수 완료된 지원서입니다." };
     }
 
-    // 이미 제출 완료 상태면 거부.
-    if (applicantId) {
-      const existing = await findExistingApplication(posting.id, applicantId);
-      if (existing && existing.status !== "draft") {
-        return {
-          ok: false,
-          message: "이미 접수 완료된 지원서입니다.",
-        };
-      }
-    }
-
-    const row = buildApplicantRow(formData, kakaoId);
-
-    if (applicantId) {
-      const { error: upErr } = await supabaseAdmin
-        .from("recruitment_applicants")
-        .update(row)
-        .eq("id", applicantId);
-      if (upErr) throw new Error(upErr.message);
-    } else {
-      applicantNumber = generateApplicantNumber();
-      const { data: inserted, error: insErr } = await supabaseAdmin
-        .from("recruitment_applicants")
-        .insert({
-          ...row,
-          applicant_number: applicantNumber,
-          kakao_id: kakaoId,
-        })
-        .select("id")
-        .single();
-      if (insErr) throw new Error(insErr.message);
-      applicantId = String((inserted as { id: unknown }).id);
-    }
-
-    // 필수 첨부서류 검증 — 저장된 documents 확인.
-    const { data: docRow, error: dErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .select("documents")
-      .eq("id", applicantId)
-      .maybeSingle();
-    if (dErr) throw new Error(dErr.message);
-    const documents = normalizeDocuments(
-      (docRow as { documents?: unknown } | null)?.documents
-    );
-
+    // 필수 첨부서류 검증 — 이 공고 지원서에 저장된 documents 확인.
+    const documents = normalizeDocumentMap(existing?.documents);
     const missingDocs = posting.required_documents
       .filter((d) => d.required && !documents[d.key])
       .map((d) => d.label);
@@ -713,16 +753,21 @@ export async function submitApplication(
       };
     }
 
-    // applications 행을 submitted 로 업데이트.
+    const nowIso = new Date().toISOString();
     const { data: appRow, error: appErr } = await supabaseAdmin
       .from("recruitment_applications")
       .upsert(
         {
           posting_id: posting.id,
-          applicant_id: applicantId,
+          applicant_id: person.id,
+          ...formRow,
           status: "submitted",
-          submitted_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
+          submitted_at: nowIso,
+          last_submitted_at: nowIso,
+          status_changed_by: APPLICANT_ACTOR,
+          status_changed_at: nowIso,
+          status_note: "지원서 제출",
+          updated_at: nowIso,
         },
         { onConflict: "posting_id,applicant_id" }
       )
@@ -734,14 +779,12 @@ export async function submitApplication(
     revalidatePath(`/recruitment/${slug}/apply`);
 
     // 지원자 접수완료 메일(부가기능) — 슬랙 알림과 같은 원칙으로 완전 격리합니다.
-    //   * 발송 실패·미설정은 로그만 남기고 제출은 성공 처리합니다.
-    //   * 이 지점은 draft → submitted 전이에서만 도달합니다(위에서 이미 제출된
-    //     건은 return 으로 차단) → 중복 발송이 발생하지 않습니다.
+    //   * 이 지점은 draft → submitted 전이에서만 도달합니다 → 중복 발송 없음.
     try {
       await sendApplicationReceiptMail({
         to: email,
         applicantName: name,
-        applicantNumber: applicantNumber ?? "",
+        applicantNumber: person.applicant_number,
         postingTitle: posting.title,
         postingField: posting.field,
         slug,
@@ -753,34 +796,13 @@ export async function submitApplication(
       );
     }
 
-    // 관리자 채널 알림(부가기능) — 실패해도 지원 제출에는 절대 영향 없게 완전 격리.
-    //   (지원자 입장에서 제출이 막히면 안 됨이 최우선)
-    try {
-      const { count } = await supabaseAdmin
-        .from("recruitment_applications")
-        .select("id", { count: "exact", head: true })
-        .eq("posting_id", posting.id)
-        .neq("status", "draft");
-      const base = siteBaseUrl();
-      const link = base
-        ? `\n${slackLink(`${base}/hr/recruitment/${slug}`, "지원자 목록 보기")}`
-        : "";
-      await sendSlack(
-        "SLACK_WEBHOOK_ADMIN",
-        `📥 [${posting.title}] ${name}님 지원 완료 (누적 ${count ?? 0}명)${link}`
-      );
-    } catch (notifyErr) {
-      console.warn(
-        "[slack] 지원 완료 알림 실패:",
-        notifyErr instanceof Error ? notifyErr.message : notifyErr
-      );
-    }
+    await notifyAdmins(posting, slug, `${name}님 지원 완료`);
 
     return {
       ok: true,
-      applicantId,
+      applicantId: person.id,
       applicationId,
-      applicantNumber: applicantNumber ?? "",
+      applicantNumber: person.applicant_number,
     };
   } catch (e) {
     return {
@@ -791,56 +813,367 @@ export async function submitApplication(
   }
 }
 
+// 수정 재제출 — 직전 제출본을 이력(recruitment_application_versions)에 보관하고 본문 교체.
+//   * 동시에 두 번 눌러도 이력 번호(unique)와 revision_count 조건으로 한 번만 반영.
+async function resubmit(
+  posting: ApplyPosting,
+  slug: string,
+  person: { id: string; applicant_number: string },
+  existing: Record<string, unknown>,
+  formRow: Record<string, unknown>
+): Promise<SaveOk | SaveErr> {
+  const applicationId = String(existing.id);
+  const source = editDraftOf(existing) ?? existing;
+  const documents = normalizeDocumentMap(source.documents);
+  const missingDocs = posting.required_documents
+    .filter((d) => d.required && !documents[d.key])
+    .map((d) => d.label);
+  if (missingDocs.length > 0) {
+    return {
+      ok: false,
+      message: `필수 첨부서류가 누락되었습니다: ${missingDocs.join(", ")}`,
+    };
+  }
+
+  const prevCount = Number(existing.revision_count ?? 0) || 0;
+  const version = prevCount + 1;
+  const { data: verRow, error: verErr } = await supabaseAdmin
+    .from("recruitment_application_versions")
+    .insert({
+      application_id: applicationId,
+      version,
+      data: applicationSnapshot(existing),
+      submitted_at:
+        (existing.last_submitted_at as string | null) ??
+        (existing.submitted_at as string | null) ??
+        null,
+    })
+    .select("id")
+    .single();
+  if (verErr) {
+    if (/duplicate|unique/i.test(verErr.message))
+      return { ok: false, message: "이미 다시 제출되었습니다. 새로 고침해 주세요." };
+    throw new Error(verErr.message);
+  }
+  const versionId = String((verRow as { id: unknown }).id);
+
+  const nowIso = new Date().toISOString();
+  const { data: updated, error: upErr } = await supabaseAdmin
+    .from("recruitment_applications")
+    .update({
+      ...formRow,
+      photo_url: (source.photo_url as string | null) ?? null,
+      documents,
+      edit_draft: null,
+      revision_count: version,
+      last_submitted_at: nowIso,
+      updated_at: nowIso,
+    })
+    .eq("id", applicationId)
+    .eq("status", "submitted")
+    .eq("revision_count", prevCount)
+    .select("id")
+    .maybeSingle();
+  if (upErr || !updated) {
+    await supabaseAdmin
+      .from("recruitment_application_versions")
+      .delete()
+      .eq("id", versionId);
+    if (upErr) throw new Error(upErr.message);
+    return { ok: false, message: "심사가 시작되었거나 이미 다시 제출되었습니다. 새로 고침해 주세요." };
+  }
+
+  // 상태는 그대로(submitted)라 트리거가 남기지 않으므로 직접 한 줄.
+  const { error: logErr } = await supabaseAdmin.from("recruitment_status_logs").insert({
+    application_id: applicationId,
+    from_status: "submitted",
+    to_status: "submitted",
+    changed_by: APPLICANT_ACTOR,
+    note: `수정 재제출 (${version}회)`,
+  });
+  if (logErr) console.warn("[recruitment] 수정 재제출 기록 실패:", logErr.message);
+
+  revalidatePath(`/recruitment/${slug}/apply`);
+  await notifyAdmins(
+    posting,
+    slug,
+    `${String(formRow.name ?? "")}님 지원서 수정 재제출(${version}회)`
+  );
+  return {
+    ok: true,
+    applicantId: person.id,
+    applicationId,
+    applicantNumber: person.applicant_number,
+  };
+}
+
+// =====================================================================
+// 제출 후 수정 시작 / 취소 — 마감 전, 상태가 '접수완료(submitted)' 일 때만.
+// =====================================================================
+export async function startEditApplication(
+  slug: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const posting = await loadOpenPosting(slug);
+    const kakaoId = await requireKakaoId();
+    const person = await findPerson(kakaoId);
+    if (!person) return { ok: false, message: "지원서를 찾을 수 없습니다." };
+    const existing = await findExistingApplication(posting.id, person.id);
+    if (!existing || existing.status !== "submitted")
+      return { ok: false, message: "접수완료 상태의 지원서만 수정할 수 있습니다." };
+    if (!editDraftOf(existing)) {
+      const { error } = await supabaseAdmin
+        .from("recruitment_applications")
+        .update({
+          edit_draft: applicationSnapshot(existing),
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", String(existing.id));
+      if (error) throw new Error(error.message);
+    }
+    revalidatePath(`/recruitment/${slug}/apply`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "수정을 시작하지 못했습니다." };
+  }
+}
+
+export async function cancelEditApplication(
+  slug: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const posting = await getApplyPosting(slug);
+    if (!posting) return { ok: false, message: "공고를 찾을 수 없습니다." };
+    const kakaoId = await requireKakaoId();
+    const person = await findPerson(kakaoId);
+    if (!person) return { ok: false, message: "지원서를 찾을 수 없습니다." };
+    const existing = await findExistingApplication(posting.id, person.id);
+    if (!existing) return { ok: false, message: "지원서를 찾을 수 없습니다." };
+    const draft = editDraftOf(existing);
+    if (!draft) return { ok: true };
+
+    // 수정 중에 새로 올린 파일만 정리(제출본이 쓰는 파일은 그대로).
+    const keep = new Set(applicationFilePaths({ ...existing, edit_draft: null }));
+    const orphan = applicationFilePaths({ photo_url: draft.photo_url, documents: draft.documents })
+      .filter((p) => !keep.has(p) && isInPostingFolder(p, posting.id, person.id));
+
+    const { error } = await supabaseAdmin
+      .from("recruitment_applications")
+      .update({ edit_draft: null, updated_at: new Date().toISOString() })
+      .eq("id", String(existing.id));
+    if (error) throw new Error(error.message);
+    if (orphan.length > 0) await removeHrDocuments(orphan);
+    revalidatePath(`/recruitment/${slug}/apply`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "수정 취소 중 오류가 발생했습니다." };
+  }
+}
+
+// =====================================================================
+// 이전 지원서 불러오기 — 다른 공고에 낸 지원서 내용을 이 공고 '작성 중' 지원서로 복사.
+//   * 복사일 뿐 이전 지원서는 바뀌지 않습니다.
+//   * 사진·첨부파일은 이 공고 폴더로 파일째 복사합니다(이 공고에 있는 서류 항목만).
+//     → 이전 공고에서 개인정보 삭제를 해도 이 지원서 파일은 남습니다.
+//   * 동의·서명은 공고마다 새로 받으므로 복사하지 않습니다.
+//   * 이 공고 지원서를 이미 제출했다면 거부(수정하기를 쓰면 됨).
+// =====================================================================
+export async function loadPreviousApplication(
+  slug: string
+): Promise<{ ok: true; copiedFiles: number } | { ok: false; message: string }> {
+  try {
+    const posting = await loadOpenPosting(slug);
+    const kakaoId = await requireKakaoId();
+    const person = await findPerson(kakaoId);
+    if (!person) return { ok: false, message: "불러올 이전 지원서가 없습니다." };
+
+    const current = await findExistingApplication(posting.id, person.id);
+    if (current && current.status !== "draft")
+      return { ok: false, message: "이미 제출한 지원서에는 불러올 수 없습니다." };
+
+    const prev = await findPreviousApplication(person.id, posting.id);
+    if (!prev) return { ok: false, message: "불러올 이전 지원서가 없습니다." };
+
+    // 파일 복사 — 이 공고 폴더로. 실패한 것은 건너뜁니다(지원자가 다시 올리면 됨).
+    const copyInto = async (from: string, slot: string): Promise<string | null> => {
+      const kind = applicantFileKindOf(from);
+      if (!kind || !isSafeSlot(slot)) return null;
+      const to = applicantStoragePath(posting.id, person.id, slot, kind);
+      if (to === from) return to;
+      await removeHrDocuments([to]).catch(() => {});
+      const { error } = await supabaseAdmin.storage
+        .from(HR_DOCUMENTS_BUCKET)
+        .copy(from, to);
+      return error ? null : to;
+    };
+
+    let copiedFiles = 0;
+    const prevPhoto = typeof prev.photo_url === "string" ? prev.photo_url : null;
+    const photoPath = prevPhoto ? await copyInto(prevPhoto, "photo") : null;
+    if (photoPath) copiedFiles += 1;
+
+    const allowedKeys = new Set(posting.required_documents.map((d) => d.key));
+    const documents: Record<string, string> = {};
+    for (const [key, from] of Object.entries(normalizeDocumentMap(prev.documents))) {
+      if (!allowedKeys.has(key)) continue;
+      const to = await copyInto(from, key);
+      if (to) {
+        documents[key] = to;
+        copiedFiles += 1;
+      }
+    }
+
+    // 지금 작성 중이던 이 공고 파일 중 새 값으로 바뀌지 않은 것은 그대로 두지 않고 정리.
+    if (current) {
+      const replaced = new Set([photoPath, ...Object.values(documents)].filter(Boolean) as string[]);
+      const stale = applicationFilePaths(current).filter(
+        (p) => !replaced.has(p) && isInPostingFolder(p, posting.id, person.id)
+      );
+      if (stale.length > 0) await removeHrDocuments(stale).catch(() => {});
+    }
+
+    const snap = applicationSnapshot(prev);
+    const nowIso = new Date().toISOString();
+    const { error } = await supabaseAdmin
+      .from("recruitment_applications")
+      .upsert(
+        {
+          posting_id: posting.id,
+          applicant_id: person.id,
+          status: "draft",
+          ...snap,
+          photo_url: photoPath,
+          documents,
+          agreed_privacy: false,
+          agreed_criminal_check: false,
+          agreed_truth: false,
+          agreed_unique_id: false,
+          consent_signature: null,
+          consent_signature_type: null,
+          consent_snapshot: null,
+          consent_at: null,
+          updated_at: nowIso,
+        },
+        { onConflict: "posting_id,applicant_id" }
+      );
+    if (error) throw new Error(error.message);
+
+    revalidatePath(`/recruitment/${slug}/apply`);
+    return { ok: true, copiedFiles };
+  } catch (e) {
+    return {
+      ok: false,
+      message: e instanceof Error ? e.message : "이전 지원서를 불러오지 못했습니다.",
+    };
+  }
+}
+
 // =====================================================================
 // 지원자 첨부(사진·서류) — 업로드·삭제·열람
 //   * 2026-10: Storage 접근을 service_role 로 옮겼습니다(공개 정책 제거 대비).
-//     Storage 가 더 이상 막아 주지 않으므로 모든 액션이 requireOwnDraft 를
+//     Storage 가 더 이상 막아 주지 않으므로 모든 액션이 requireOwnEditable 을
 //     먼저 통과해야 합니다:
 //       · 접수 기간 안의 게시된 공고
 //       · 카카오 세션(서명 쿠키) — 지원자 행은 세션의 kakao_id 로만 찾습니다
 //       · 폼의 applicant_id 는 세션 지원자와 같은지 대조만(다르면 거부)
-//       · 그 공고의 지원서(application)가 실제로 있고 아직 draft
+//       · 그 공고의 지원서가 '작성 중(draft)' 이거나 '제출 후 수정 중(edit_draft 있음)'
+//   * 수정 중에 올린 파일은 이름 뒤에 -r{n}(다음 제출 번호)을 붙여 제출본 파일을 덮지 않습니다.
 //   * 저장 경로는 서버가 만듭니다 — lib/applicantUpload applicantStoragePath.
 //   * 파일은 MIME 과 실제 바이트 시그니처가 모두 맞아야 합니다.
 // =====================================================================
 
-type OwnDraft = {
+type OwnEditable = {
   posting: ApplyPosting;
   applicantId: string;
+  applicationId: string;
+  mode: "draft" | "edit";
+  // 이번 저장 대상(작성 중 본문 또는 수정 내용)의 사진·첨부.
   photoPath: string | null;
   documents: Record<string, string>;
+  // 수정 중일 때 — 제출본이 쓰는 파일(지우면 안 됨)과 다음 제출 번호.
+  submittedPaths: Set<string>;
+  nextRevision: number;
+  draft: Record<string, unknown> | null;
 };
 
-async function requireOwnDraft(
+async function requireOwnEditable(
   slug: string | null,
   clientApplicantId: string | null
-): Promise<OwnDraft> {
+): Promise<OwnEditable> {
   if (!slug) throw new Error("공고 정보가 누락되었습니다.");
   const posting = await loadOpenPosting(slug);
   const kakaoId = await requireKakaoId();
 
-  const { data: me, error } = await supabaseAdmin
-    .from("recruitment_applicants")
-    .select("id, photo_url, documents")
-    .eq("kakao_id", kakaoId)
-    .maybeSingle();
-  if (error) throw new Error(error.message);
-  const row = me as { id?: unknown; photo_url?: unknown; documents?: unknown } | null;
-  const own = resolveOwnApplicant(row?.id ? String(row.id) : null, clientApplicantId);
+  const person = await findPerson(kakaoId);
+  const own = resolveOwnApplicant(person?.id ?? null, clientApplicantId);
   if (!own.ok) throw new Error(own.message);
 
   const application = await findExistingApplication(posting.id, own.applicantId);
   if (!application)
     throw new Error("먼저 임시저장으로 이 공고의 지원서를 만들어주세요.");
-  if (application.status !== "draft")
-    throw new Error("이미 접수 완료된 지원서는 수정할 수 없습니다.");
 
-  return {
-    posting,
-    applicantId: own.applicantId,
-    photoPath: typeof row?.photo_url === "string" ? row.photo_url : null,
-    documents: normalizeDocuments(row?.documents),
-  };
+  if (application.status === "draft") {
+    return {
+      posting,
+      applicantId: own.applicantId,
+      applicationId: String(application.id),
+      mode: "draft",
+      photoPath: typeof application.photo_url === "string" ? application.photo_url : null,
+      documents: normalizeDocumentMap(application.documents),
+      submittedPaths: new Set(),
+      nextRevision: 0,
+      draft: null,
+    };
+  }
+  const draft = editDraftOf(application);
+  if (application.status === "submitted" && draft) {
+    return {
+      posting,
+      applicantId: own.applicantId,
+      applicationId: String(application.id),
+      mode: "edit",
+      photoPath: typeof draft.photo_url === "string" ? draft.photo_url : null,
+      documents: normalizeDocumentMap(draft.documents),
+      submittedPaths: new Set(applicationFilePaths({ ...application, edit_draft: null })),
+      nextRevision: (Number(application.revision_count ?? 0) || 0) + 1,
+      draft,
+    };
+  }
+  throw new Error(
+    application.status === "submitted"
+      ? "먼저 [수정하기]를 눌러주세요."
+      : "이미 접수 완료된 지원서는 수정할 수 없습니다."
+  );
+}
+
+// 수정 중이면 -r{n} 을 붙인 저장 칸 이름.
+function slotFor(own: OwnEditable, slot: string): string {
+  return own.mode === "edit" ? `${slot}-r${own.nextRevision}` : slot;
+}
+
+// 이번 저장 대상에 사진·첨부 반영 — 작성 중이면 본문, 수정 중이면 edit_draft.
+async function writeOwnFiles(
+  own: OwnEditable,
+  patch: { photo_url?: string | null; documents?: Record<string, string> }
+): Promise<void> {
+  const nowIso = new Date().toISOString();
+  const update =
+    own.mode === "draft"
+      ? { ...patch, updated_at: nowIso }
+      : { edit_draft: { ...(own.draft ?? {}), ...patch }, updated_at: nowIso };
+  const { error } = await supabaseAdmin
+    .from("recruitment_applications")
+    .update(update)
+    .eq("id", own.applicationId);
+  if (error) throw new Error(error.message);
+}
+
+// 옛 파일 정리 — 이 공고·본인 폴더 것이고, 제출본이 쓰지 않을 때만.
+async function removeIfOwnLoose(own: OwnEditable, path: string | null, keep?: string) {
+  if (!path || path === keep) return;
+  if (own.submittedPaths.has(path)) return;
+  if (!isInPostingFolder(path, own.posting.id, own.applicantId)) return;
+  await removeHrDocuments([path]);
 }
 
 async function readApplicantFile(
@@ -871,32 +1204,21 @@ export async function uploadApplicantPhoto(
   { ok: true; photoUrl: string | null } | { ok: false; message: string }
 > {
   try {
-    const own = await requireOwnDraft(
+    const own = await requireOwnEditable(
       strOrNull(formData, "slug"),
       strOrNull(formData, "applicant_id")
     );
     const f = await readApplicantFile(formData, "photo", APPLICANT_PHOTO_TYPES, APPLICANT_PHOTO_MAX);
 
     const oldPath = own.photoPath;
-    const newPath = applicantStoragePath(own.posting.id, own.applicantId, "photo", f.ext);
+    const newPath = applicantStoragePath(own.posting.id, own.applicantId, slotFor(own, "photo"), f.ext);
     const { error: upErr } = await supabaseAdmin.storage
       .from(HR_DOCUMENTS_BUCKET)
       .upload(newPath, f.bytes, { contentType: f.type, upsert: true });
     if (upErr) throw new Error(`사진 업로드 실패: ${upErr.message}`);
 
-    const { error: dbErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .update({
-        photo_url: newPath,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", own.applicantId);
-    if (dbErr) throw new Error(dbErr.message);
-
-    // 옛 파일 정리 — 본인 폴더의 파일일 때만.
-    if (oldPath && oldPath !== newPath && canSignApplicantPath(oldPath, own)) {
-      await removeHrDocuments([oldPath]);
-    }
+    await writeOwnFiles(own, { photo_url: newPath });
+    await removeIfOwnLoose(own, oldPath, newPath);
 
     revalidatePath(`/recruitment/${own.posting.slug}/apply`);
     return { ok: true, photoUrl: await signHrDocument(newPath) };
@@ -916,19 +1238,10 @@ export async function deleteApplicantPhoto(
   applicantId: string
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
-    const own = await requireOwnDraft(slug || null, applicantId || null);
+    const own = await requireOwnEditable(slug || null, applicantId || null);
     const oldPath = own.photoPath;
-
-    const { error: dbErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .update({
-        photo_url: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", own.applicantId);
-    if (dbErr) throw new Error(dbErr.message);
-
-    if (oldPath && canSignApplicantPath(oldPath, own)) await removeHrDocuments([oldPath]);
+    await writeOwnFiles(own, { photo_url: null });
+    await removeIfOwnLoose(own, oldPath);
     revalidatePath(`/recruitment/${own.posting.slug}/apply`);
     return { ok: true };
   } catch (e) {
@@ -951,7 +1264,7 @@ export async function uploadApplicantDocument(
   | { ok: false; message: string }
 > {
   try {
-    const own = await requireOwnDraft(
+    const own = await requireOwnEditable(
       strOrNull(formData, "slug"),
       strOrNull(formData, "applicant_id")
     );
@@ -964,25 +1277,14 @@ export async function uploadApplicantDocument(
     const f = await readApplicantFile(formData, "file", APPLICANT_DOC_TYPES, APPLICANT_DOC_MAX);
 
     const oldPath = own.documents[docKey] ?? null;
-    const newPath = applicantStoragePath(own.posting.id, own.applicantId, docKey, f.ext);
+    const newPath = applicantStoragePath(own.posting.id, own.applicantId, slotFor(own, docKey), f.ext);
     const { error: upErr } = await supabaseAdmin.storage
       .from(HR_DOCUMENTS_BUCKET)
       .upload(newPath, f.bytes, { contentType: f.type, upsert: true });
     if (upErr) throw new Error(`업로드 실패: ${upErr.message}`);
 
-    const nextDocs = { ...own.documents, [docKey]: newPath };
-    const { error: dbErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .update({
-        documents: nextDocs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", own.applicantId);
-    if (dbErr) throw new Error(dbErr.message);
-
-    if (oldPath && oldPath !== newPath && canSignApplicantPath(oldPath, own)) {
-      await removeHrDocuments([oldPath]);
-    }
+    await writeOwnFiles(own, { documents: { ...own.documents, [docKey]: newPath } });
+    await removeIfOwnLoose(own, oldPath, newPath);
 
     revalidatePath(`/recruitment/${own.posting.slug}/apply`);
     return {
@@ -1006,23 +1308,15 @@ export async function deleteApplicantDocument(
 ): Promise<{ ok: true } | { ok: false; message: string }> {
   try {
     if (!docKey) throw new Error("요청 정보가 누락되었습니다.");
-    const own = await requireOwnDraft(slug || null, applicantId || null);
+    const own = await requireOwnEditable(slug || null, applicantId || null);
     const oldPath = own.documents[docKey] ?? null;
     if (!oldPath) return { ok: true };
 
     const nextDocs = { ...own.documents };
     delete nextDocs[docKey];
+    await writeOwnFiles(own, { documents: nextDocs });
+    await removeIfOwnLoose(own, oldPath);
 
-    const { error: dbErr } = await supabaseAdmin
-      .from("recruitment_applicants")
-      .update({
-        documents: nextDocs,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", own.applicantId);
-    if (dbErr) throw new Error(dbErr.message);
-
-    if (canSignApplicantPath(oldPath, own)) await removeHrDocuments([oldPath]);
     revalidatePath(`/recruitment/${own.posting.slug}/apply`);
     return { ok: true };
   } catch (e) {
@@ -1035,25 +1329,28 @@ export async function deleteApplicantDocument(
 }
 
 // 임시 열람 URL 발급 — 지원 화면의 사진·서류 미리보기용.
-//   카카오 세션의 본인 지원자 행에 기록된 경로만 서명합니다(다른 지원자·직원 서류 차단).
-//   접수 완료 뒤 다시 열어볼 수 있어야 하므로 기간·draft 조건은 걸지 않습니다.
+//   카카오 세션 본인의 지원서들(수정 중 내용 포함)에 기록된 경로만 서명합니다
+//   (다른 지원자·직원 서류 차단). 접수 완료 뒤 다시 열어볼 수 있어야 하므로
+//   기간·draft 조건은 걸지 않습니다.
 export async function signApplicantStoragePath(
   path: string | null
 ): Promise<string | null> {
   if (!path) return null;
   const session = await getKakaoSession();
   if (!session) return null;
+  const person = await findPerson(session.kakaoId);
+  if (!person) return null;
   const { data } = await supabaseAdmin
-    .from("recruitment_applicants")
-    .select("id, photo_url, documents")
-    .eq("kakao_id", session.kakaoId)
-    .maybeSingle();
-  const row = data as { id?: unknown; photo_url?: unknown; documents?: unknown } | null;
-  if (!row?.id) return null;
+    .from("recruitment_applications")
+    .select("photo_url, documents, edit_draft")
+    .eq("applicant_id", person.id);
+  const recorded = ((data ?? []) as Record<string, unknown>[]).flatMap((r) =>
+    applicationFilePaths(r)
+  );
   const own = {
-    applicantId: String(row.id),
-    photoPath: typeof row.photo_url === "string" ? row.photo_url : null,
-    documents: normalizeDocuments(row.documents),
+    applicantId: person.id,
+    photoPath: null,
+    documents: Object.fromEntries(recorded.map((p, i) => [String(i), p])),
   };
   if (!canSignApplicantPath(path, own)) return null;
   return signHrDocument(path);

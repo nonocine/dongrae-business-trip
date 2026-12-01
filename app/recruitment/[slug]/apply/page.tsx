@@ -61,7 +61,8 @@ export default async function RecruitmentApplyPage({
   const session = upcoming ? null : await getKakaoSession();
   // 로그인 된 경우에만 기존 지원서를 미리 불러옵니다.
   //   * getApplicationDraft 는 접수 기간 제한이 없으므로(조회 전용) 마감 후에도
-  //     본인 지원서를 그대로 읽어옵니다.
+  //     본인 지원서를 그대로 읽어옵니다. 마감 후에는 수정 중 내용(editApplicant)이
+  //     있어도 쓰지 않고 마지막 제출본(applicant)만 보여 줍니다.
   const draft = session ? await getApplicationDraft(slug) : null;
 
   // 제출 완료(= draft 아님) 여부. 마감 후 열람 허용 대상은 이 경우뿐입니다.
@@ -134,9 +135,11 @@ export default async function RecruitmentApplyPage({
       ) : (
         <ApplyForm
           posting={posting}
-          initialApplicant={draft?.applicant ?? null}
+          // 제출 후 수정 중이면 수정 내용을, 아니면 이 공고 지원서(작성 중·제출본)를 보여 줍니다.
+          initialApplicant={draft?.editApplicant ?? draft?.applicant ?? null}
           initialApplication={draft?.application ?? null}
           kakaoNickname={session.nickname}
+          hasPrevious={draft?.hasPrevious ?? false}
         />
       )}
     </main>

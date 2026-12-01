@@ -113,3 +113,19 @@ export function canSignApplicantPath(
   const seg = path.split("/");
   return seg.length === 4 && seg[0] === "recruitment" && seg[2] === own.applicantId;
 }
+
+// 경로가 "이 공고의 이 지원자 폴더"(recruitment/{postingId}/{applicantId}/…) 안인지.
+//   2026-12 — 지원서가 공고별로 나뉘면서, 예전 데이터에는 다른 공고 폴더의 파일을
+//   가리키는 지원서가 있습니다. 파일을 지울 때는 이 검사를 통과한 것만 지웁니다
+//   (다른 공고 지원서가 같은 파일을 쓰고 있을 수 있음).
+export function isInPostingFolder(path: string, postingId: string, applicantId: string): boolean {
+  if (!path || path.includes("..")) return false;
+  const seg = path.split("/");
+  return seg.length === 4 && seg[0] === "recruitment" && seg[1] === postingId && seg[2] === applicantId;
+}
+
+// 저장 경로의 확장자 → 파일 종류(허용 형식만). 아니면 null.
+export function applicantFileKindOf(path: string): ApplicantFileKind | null {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  return ext === "jpg" || ext === "png" || ext === "webp" || ext === "pdf" ? ext : null;
+}

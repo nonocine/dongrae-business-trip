@@ -1,13 +1,20 @@
 // =====================================================================
-// 채용 지원자 첨부 "액션" 검증 — 실제 서버 액션(app/recruitment/[slug]/apply/actions.ts)을
+// 채용 지원자 "액션" 검증 — 실제 서버 액션(app/recruitment/[slug]/apply/actions.ts)을
 //   그대로 부르고, DB·Storage·쿠키만 메모리 가짜로 바꿔 확인합니다(운영 DB 를 건드리지 않음).
 //
-//   증명하려는 것(2026-10 Storage 공개 정책 제거 대비, 업로드가 service_role 로 바뀜):
+//   증명하려는 것
+//   (2026-10 Storage 공개 정책 제거 대비, 업로드가 service_role 로 바뀜)
 //     · 지원자 B 의 세션으로 A 의 applicant_id 를 보내도 A 폴더에 쓰지 못한다
 //     · 업로드 경로는 항상 "세션 지원자" 폴더 — 폼 값으로 바꿀 수 없다
 //     · A 의 사진·서류를 B 가 지우거나 서명 URL 로 열 수 없다(직원 서류·직인도)
-//     · 로그인 없음·임시저장 전·제출 완료 후·기간 밖은 업로드 거부
+//     · 로그인 없음·임시저장 전·제출 완료 후(수정하기 전)·기간 밖은 업로드 거부
 //     · 위장 파일(MIME 과 내용 불일치)·서류 key 경로 조작 거부
+//   (2026-12 지원서 공고별 분리 · 이전 지원서 불러오기 · 제출 후 수정)
+//     · 다른 공고에 임시저장해도 이전 공고 지원서는 바뀌지 않는다
+//     · [이전 지원서 불러오기] 는 복사 — 파일은 이 공고 폴더로 복사, 이전 것은 그대로, 동의는 비움
+//     · 제출 후 수정: 수정 중 업로드는 -r{n} 파일·edit_draft 에만, 제출본은 그대로
+//       다시 제출하면 직전 제출본이 이력(versions)에 남고 본문이 바뀐다
+//     · 마감된 공고는 수정 시작 거부
 //
 //   실행: npm run test:applicant-upload-actions
 //     (node --experimental-test-module-mocks — 모듈 교체에 필요)
@@ -32,13 +39,25 @@ function assert(cond: unknown, message: string) {
 // 메모리 가짜 DB/Storage
 // ---------------------------------------------------------------------
 const POSTING = { id: "11111111-1111-1111-1111-111111111111", slug: "test-open" };
+const CLOSED = { id: "22222222-2222-2222-2222-222222222222", slug: "test-closed" };
+const OLD = { id: "33333333-3333-3333-3333-333333333333", slug: "test-old" };
 const A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const C = "cccccccc-cccc-cccc-cccc-cccccccccccc";
 const KAKAO_A = "kakao-a";
 const KAKAO_B = "kakao-b";
+const KAKAO_C = "kakao-c";
 
 type Row = Record<string, unknown>;
 const now = Date.now();
+const docsDef = [
+  { key: "resume", label: "이력서", required: true },
+  { key: "cert", label: "자격증", required: false },
+];
+const aOldPhoto = `recruitment/${OLD.id}/${A}/photo.jpg`;
+const aOldResume = `recruitment/${OLD.id}/${A}/resume.pdf`;
+const cResume = `recruitment/${POSTING.id}/${C}/resume.pdf`;
+
 const db: Record<string, Row[]> = {
   recruitment_postings: [
     {
@@ -49,14 +68,11 @@ const db: Record<string, Row[]> = {
       field: "청소년지도사",
       application_start: new Date(now - 86400000).toISOString(),
       application_end: new Date(now + 86400000).toISOString(),
-      required_documents: [
-        { key: "resume", label: "이력서", required: true },
-        { key: "cert", label: "자격증", required: false },
-      ],
+      required_documents: docsDef,
     },
     {
-      id: "22222222-2222-2222-2222-222222222222",
-      slug: "test-closed",
+      id: CLOSED.id,
+      slug: CLOSED.slug,
       status: "published",
       title: "마감",
       field: "x",
@@ -64,52 +80,166 @@ const db: Record<string, Row[]> = {
       application_end: new Date(now - 86400000).toISOString(),
       required_documents: [{ key: "resume", label: "이력서", required: true }],
     },
-  ],
-  recruitment_applicants: [
     {
-      id: A,
-      kakao_id: KAKAO_A,
+      id: OLD.id,
+      slug: OLD.slug,
+      status: "archived",
+      title: "이전 공고",
+      field: "x",
+      application_start: new Date(now - 90 * 86400000).toISOString(),
+      application_end: new Date(now - 60 * 86400000).toISOString(),
+      required_documents: docsDef,
+    },
+  ],
+  // 카카오 계정 행 — 2026-12 부터 '같은 사람' 확인 + 접수번호만.
+  recruitment_applicants: [
+    { id: A, kakao_id: KAKAO_A, applicant_number: "A-1" },
+    { id: B, kakao_id: KAKAO_B, applicant_number: "A-2" },
+    { id: C, kakao_id: KAKAO_C, applicant_number: "A-3" },
+  ],
+  recruitment_applications: [
+    {
+      id: "app-a",
+      posting_id: POSTING.id,
+      applicant_id: A,
+      status: "draft",
+      name: "A 작성중",
       photo_url: `recruitment/${POSTING.id}/${A}/photo.jpg`,
       documents: { resume: `recruitment/${POSTING.id}/${A}/resume.pdf` },
     },
-    { id: B, kakao_id: KAKAO_B, photo_url: null, documents: {} },
-    { id: "cccccccc-cccc-cccc-cccc-cccccccccccc", kakao_id: "kakao-c", photo_url: null, documents: {} },
+    { id: "app-b", posting_id: POSTING.id, applicant_id: B, status: "draft", photo_url: null, documents: {} },
+    // C 는 이미 제출 완료(아직 수정하기 전).
+    {
+      id: "app-c",
+      posting_id: POSTING.id,
+      applicant_id: C,
+      status: "submitted",
+      name: "C 제출본",
+      email: "c@example.com",
+      revision_count: 0,
+      submitted_at: new Date(now - 3600000).toISOString(),
+      photo_url: null,
+      documents: { resume: cResume },
+    },
+    // A 가 예전 공고에 낸 지원서(불러오기 원본).
+    {
+      id: "app-a-old",
+      posting_id: OLD.id,
+      applicant_id: A,
+      status: "final_rejected",
+      name: "A 예전",
+      motivation: "예전 동기",
+      agreed_privacy: true,
+      consent_signature: "A",
+      submitted_at: new Date(now - 70 * 86400000).toISOString(),
+      photo_url: aOldPhoto,
+      documents: { resume: aOldResume, other_key: `recruitment/${OLD.id}/${A}/other_key.pdf` },
+    },
   ],
-  recruitment_applications: [
-    { id: "app-a", posting_id: POSTING.id, applicant_id: A, status: "draft" },
-    { id: "app-b", posting_id: POSTING.id, applicant_id: B, status: "draft" },
-    // C 는 이미 제출 완료.
-    { id: "app-c", posting_id: POSTING.id, applicant_id: "cccccccc-cccc-cccc-cccc-cccccccccccc", status: "submitted" },
-  ],
+  recruitment_application_versions: [],
+  recruitment_status_logs: [],
 };
 
 const storage = new Map<string, number>(); // path → size
 storage.set(`recruitment/${POSTING.id}/${A}/photo.jpg`, 10);
 storage.set(`recruitment/${POSTING.id}/${A}/resume.pdf`, 10);
+storage.set(aOldPhoto, 11);
+storage.set(aOldResume, 11);
+storage.set(cResume, 12);
 storage.set("org/center_seal.png", 10);
 const uploads: string[] = [];
 const removed: string[] = [];
 const signed: string[] = [];
+const copies: [string, string][] = [];
 
+let seq = 0;
 function query(table: string) {
-  const filters: [string, unknown][] = [];
-  let patch: Row | null = null;
-  const rows = () => (db[table] ?? []).filter((r) => filters.every(([k, v]) => r[k] === v));
+  const filters: ((r: Row) => boolean)[] = [];
+  type Op =
+    | { kind: "select" }
+    | { kind: "update"; patch: Row }
+    | { kind: "insert"; rows: Row[] }
+    | { kind: "upsert"; rows: Row[]; onConflict: string }
+    | { kind: "delete" };
+  let op: Op = { kind: "select" };
+  let head = false;
+  const exec = (): Row[] => {
+    const all = (db[table] ??= []);
+    if (op.kind === "insert") {
+      const rows: Row[] = op.rows.map((r) => ({ id: r.id ?? `${table}-${++seq}`, ...structuredClone(r) }));
+      if (table === "recruitment_application_versions") {
+        for (const r of rows)
+          if (all.some((x) => x.application_id === r.application_id && x.version === r.version))
+            throw new Error("duplicate key value violates unique constraint");
+      }
+      all.push(...rows);
+      return rows;
+    }
+    if (op.kind === "upsert") {
+      const keys = op.onConflict.split(",");
+      const out: Row[] = [];
+      for (const r of op.rows) {
+        const ex = all.find((x) => keys.every((k) => x[k] === r[k]));
+        if (ex) {
+          Object.assign(ex, structuredClone(r));
+          out.push(ex);
+        } else {
+          const nr: Row = { id: `${table}-${++seq}`, ...structuredClone(r) };
+          all.push(nr);
+          out.push(nr);
+        }
+      }
+      return out;
+    }
+    const matched = all.filter((r) => filters.every((f) => f(r)));
+    if (op.kind === "update") {
+      const patch = op.patch;
+      matched.forEach((r) => Object.assign(r, structuredClone(patch)));
+      return matched;
+    }
+    if (op.kind === "delete") {
+      db[table] = all.filter((r) => !matched.includes(r));
+      return matched;
+    }
+    return matched;
+  };
+  const run = () => {
+    try {
+      return { data: exec(), error: null as null | { message: string } };
+    } catch (e) {
+      return { data: null, error: { message: (e as Error).message } };
+    }
+  };
   const q = {
-    select: () => q,
-    eq: (k: string, v: unknown) => {
-      filters.push([k, v]);
+    select: (_c?: string, o?: { head?: boolean }) => {
+      if (o?.head) head = true;
       return q;
     },
-    update: (p: Row) => {
-      patch = p;
-      return q;
+    eq: (k: string, v: unknown) => (filters.push((r) => r[k] === v), q),
+    neq: (k: string, v: unknown) => (filters.push((r) => r[k] !== v), q),
+    is: (k: string, v: unknown) => (filters.push((r) => (r[k] ?? null) === v), q),
+    in: (k: string, vs: unknown[]) => (filters.push((r) => vs.includes(r[k])), q),
+    order: () => q,
+    limit: () => q,
+    update: (p: Row) => ((op = { kind: "update", patch: p }), q),
+    insert: (rows: Row | Row[]) => ((op = { kind: "insert", rows: Array.isArray(rows) ? rows : [rows] }), q),
+    upsert: (rows: Row | Row[], o?: { onConflict?: string }) => (
+      (op = { kind: "upsert", rows: Array.isArray(rows) ? rows : [rows], onConflict: o?.onConflict ?? "id" }), q
+    ),
+    delete: () => ((op = { kind: "delete" }), q),
+    maybeSingle: async () => {
+      const r = run();
+      return r.error ? r : { data: r.data?.[0] ?? null, error: null };
     },
-    maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
-    single: async () => ({ data: rows()[0] ?? null, error: null }),
-    then: (resolve: (v: unknown) => void) => {
-      if (patch) for (const r of rows()) Object.assign(r, patch);
-      resolve({ data: null, error: null });
+    single: async () => {
+      const r = run();
+      return r.error ? r : { data: r.data?.[0] ?? null, error: null };
+    },
+    then: (resolve: (v: unknown) => void, reject?: (e: unknown) => void) => {
+      const r = run();
+      return Promise.resolve(
+        head ? { data: null, error: r.error, count: r.data?.length ?? 0 } : r
+      ).then(resolve, reject);
     },
   };
   return q;
@@ -127,6 +257,13 @@ const fakeClient = {
       remove: async (ps: string[]) => {
         removed.push(...ps);
         ps.forEach((p) => storage.delete(p));
+        return { error: null };
+      },
+      copy: async (from: string, to: string) => {
+        if (!storage.has(from)) return { error: { message: "not found" } };
+        if (storage.has(to)) return { error: { message: "exists" } };
+        copies.push([from, to]);
+        storage.set(to, storage.get(from)!);
         return { error: null };
       },
       createSignedUrl: async (p: string) => {
@@ -189,10 +326,12 @@ function form(fields: Record<string, string>, file?: { field: string; bytes: Uin
   if (file) fd.set(file.field, new File([file.bytes as unknown as BlobPart], file.name, { type: file.type }));
   return fd;
 }
+const appRow = (id: string) => db.recruitment_applications.find((r) => r.id === id)!;
 
 const aPhoto = `recruitment/${POSTING.id}/${A}/photo.jpg`;
 const aResume = `recruitment/${POSTING.id}/${A}/resume.pdf`;
-const inFolder = (p: string, who: string) => p.startsWith(`recruitment/${POSTING.id}/${who}/`);
+const inFolder = (p: string, who: string, postingId = POSTING.id) =>
+  p.startsWith(`recruitment/${postingId}/${who}/`);
 
 // ---------------------------------------------------------------------
 // 1. B 로그인 + A 의 applicant_id → 거부, A 폴더에 아무것도 안 써짐
@@ -215,11 +354,11 @@ loginAs(KAKAO_B);
   const d2 = await actions.deleteApplicantDocument(POSTING.slug, A, "resume");
   assert(!d1.ok && !d2.ok, "B 가 A 의 사진·서류 삭제 → 거부");
   assert(!removed.some((p) => inFolder(p, A)), "A 파일 삭제 0건");
-  const aRow = db.recruitment_applicants.find((r) => r.id === A)!;
+  const aRow = appRow("app-a");
   assert(aRow.photo_url === aPhoto && (aRow.documents as Row).resume === aResume, "A 의 DB 기록 그대로");
 
   // B 가 A 의 파일·직원 서류·직인 서명 URL 요청.
-  for (const p of [aPhoto, aResume, "org/center_seal.png", "stamps/employee/x.png", `recruitment/${POSTING.id}/${B}/../${A}/photo.jpg`]) {
+  for (const p of [aPhoto, aResume, aOldPhoto, "org/center_seal.png", "stamps/employee/x.png", `recruitment/${POSTING.id}/${B}/../${A}/photo.jpg`]) {
     const u = await actions.signApplicantStoragePath(p);
     assert(u === null, `B 가 서명 URL 요청 → null: ${p}`);
   }
@@ -235,6 +374,7 @@ loginAs(KAKAO_B);
   );
   assert(r.ok, "B 본인 사진 업로드 성공");
   assert(uploads.at(-1) === `recruitment/${POSTING.id}/${B}/photo.jpg`, "경로 = B 폴더/photo.jpg (파일명 무시)");
+  assert(appRow("app-b").photo_url === `recruitment/${POSTING.id}/${B}/photo.jpg`, "사진 경로는 이 공고 지원서 행에 기록");
 
   // applicant_id 를 비워도 세션 기준으로 B 폴더.
   const r2 = await actions.uploadApplicantDocument(
@@ -263,7 +403,7 @@ loginAs(KAKAO_B);
 }
 
 // ---------------------------------------------------------------------
-// 3. 로그인 없음 / 제출 완료 / 기간 밖 / 임시저장 전
+// 3. 로그인 없음 / 제출 완료(수정하기 전) / 기간 밖 / 임시저장 전
 // ---------------------------------------------------------------------
 {
   const before = uploads.length;
@@ -274,15 +414,15 @@ loginAs(KAKAO_B);
   assert(!r1.ok, "로그인 없이 업로드 거부");
   assert((await actions.signApplicantStoragePath(aPhoto)) === null, "로그인 없이 서명 URL 거부");
 
-  loginAs("kakao-c"); // 제출 완료
+  loginAs(KAKAO_C); // 제출 완료, 아직 [수정하기] 안 누름
   const r2 = await actions.uploadApplicantPhoto(
     form({ slug: POSTING.slug }, { field: "photo", bytes: JPG, type: "image/jpeg", name: "x.jpg" })
   );
-  assert(!r2.ok, "제출 완료된 지원서 업로드 거부");
+  assert(!r2.ok, "제출 완료된 지원서(수정하기 전) 업로드 거부");
 
   loginAs(KAKAO_A); // 마감 공고
   const r3 = await actions.uploadApplicantPhoto(
-    form({ slug: "test-closed" }, { field: "photo", bytes: JPG, type: "image/jpeg", name: "x.jpg" })
+    form({ slug: CLOSED.slug }, { field: "photo", bytes: JPG, type: "image/jpeg", name: "x.jpg" })
   );
   assert(!r3.ok, "접수 기간 밖 업로드 거부");
 
@@ -295,7 +435,7 @@ loginAs(KAKAO_B);
 }
 
 // ---------------------------------------------------------------------
-// 4. A 본인 교체 — 옛 파일은 A 폴더 것만 정리
+// 4. A 본인 교체 — 옛 파일은 이 공고·A 폴더 것만 정리
 // ---------------------------------------------------------------------
 {
   loginAs(KAKAO_A);
@@ -304,7 +444,127 @@ loginAs(KAKAO_B);
   );
   assert(r.ok, "A 본인 서류 교체(pdf→jpg) 성공");
   assert(removed.includes(aResume), "A 의 옛 resume.pdf 정리");
-  assert(removed.every((p) => inFolder(p, A)), "정리된 파일은 모두 A 폴더");
+  assert(removed.every((p) => inFolder(p, A) || inFolder(p, B)), "정리된 파일은 모두 이 공고 본인 폴더");
+  assert(storage.has(aOldResume) && storage.has(aOldPhoto), "예전 공고 파일은 그대로");
+}
+
+// ---------------------------------------------------------------------
+// 5. 공고별 분리 — 이 공고 임시저장이 예전 공고 지원서를 바꾸지 않음
+// ---------------------------------------------------------------------
+{
+  loginAs(KAKAO_A);
+  const before = structuredClone(appRow("app-a-old"));
+  const r = await actions.saveApplicationDraft(
+    POSTING.slug,
+    form({ name: "A 새이름", motivation: "새 동기", email: "a@example.com" })
+  );
+  assert(r.ok, "A 이 공고 임시저장 성공");
+  assert(appRow("app-a").name === "A 새이름" && appRow("app-a").motivation === "새 동기", "이 공고 지원서에 저장");
+  assert(JSON.stringify(appRow("app-a-old")) === JSON.stringify(before), "예전 공고 지원서는 그대로");
+  assert(
+    Object.keys(db.recruitment_applicants.find((p) => p.id === A)!).sort().join() === "applicant_number,id,kakao_id",
+    "카카오 계정 행에는 지원서 내용을 쓰지 않음"
+  );
+}
+
+// ---------------------------------------------------------------------
+// 6. 이전 지원서 불러오기 — 복사(파일은 이 공고 폴더로), 원본 그대로, 동의 비움
+// ---------------------------------------------------------------------
+{
+  loginAs(KAKAO_A);
+  const before = structuredClone(appRow("app-a-old"));
+  const r = await actions.loadPreviousApplication(POSTING.slug);
+  assert(r.ok, "이전 지원서 불러오기 성공");
+  const cur = appRow("app-a");
+  assert(cur.name === "A 예전" && cur.motivation === "예전 동기", "이전 내용이 이 공고 지원서로 복사");
+  assert(cur.agreed_privacy === false && cur.consent_signature === null, "동의·서명은 비움");
+  assert(cur.photo_url === `recruitment/${POSTING.id}/${A}/photo.jpg`, "사진은 이 공고 폴더로 복사");
+  assert((cur.documents as Row).resume === `recruitment/${POSTING.id}/${A}/resume.pdf`, "서류는 이 공고 폴더로 복사");
+  assert(!("other_key" in (cur.documents as Row)), "이 공고에 없는 서류 항목은 복사 안 함");
+  assert(copies.some(([f, t]) => f === aOldResume && inFolder(t, A)), "Storage copy 로 복사");
+  assert(JSON.stringify(appRow("app-a-old")) === JSON.stringify(before), "원본(예전 공고) 지원서 그대로");
+  assert(storage.has(aOldResume) && storage.has(aOldPhoto), "원본 파일 그대로");
+
+  // 남의 이전 지원서를 불러올 수는 없다(B 는 이전 지원서 없음).
+  loginAs(KAKAO_B);
+  const rb = await actions.loadPreviousApplication(POSTING.slug);
+  assert(!rb.ok, "이전 지원서 없는 B → 거부(A 것 못 가져옴)");
+  // 이미 제출한 공고에는 불러오기 거부.
+  loginAs(KAKAO_C);
+  const rc = await actions.loadPreviousApplication(POSTING.slug);
+  assert(!rc.ok, "제출한 지원서에는 불러오기 거부");
+}
+
+// ---------------------------------------------------------------------
+// 7. 제출 후 수정 → 다시 제출
+// ---------------------------------------------------------------------
+{
+  loginAs(KAKAO_C);
+  const e0 = await actions.startEditApplication(POSTING.slug);
+  assert(e0.ok && appRow("app-c").edit_draft != null, "[수정하기] → edit_draft 생성");
+  assert(appRow("app-c").status === "submitted", "수정 중에도 상태는 접수완료 그대로");
+
+  const up = await actions.uploadApplicantDocument(
+    form({ slug: POSTING.slug, doc_key: "resume" }, { field: "file", bytes: PDF, type: "application/pdf", name: "r.pdf" })
+  );
+  assert(up.ok && uploads.at(-1) === `recruitment/${POSTING.id}/${C}/resume-r1.pdf`, "수정 중 업로드는 -r1 파일");
+  assert((appRow("app-c").documents as Row).resume === cResume, "제출본 첨부 경로 그대로");
+  assert(storage.has(cResume) && !removed.includes(cResume), "제출본 파일 지우지 않음");
+
+  const sv = await actions.saveApplicationDraft(POSTING.slug, form({ name: "C 수정본", email: "c@example.com" }));
+  assert(sv.ok && appRow("app-c").name === "C 제출본", "수정 중 임시저장은 본문을 바꾸지 않음");
+  assert((appRow("app-c").edit_draft as Row).name === "C 수정본", "수정 내용은 edit_draft 에");
+
+  const sub = await actions.submitApplication(
+    POSTING.slug,
+    form({
+      name: "C 수정본",
+      email: "c@example.com",
+      birth_date: "2000-01-01",
+      phone: "01000000000",
+      agreed_privacy: "on",
+      agreed_criminal_check: "on",
+      agreed_truth: "on",
+    })
+  );
+  assert(sub.ok, "다시 제출 성공");
+  const c = appRow("app-c");
+  assert(c.name === "C 수정본" && c.revision_count === 1 && c.edit_draft === null, "본문 교체·1회 수정·수정 내용 비움");
+  assert((c.documents as Row).resume === `recruitment/${POSTING.id}/${C}/resume-r1.pdf`, "새 첨부 반영");
+  const v = db.recruitment_application_versions.find((x) => x.application_id === "app-c");
+  assert(v && v.version === 1 && (v.data as Row).name === "C 제출본", "직전 제출본이 이력(version 1)에 보관");
+  assert(((v!.data as Row).documents as Row).resume === cResume, "이력에는 옛 첨부 경로");
+  assert(db.recruitment_status_logs.some((l) => l.application_id === "app-c" && String(l.note).includes("수정 재제출")), "수정 재제출 기록");
+
+  // 심사가 시작되면 수정 거부.
+  c.status = "screening_passed";
+  const e1 = await actions.startEditApplication(POSTING.slug);
+  assert(!e1.ok, "심사 시작 후 수정 시작 거부");
+  const s2 = await actions.saveApplicationDraft(POSTING.slug, form({ name: "몰래" }));
+  assert(!s2.ok && c.name === "C 수정본", "심사 시작 후 임시저장 거부");
+  c.status = "submitted";
+}
+
+// ---------------------------------------------------------------------
+// 8. 마감 후 수정·재제출 거부
+// ---------------------------------------------------------------------
+{
+  db.recruitment_applications.push({
+    id: "app-c-closed",
+    posting_id: CLOSED.id,
+    applicant_id: C,
+    status: "submitted",
+    name: "마감 제출본",
+    documents: {},
+  });
+  loginAs(KAKAO_C);
+  const e = await actions.startEditApplication(CLOSED.slug);
+  assert(!e.ok, "마감 공고 수정 시작 거부");
+  const s = await actions.submitApplication(
+    CLOSED.slug,
+    form({ name: "x", email: "x@x.x", birth_date: "2000-01-01", phone: "010", agreed_privacy: "on", agreed_criminal_check: "on", agreed_truth: "on" })
+  );
+  assert(!s.ok && appRow("app-c-closed").name === "마감 제출본", "마감 공고 재제출 거부");
 }
 
 console.log(`✓ applicant-upload-actions: ${passed}개 확인 통과`);

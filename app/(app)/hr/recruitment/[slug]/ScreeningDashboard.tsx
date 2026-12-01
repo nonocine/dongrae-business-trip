@@ -34,8 +34,15 @@ import {
   type AdminPosting,
   type AppStatus,
   type ScoreEntry,
+  type StatusLogEntry,
+  type ApplicationVersionEntry,
 } from "./actions";
 import Tabs from "@/app/components/Tabs";
+import { useUrlTab } from "@/app/components/UrlTabs";
+import {
+  checkStatusChange,
+  type DecisionContext,
+} from "@/lib/recruitmentDecision";
 
 // 상태 라벨 — actions.ts(use server) 에서 값(객체) export 가 금지되므로
 // 유일한 소비자인 이 파일에 정의합니다.
@@ -54,6 +61,33 @@ const SCREENING_MAX = 35;
 const INTERVIEW_MAX = 65;
 
 type TabKey = "list" | "detail" | "final";
+const TAB_KEYS: TabKey[] = ["list", "detail", "final"];
+
+type JudgeRef = { id: string; name: string };
+
+// 상태 잠금 판단 재료(lib/recruitmentDecision) — 화면은 이미 받은 점수·위원 목록으로 계산.
+//   서버(updateApplicationStatus)도 같은 함수로 다시 확인합니다.
+function decisionContextOf(
+  applicationId: string,
+  scores: ScoreEntry[],
+  judges: JudgeRef[]
+): DecisionContext {
+  const mine = scores.filter((s) => s.application_id === applicationId);
+  return {
+    screeningScoreCount: mine.filter(
+      (s) => s.stage === "screening" && s.total_score != null
+    ).length,
+    activeJudges: judges,
+    interviewReviewerIds: mine
+      .filter((s) => s.stage === "interview")
+      .map((s) => s.reviewer_id),
+  };
+}
+
+function statusLabel(s: string | null): string {
+  if (!s) return "—";
+  return APPLICATION_STATUS_LABEL[s as AppStatus] ?? s;
+}
 
 export default function ScreeningDashboard({
   posting,
@@ -61,16 +95,35 @@ export default function ScreeningDashboard({
   scores,
   myReviewerName,
   canManageAuth,
+  judges,
+  statusLogs,
+  versions,
 }: {
   posting: AdminPosting;
   applicants: AdminApplicant[];
   scores: ScoreEntry[];
   myReviewerName: string;
-  // M0(관장·부장·master) 여부 — 합격자 직원 전환 버튼 노출 게이트.
+  // M0(관장·부장·master) 여부 — 합격자 직원 전환·서류 채점 게이트.
   canManageAuth: boolean;
+  // 이 공고에 배정된 활성 면접 위원 — 면접·최종 결정 잠금 판단.
+  judges: JudgeRef[];
+  statusLogs: StatusLogEntry[];
+  versions: ApplicationVersionEntry[];
 }) {
-  const [tab, setTab] = useState<TabKey>("list");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 탭·선택한 지원자 = 주소(?tab=…&app=…) — 새로 고침·공유해도 그대로.
+  const { value: tab, select: setTab } = useUrlTab<TabKey>({
+    keys: TAB_KEYS,
+    defaultKey: "list",
+  });
+  const appKeys = useMemo(
+    () => ["", ...applicants.map((a) => a.application_id)],
+    [applicants]
+  );
+  const { value: selectedId, select: selectApp } = useUrlTab<string>({
+    keys: appKeys,
+    defaultKey: "",
+    param: "app",
+  });
 
   // 지원자별 점수 집계 — 한 번만 계산해서 모든 탭에서 재사용.
   const aggregated = useMemo(
@@ -82,7 +135,7 @@ export default function ScreeningDashboard({
   const reviewers = useMemo(() => collectReviewers(scores), [scores]);
 
   function openDetail(applicationId: string) {
-    setSelectedId(applicationId);
+    selectApp(applicationId);
     setTab("detail");
   }
 
@@ -143,6 +196,13 @@ export default function ScreeningDashboard({
             )}
             myReviewerName={myReviewerName}
             canManageAuth={canManageAuth}
+            decision={decisionContextOf(selected.application_id, scores, judges)}
+            logs={statusLogs.filter(
+              (l) => l.application_id === selected.application_id
+            )}
+            versions={versions.filter(
+              (v) => v.application_id === selected.application_id
+            )}
           />
         ) : (
           <EmptyDetail onGoList={() => setTab("list")} />
@@ -156,6 +216,7 @@ export default function ScreeningDashboard({
           reviewers={reviewers}
           scores={scores}
           canManageAuth={canManageAuth}
+          judges={judges}
         />
       )}
 
@@ -440,6 +501,16 @@ function ApplicantListView({
                     <span className={statusBadgeOf(a.status)}>
                       {APPLICATION_STATUS_LABEL[a.status]}
                     </span>
+                    {a.revision_count > 0 && (
+                      <span className={`${badgeNeutral} ml-1.5`}>
+                        {a.revision_count}회 수정 제출
+                      </span>
+                    )}
+                    {a.editing && (
+                      <span className={`${badgeWarning} ml-1.5`}>
+                        지원자 수정 중
+                      </span>
+                    )}
                     {/* 최종합격 + 미전환 + M0 → 목록에서도 눈에 띄게 "전환 대기" 배지. */}
                     {canManageAuth &&
                       a.status === "final_passed" &&
@@ -512,12 +583,18 @@ function ApplicantDetailView({
   scoresForApp,
   myReviewerName,
   canManageAuth,
+  decision,
+  logs,
+  versions,
 }: {
   posting: AdminPosting;
   applicant: AdminApplicant;
   scoresForApp: ScoreEntry[];
   myReviewerName: string;
   canManageAuth: boolean;
+  decision: DecisionContext;
+  logs: StatusLogEntry[];
+  versions: ApplicationVersionEntry[];
 }) {
   // 내 서류 채점 — 없으면 빈 선택으로 시작.
   const myScreening =
@@ -531,17 +608,32 @@ function ApplicantDetailView({
   return (
     <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_400px]">
       {/* 좌측: 지원서 전체 */}
-      <ApplicantSummary applicant={applicant} slug={posting.slug} />
-      {/* 우측: 서류 채점 + 상태 변경 */}
+      <ApplicantSummary
+        applicant={applicant}
+        slug={posting.slug}
+        versions={versions}
+      />
+      {/* 우측: 서류 채점 + 상태 변경 + 변경 이력 */}
       <div className="space-y-4">
-        <ScreeningScoreCard
-          slug={posting.slug}
-          applicationId={applicant.application_id}
-          initialScores={initialScores}
-          memoInitial={myScreening?.memo ?? ""}
-          submittedAt={myScreening?.submitted_at ?? null}
-        />
+        {canManageAuth ? (
+          <ScreeningScoreCard
+            key={applicant.application_id}
+            slug={posting.slug}
+            applicationId={applicant.application_id}
+            initialScores={initialScores}
+            memoInitial={myScreening?.memo ?? ""}
+            submittedAt={myScreening?.submitted_at ?? null}
+          />
+        ) : (
+          <section className={cardCls}>
+            <h3 className="text-sm font-semibold text-ink">서류 채점</h3>
+            <p className="mt-1 text-xs text-ink-muted">
+              서류 점수는 관장·부장만 입력할 수 있습니다.
+            </p>
+          </section>
+        )}
         <StatusActionsCard
+          key={`status-${applicant.application_id}`}
           slug={posting.slug}
           applicationId={applicant.application_id}
           currentStatus={applicant.status}
@@ -549,8 +641,11 @@ function ApplicantDetailView({
           applicantName={applicant.name}
           convertedEmployeeId={applicant.converted_to_employee_id}
           convertedAt={applicant.converted_at}
+          hiredAt={applicant.hired_at}
           canManageAuth={canManageAuth}
+          decision={decision}
         />
+        <StatusHistoryCard logs={logs} />
         <OtherReviewersCard
           scoresForApp={scoresForApp}
           myReviewerName={myReviewerName}
@@ -563,12 +658,51 @@ function ApplicantDetailView({
 function ApplicantSummary({
   applicant: a,
   slug,
+  versions,
 }: {
   applicant: AdminApplicant;
   slug: string;
+  versions: ApplicationVersionEntry[];
 }) {
+  const docHref = `/hr/recruitment/${slug}/applicant/${a.application_id}/document`;
   return (
     <section className={cardCls}>
+      {(a.revision_count > 0 || a.editing) && (
+        <div className="mb-3 rounded-lg border border-line bg-surface p-2.5 text-xs text-ink-body">
+          {a.revision_count > 0 && (
+            <p>
+              <span className="font-semibold">{a.revision_count}회 수정 제출</span>
+              {a.last_submitted_at && (
+                <span className="text-ink-muted">
+                  {" "}· 마지막 제출 {fmtKstDateTime(a.last_submitted_at)}
+                </span>
+              )}
+              <span className="text-ink-muted"> — 아래는 마지막 제출본입니다.</span>
+            </p>
+          )}
+          {versions.length > 0 && (
+            <p className="mt-1 flex flex-wrap items-center gap-1.5">
+              <span className="text-ink-muted">이전 제출본:</span>
+              {versions.map((v) => (
+                <a
+                  key={v.version}
+                  href={`${docHref}?version=${v.version}`}
+                  className="rounded border border-navy px-1.5 py-0.5 text-[11px] font-semibold text-navy hover:bg-navy-soft"
+                  title={v.submitted_at ? `제출 ${fmtKstDateTime(v.submitted_at)}` : undefined}
+                >
+                  {v.version === 1 ? "처음 제출본" : `${v.version - 1}차 수정본`} 📄
+                </a>
+              ))}
+            </p>
+          )}
+          {a.editing && (
+            <p className="mt-1 text-stamp">
+              지원자가 지금 지원서를 수정하고 있습니다(아직 다시 제출 전). 심사는 이
+              화면의 제출본 기준입니다.
+            </p>
+          )}
+        </div>
+      )}
       <div className="flex items-start gap-4">
         <div className="h-32 w-24 shrink-0 overflow-hidden rounded-md border border-line bg-card">
           {a.photo_url ? (
@@ -593,7 +727,7 @@ function ApplicantSummary({
               </p>
             </div>
             <a
-              href={`/hr/recruitment/${slug}/applicant/${a.applicant_id}/document`}
+              href={docHref}
               className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-navy bg-card px-3 py-1.5 text-xs font-semibold text-navy hover:bg-navy-soft"
             >
               📄 지원서 다운로드
@@ -1053,7 +1187,9 @@ function StatusActionsCard({
   applicantName,
   convertedEmployeeId,
   convertedAt,
+  hiredAt,
   canManageAuth,
+  decision,
 }: {
   slug: string;
   applicationId: string;
@@ -1062,38 +1198,17 @@ function StatusActionsCard({
   applicantName: string;
   convertedEmployeeId: string | null;
   convertedAt: string | null;
+  hiredAt: string | null;
   canManageAuth: boolean;
+  decision: DecisionContext;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-
-  // 직원 전환 — 최종 집계 탭의 로직을 그대로 재사용(convertApplicantToEmployee).
-  const [converting, startConvert] = useTransition();
-  const [convertError, setConvertError] = useState<string | null>(null);
   const converted = convertedEmployeeId != null;
 
-  function handleConvert() {
-    if (
-      !confirm(
-        `${applicantName} 님을 직원으로 전환합니다.\n이메일은 전환 후 인사기록카드에서 입력하세요.`
-      )
-    )
-      return;
-    setConvertError(null);
-    startConvert(async () => {
-      try {
-        const res = await convertApplicantToEmployee(applicationId);
-        if (!res.ok) setConvertError(res.message);
-        // 성공 시 revalidate 로 상태가 갱신되어 "전환됨" 배지로 바뀜.
-      } catch (e) {
-        setConvertError(
-          e instanceof Error
-            ? `전환 실패: ${e.message}`
-            : "직원 전환 중 오류가 발생했습니다."
-        );
-      }
-    });
-  }
+  // 잠금 — 서류 합격은 서류 점수, 면접 결정은 배정 위원 전원 점수(서버도 같은 검사).
+  const screeningCheck = checkStatusChange("screening_passed", decision);
+  const interviewCheck = checkStatusChange("interview_passed", decision);
 
   // 불합격 사유 — 상태와 독립. 합격으로 바꿔도 입력값은 state 에 보존되어
   // 다시 불합격하면 그대로 복원됩니다(DB 에도 별도 컬럼으로 보존).
@@ -1162,7 +1277,7 @@ function StatusActionsCard({
                 {convertedAt ? ` (${fmtKstDate(convertedAt)})` : ""}
               </p>
               <Link
-                href="/hr?tab=records"
+                href={employeeCardHref(convertedEmployeeId)}
                 className="mt-1 inline-block text-xs font-semibold text-navy underline hover:opacity-80"
               >
                 인사기록카드로 이동 →
@@ -1173,17 +1288,11 @@ function StatusActionsCard({
               <p className="text-xs font-semibold text-navy">
                 최종합격자입니다. 직원으로 전환하세요.
               </p>
-              <Button
-                variant="primary"
-                onClick={handleConvert}
-                loading={converting}
-                className="mt-2 w-full"
-              >
-                {converting ? "전환 중…" : "직원으로 전환"}
-              </Button>
-              {convertError && (
-                <p className={`mt-2 ${noticeError}`}>{convertError}</p>
-              )}
+              <ConvertToEmployee
+                applicationId={applicationId}
+                applicantName={applicantName}
+                hiredAt={hiredAt}
+              />
             </>
           )}
         </div>
@@ -1196,8 +1305,9 @@ function StatusActionsCard({
             <button
               type="button"
               onClick={() => setStatus("screening_passed")}
-              disabled={pending}
-              className="flex-1 rounded-md border border-success bg-card px-2 py-1.5 text-xs font-semibold text-success hover:bg-success-soft disabled:opacity-60"
+              disabled={pending || !screeningCheck.ok}
+              title={screeningCheck.ok ? undefined : screeningCheck.message}
+              className="flex-1 rounded-md border border-success bg-card px-2 py-1.5 text-xs font-semibold text-success hover:bg-success-soft disabled:cursor-not-allowed disabled:opacity-60"
             >
               서류 합격
             </button>
@@ -1210,6 +1320,9 @@ function StatusActionsCard({
               서류 불합격
             </button>
           </div>
+          {!screeningCheck.ok && (
+            <p className="mt-1 text-[11px] text-stamp">{screeningCheck.message}</p>
+          )}
           {/* 불합격일 때만 사유 입력란 노출. */}
           {currentStatus === "screening_failed" && (
             <div className="mt-2 rounded-lg border border-stamp/40 bg-stamp-soft/40 p-2.5">
@@ -1248,7 +1361,8 @@ function StatusActionsCard({
             <button
               type="button"
               onClick={() => setStatus("interview_passed")}
-              disabled={pending}
+              disabled={pending || !interviewCheck.ok}
+              title={interviewCheck.ok ? undefined : interviewCheck.message}
               className="flex-1 rounded-md border border-success bg-card px-2 py-1.5 text-xs font-semibold text-success hover:bg-success-soft disabled:opacity-60"
             >
               면접 합격
@@ -1256,12 +1370,16 @@ function StatusActionsCard({
             <button
               type="button"
               onClick={() => setStatus("interview_failed")}
-              disabled={pending}
-              className="flex-1 rounded-md border border-stamp bg-card px-2 py-1.5 text-xs font-semibold text-stamp hover:bg-stamp-soft disabled:opacity-60"
+              disabled={pending || !interviewCheck.ok}
+              title={interviewCheck.ok ? undefined : interviewCheck.message}
+              className="flex-1 rounded-md border border-stamp bg-card px-2 py-1.5 text-xs font-semibold text-stamp hover:bg-stamp-soft disabled:cursor-not-allowed disabled:opacity-60"
             >
               면접 불합격
             </button>
           </div>
+          {!interviewCheck.ok && (
+            <p className="mt-1 text-[11px] text-stamp">{interviewCheck.message}</p>
+          )}
         </div>
 
         <button
@@ -1275,6 +1393,133 @@ function StatusActionsCard({
       </div>
       {error && <p className={`mt-2 ${noticeError}`}>{error}</p>}
     </section>
+  );
+}
+
+// =====================================================================
+// 상태 변경 이력 — recruitment_status_logs(트리거가 모든 상태 변경을 기록)
+// =====================================================================
+function StatusHistoryCard({ logs }: { logs: StatusLogEntry[] }) {
+  return (
+    <section className={cardCls}>
+      <h3 className="text-sm font-semibold text-ink">상태 변경 이력</h3>
+      {logs.length === 0 ? (
+        <p className="mt-1 text-xs text-ink-hint">
+          기록이 없습니다(2026-12 이전 변경은 기록되지 않았습니다).
+        </p>
+      ) : (
+        <ol className="mt-2 space-y-1.5 text-xs">
+          {[...logs].reverse().map((l) => (
+            <li key={l.id} className="flex flex-col gap-0.5 border-b border-line pb-1.5 last:border-0">
+              <span className="text-ink-body">
+                {l.from_status ? `${statusLabel(l.from_status)} → ` : ""}
+                <span className="font-semibold text-ink">{statusLabel(l.to_status)}</span>
+                {l.note && <span className="text-ink-muted"> · {l.note}</span>}
+              </span>
+              <span className="text-[11px] text-ink-hint">
+                {fmtKstDateTime(l.changed_at)} · {l.changed_by || "—"}
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+// 인사기록카드 바로가기 — /hr 직원 카드(주소 &driver=).
+function employeeCardHref(driverId: string | null): string {
+  return driverId ? `/hr?tab=records&driver=${encodeURIComponent(driverId)}` : "/hr?tab=records";
+}
+
+// =====================================================================
+// 합격자 → 직원 전환 — 입사일(기본 최종 합격일)을 받아 전환. 상세·최종 집계 공용.
+// =====================================================================
+function ConvertToEmployee({
+  applicationId,
+  applicantName,
+  hiredAt,
+  compact = false,
+}: {
+  applicationId: string;
+  applicantName: string;
+  hiredAt: string | null;
+  compact?: boolean;
+}) {
+  const [joinDate, setJoinDate] = useState((hiredAt ?? "").slice(0, 10));
+  const [pending, startTransition] = useTransition();
+  const [error, setError] = useState<string | null>(null);
+  const [doneId, setDoneId] = useState<string | null>(null);
+
+  function handleConvert() {
+    if (
+      !confirm(
+        `${applicantName} 님을 직원으로 전환합니다.\n입사일: ${joinDate || "최종 합격일"}\n이메일은 전환 후 인사기록카드에서 입력하세요.`
+      )
+    )
+      return;
+    setError(null);
+    startTransition(async () => {
+      try {
+        const res = await convertApplicantToEmployee(applicationId, joinDate);
+        if (res.ok) setDoneId(res.driverId);
+        else setError(res.message);
+        // 성공 시 revalidate 로 목록이 갱신되어 "전환됨" 표시로 바뀜.
+      } catch (e) {
+        setError(
+          e instanceof Error
+            ? `전환 실패: ${e.message}`
+            : "직원 전환 중 오류가 발생했습니다."
+        );
+      }
+    });
+  }
+
+  if (doneId) {
+    return (
+      <Link
+        href={employeeCardHref(doneId)}
+        className="mt-1 inline-block text-xs font-semibold text-navy underline"
+      >
+        ✓ 전환됨 — 인사기록카드로 이동 →
+      </Link>
+    );
+  }
+
+  return (
+    <div className={compact ? "flex flex-col gap-1" : "mt-2 space-y-2"}>
+      <label className={compact ? "text-[10px] text-ink-muted" : "block text-[11px] font-semibold text-navy"}>
+        입사일
+        <input
+          type="date"
+          value={joinDate}
+          onChange={(e) => setJoinDate(e.target.value)}
+          className={`${inputCls} ${compact ? "mt-0.5 py-0.5 text-[11px]" : "mt-1"}`}
+        />
+      </label>
+      {compact ? (
+        <button
+          type="button"
+          onClick={handleConvert}
+          disabled={pending}
+          className="rounded-md border border-navy bg-card px-2 py-1 text-[11px] font-semibold text-navy hover:bg-navy-soft disabled:opacity-60"
+        >
+          {pending ? "전환 중…" : "직원으로 전환"}
+        </button>
+      ) : (
+        <Button
+          variant="primary"
+          onClick={handleConvert}
+          loading={pending}
+          className="w-full"
+        >
+          {pending ? "전환 중…" : "직원으로 전환"}
+        </Button>
+      )}
+      {error && (
+        <p className={compact ? "text-[10px] text-stamp" : noticeError}>{error}</p>
+      )}
+    </div>
   );
 }
 
@@ -1351,6 +1596,7 @@ function FinalSummaryView({
   reviewers,
   scores,
   canManageAuth,
+  judges,
 }: {
   posting: AdminPosting;
   applicants: AdminApplicant[];
@@ -1358,6 +1604,7 @@ function FinalSummaryView({
   reviewers: { screening: string[]; interview: string[] };
   scores: ScoreEntry[];
   canManageAuth: boolean;
+  judges: JudgeRef[];
 }) {
   const ranked = useMemo(() => {
     return [...applicants].sort((a, b) => {
@@ -1441,6 +1688,7 @@ function FinalSummaryView({
                   interviewCount={ag?.interviewCount ?? 0}
                   totalAvg={ag?.totalAvg ?? null}
                   canManageAuth={canManageAuth}
+                  decision={decisionContextOf(a.application_id, scores, judges)}
                 />
               );
             })}
@@ -1648,6 +1896,7 @@ function FinalRow({
   interviewCount,
   totalAvg,
   canManageAuth,
+  decision,
 }: {
   rank: number;
   applicant: AdminApplicant;
@@ -1661,12 +1910,14 @@ function FinalRow({
   interviewCount: number;
   totalAvg: number | null;
   canManageAuth: boolean;
+  decision: DecisionContext;
 }) {
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [converting, startConvert] = useTransition();
 
   const converted = applicant.converted_to_employee_id != null;
+  // 잠금 — 배정된 면접 위원 전원의 점수가 있어야 최종 합격·불합격(서버도 같은 검사).
+  const finalCheck = checkStatusChange("final_passed", decision);
 
   function setStatus(next: AppStatus) {
     const label =
@@ -1686,31 +1937,6 @@ function FinalRow({
           e instanceof Error
             ? `상태 변경 실패: ${e.message}`
             : "알 수 없는 오류가 발생했습니다."
-        );
-      }
-    });
-  }
-
-  function handleConvert() {
-    if (
-      !confirm(
-        `${applicant.name} 님을 직원으로 전환합니다.\n이메일은 전환 후 인사기록카드에서 입력하세요.`
-      )
-    )
-      return;
-    setError(null);
-    startConvert(async () => {
-      try {
-        const res = await convertApplicantToEmployee(
-          applicant.application_id
-        );
-        if (!res.ok) setError(res.message);
-        // 성공 시 revalidate 로 목록이 갱신되어 "전환됨" 배지로 바뀜.
-      } catch (e) {
-        setError(
-          e instanceof Error
-            ? `전환 실패: ${e.message}`
-            : "직원 전환 중 오류가 발생했습니다."
         );
       }
     });
@@ -1772,7 +1998,8 @@ function FinalRow({
           <button
             type="button"
             onClick={() => setStatus("final_passed")}
-            disabled={pending}
+            disabled={pending || !finalCheck.ok}
+            title={finalCheck.ok ? undefined : finalCheck.message}
             className="rounded-md border border-success bg-card px-2 py-1 text-[11px] font-semibold text-success hover:bg-success-soft disabled:opacity-60"
           >
             최종 합격
@@ -1780,27 +2007,33 @@ function FinalRow({
           <button
             type="button"
             onClick={() => setStatus("final_rejected")}
-            disabled={pending}
+            disabled={pending || !finalCheck.ok}
+            title={finalCheck.ok ? undefined : finalCheck.message}
             className="rounded-md border border-stamp bg-card px-2 py-1 text-[11px] font-semibold text-stamp hover:bg-stamp-soft disabled:opacity-60"
           >
             최종 불합격
           </button>
 
-          {/* 직원 전환 — 최종합격자에게만. 전환됨이면 배지, M0만 버튼 노출. */}
+          {!finalCheck.ok && (
+            <p className="max-w-[12rem] text-[10px] text-stamp">{finalCheck.message}</p>
+          )}
+
+          {/* 직원 전환 — 최종합격자에게만. 전환됨이면 인사기록카드 링크, M0만 버튼 노출. */}
           {applicant.status === "final_passed" &&
             (converted ? (
-              <span className="rounded-md border border-navy bg-navy-soft px-2 py-1 text-[11px] font-semibold text-navy">
-                ✓ 전환됨
-              </span>
-            ) : canManageAuth ? (
-              <button
-                type="button"
-                onClick={handleConvert}
-                disabled={converting}
-                className="rounded-md border border-navy bg-card px-2 py-1 text-[11px] font-semibold text-navy hover:bg-navy-soft disabled:opacity-60"
+              <Link
+                href={employeeCardHref(applicant.converted_to_employee_id)}
+                className="rounded-md border border-navy bg-navy-soft px-2 py-1 text-[11px] font-semibold text-navy hover:opacity-80"
               >
-                {converting ? "전환 중…" : "직원으로 전환"}
-              </button>
+                ✓ 전환됨 →
+              </Link>
+            ) : canManageAuth ? (
+              <ConvertToEmployee
+                applicationId={applicant.application_id}
+                applicantName={applicant.name}
+                hiredAt={applicant.hired_at}
+                compact
+              />
             ) : null)}
 
           {error && <p className="text-[10px] text-stamp">{error}</p>}
