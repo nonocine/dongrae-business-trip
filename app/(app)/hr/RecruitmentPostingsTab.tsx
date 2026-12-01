@@ -26,6 +26,7 @@ import {
   type RecruitmentPostingAdmin,
 } from "@/app/(app)/hr/actions";
 import RecruitmentShareButton from "@/app/(app)/hr/RecruitmentShareButton";
+import AutoGrowTextarea from "@/app/components/AutoGrowTextarea";
 import {
   RECRUITMENT_DOC_SLOTS,
   requiredMapFromDocuments,
@@ -57,6 +58,12 @@ function fmtKst(iso: string): string {
   return fmtKstDateTime(iso);
 }
 
+// 긴 글 입력칸 — 내용에 맞춰 늘어나는 칸(AutoGrowTextarea), 15px·넉넉한 줄 간격.
+const longTextCls = `${inputCls} text-[15px] leading-7`;
+
+// 공고 주소(slug) — 영문 소문자·숫자·하이픈만(서버 saveRecruitmentPosting 과 같은 규칙).
+const SLUG_RE = /^[a-z0-9-]+$/;
+
 // 제출 서류 필수/선택 토글 버튼 스타일 — 활성 쪽만 파랑 채움.
 function docToggleCls(active: boolean): string {
   const base =
@@ -77,7 +84,14 @@ export default function RecruitmentPostingsTab({
 }: {
   postings: RecruitmentPostingAdmin[];
 }) {
-  const [editing, setEditing] = useState<EditingState>({ kind: "none" });
+  const [editing, setEditingRaw] = useState<EditingState>({ kind: "none" });
+  // 폼을 열 때마다 새로 그립니다 — 같은 공고의 [복제]·[편집]을 다시 눌러도 이전에 입력하던
+  //   값(예: 복제 폼에 쳐 둔 slug)이 남지 않게(2026-12, key 가 같으면 상태가 유지되던 문제).
+  const [formNonce, setFormNonce] = useState(0);
+  const setEditing = (next: EditingState) => {
+    setFormNonce((n) => n + 1);
+    setEditingRaw(next);
+  };
 
   const sorted = useMemo(
     () =>
@@ -141,13 +155,13 @@ export default function RecruitmentPostingsTab({
 
       {editing.kind !== "none" && (
         <PostingForm
-          key={
+          key={`${
             editing.kind === "edit"
               ? `edit-${editing.posting.id}`
               : editing.kind === "duplicate"
                 ? `dup-${editing.source.id}`
                 : "new"
-          }
+          }-${formNonce}`}
           mode={editing.kind}
           initial={
             editing.kind === "edit"
@@ -490,7 +504,13 @@ function PostingForm({
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
+  // slug 검사 — 비었거나 허용 외 글자면 저장 버튼 비활성.
+  const slugTrim = slug.trim();
+  const slugInvalid = slugTrim.length > 0 && !SLUG_RE.test(slugTrim);
+  const canSave = slugTrim.length > 0 && !slugInvalid;
+
   function handleSave() {
+    if (!canSave) return;
     setError(null);
     setOk(null);
     startTransition(async () => {
@@ -498,7 +518,7 @@ function PostingForm({
         const fd = new FormData();
         // 편집일 때만 id 를 넘긴다 — 복제/신규는 id 없이 insert(원본 보존).
         if (isEdit && initial?.id) fd.set("id", initial.id);
-        fd.set("slug", slug);
+        fd.set("slug", slugTrim);
         fd.set("title", title);
         fd.set("field", field);
         fd.set("recruit_count", recruitCount);
@@ -579,15 +599,30 @@ function PostingForm({
           <label className={labelCls}>공고 URL (slug) *</label>
           <input
             type="text"
+            name={`recruitment-slug-${mode}`}
+            // 브라우저 자동완성이 예전에 쓴 주소를 채워 넣지 않게.
+            autoComplete="off"
+            spellCheck={false}
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
-            placeholder="2026-1"
-            className={`${inputCls} font-mono`}
+            placeholder={isDuplicate ? "새 공고 주소를 입력하세요" : "2026-1"}
+            aria-invalid={slugInvalid}
+            className={`${inputCls} font-mono ${slugInvalid ? "border-stamp focus:border-stamp focus:ring-stamp" : ""}`}
           />
-          <p className="mt-1 text-[11px] text-ink-hint">
-            영문/숫자/하이픈만 가능. 지원 페이지 URL이 됩니다 — /recruitment/
-            <span className="font-semibold">{slug || "예시"}</span>
-          </p>
+          {slugInvalid ? (
+            <p className="mt-1 text-xs font-semibold text-stamp">
+              영문·숫자·하이픈만 쓸 수 있습니다 (예: 2026-6)
+            </p>
+          ) : isDuplicate && !slugTrim ? (
+            <p className="mt-1 text-xs font-semibold text-brand-blue">
+              새 공고 주소를 입력하세요 (원본 공고와 다른 주소, 예: 2026-6)
+            </p>
+          ) : (
+            <p className="mt-1 text-[11px] text-ink-hint">
+              영문 소문자·숫자·하이픈만 가능. 지원 페이지 URL이 됩니다 — /recruitment/
+              <span className="font-semibold">{slugTrim || "예시"}</span>
+            </p>
+          )}
         </div>
 
         <div className="sm:col-span-2">
@@ -647,32 +682,29 @@ function PostingForm({
 
         <div className="sm:col-span-2">
           <label className={labelCls}>자격요건</label>
-          <textarea
+          <AutoGrowTextarea
             value={qualifications}
             onChange={(e) => setQualifications(e.target.value)}
-            rows={4}
             placeholder="- 학력: 전문대학 졸업 이상&#10;- 청소년지도사 2급 이상 자격 소지자"
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
         <div className="sm:col-span-2">
           <label className={labelCls}>우대사항</label>
-          <textarea
+          <AutoGrowTextarea
             value={preferred}
             onChange={(e) => setPreferred(e.target.value)}
-            rows={3}
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
         <div className="sm:col-span-2">
           <label className={labelCls}>임금조건</label>
-          <textarea
+          <AutoGrowTextarea
             value={salaryInfo}
             onChange={(e) => setSalaryInfo(e.target.value)}
-            rows={3}
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
@@ -712,44 +744,40 @@ function PostingForm({
         </div>
         <div className="sm:col-span-2">
           <label className={labelCls}>주요업무</label>
-          <textarea
+          <AutoGrowTextarea
             value={workDuties}
             onChange={(e) => setWorkDuties(e.target.value)}
-            rows={3}
             placeholder="담당 업무를 입력하세요."
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
         <div className="sm:col-span-2">
           <label className={labelCls}>채용절차</label>
-          <textarea
+          <AutoGrowTextarea
             value={processInfo}
             onChange={(e) => setProcessInfo(e.target.value)}
-            rows={3}
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
         <div className="sm:col-span-2">
           <label className={labelCls}>서류전형 심사항목</label>
-          <textarea
+          <AutoGrowTextarea
             value={screeningCriteria}
             onChange={(e) => setScreeningCriteria(e.target.value)}
-            rows={4}
             placeholder={"심사항목 | 세부내용 형태로 입력\n사업이해도 | 센터 사업에 대한 이해\n전문성 | 관련 자격증, 경력..."}
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
         <div className="sm:col-span-2">
           <label className={labelCls}>면접전형 심사항목</label>
-          <textarea
+          <AutoGrowTextarea
             value={interviewCriteria}
             onChange={(e) => setInterviewCriteria(e.target.value)}
-            rows={4}
             placeholder="면접전형 심사기준 및 배점..."
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
@@ -810,11 +838,10 @@ function PostingForm({
 
         <div className="sm:col-span-2">
           <label className={labelCls}>유의사항</label>
-          <textarea
+          <AutoGrowTextarea
             value={notice}
             onChange={(e) => setNotice(e.target.value)}
-            rows={3}
-            className={`${inputCls} resize-y`}
+            className={longTextCls}
           />
         </div>
 
@@ -884,14 +911,22 @@ function PostingForm({
       {error && <p className={`mt-3 ${noticeError}`}>{error}</p>}
       {ok && <p className={`mt-3 ${noticeSuccess}`}>{ok}</p>}
 
-      <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
+      {/* 저장 버튼 — 화면 아래에 고정(긴 공고도 스크롤 중 언제든 저장). */}
+      <div className="sticky bottom-0 z-10 -mx-4 mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-card/95 px-4 py-3 shadow-[0_-4px_12px_rgba(0,0,0,0.06)] backdrop-blur sm:-mx-5 sm:px-5">
+        {!canSave && (
+          <span className="mr-auto text-xs text-stamp">
+            {slugInvalid
+              ? "공고 주소(slug)를 고쳐야 저장할 수 있습니다."
+              : "공고 주소(slug)를 입력해야 저장할 수 있습니다."}
+          </span>
+        )}
         <button type="button" onClick={onCancel} className={btnSecondary}>
           취소
         </button>
         <button
           type="button"
           onClick={handleSave}
-          disabled={pending}
+          disabled={pending || !canSave}
           className={btnPrimary}
         >
           {pending ? "저장 중…" : isEdit ? "수정 저장" : "공고 등록"}

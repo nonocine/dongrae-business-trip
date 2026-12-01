@@ -874,10 +874,11 @@ export async function saveRecruitmentPosting(
     const status = String(formData.get("status") ?? "draft").trim();
 
     if (!slug) return { ok: false, message: "공고 URL(slug)을 입력해주세요." };
-    if (!/^[A-Za-z0-9-]+$/.test(slug)) {
+    // 화면(RecruitmentPostingsTab SLUG_RE)과 같은 규칙 — 영문 소문자·숫자·하이픈.
+    if (!/^[a-z0-9-]+$/.test(slug)) {
       return {
         ok: false,
-        message: "공고 URL은 영문/숫자/하이픈(-)만 사용할 수 있습니다.",
+        message: "공고 URL은 영문 소문자·숫자·하이픈(-)만 사용할 수 있습니다 (예: 2026-6).",
       };
     }
     if (!title) return { ok: false, message: "제목을 입력해주세요." };
