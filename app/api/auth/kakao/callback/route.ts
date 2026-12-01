@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { signPayload } from "@/lib/signedCookie";
+import { notifyRecruitmentLogin } from "@/lib/recruitmentNotify";
 
 // 카카오 콜백 — 인가 코드 수신 → 토큰 교환 → 사용자 조회 → 쿠키 세션 발급.
 // 끝에 /recruitment/{state}/apply 로 redirect.
@@ -140,6 +141,14 @@ export async function GET(request: Request) {
     maxAge: KAKAO_COOKIE_MAX_AGE,
     secure: process.env.NODE_ENV === "production",
   });
+
+  // 🔑 관장 DM — 로그인 알림(같은 사람·같은 공고 30분에 1번). 응답을 보낸 뒤에 돌아
+  //   로그인이 느려지지 않고, 실패해도 로그인에는 영향 없습니다(2026-12).
+  if (state) {
+    after(async () => {
+      await notifyRecruitmentLogin({ slug: state, kakaoId, nickname });
+    });
+  }
 
   return NextResponse.redirect(new URL(applyPath, origin).toString());
 }

@@ -321,6 +321,18 @@ mock.module(url("lib/recruitmentSmsServer.ts"), {
     },
   },
 });
+// 채용 알림(관장 DM) — 실제 슬랙 없이 문구만 기록.
+const directorDms: string[] = [];
+mock.module(url("lib/recruitmentNotify.ts"), {
+  namedExports: {
+    notifyDirector: async (text: string) => {
+      directorDms.push(text);
+      return true;
+    },
+    postingApplicationCounts: async () => ({ drafts: 1, submitted: 2 }),
+    recruitmentAdminUrl: (slug: string) => `https://x/hr/recruitment/${slug}`,
+  },
+});
 mock.module(url("lib/mailer.ts"), {
   namedExports: { sendPlainMail: async () => {}, isMailerConfigured: () => false },
 });
@@ -470,6 +482,7 @@ loginAs(KAKAO_B);
     form({ name: "A 새이름", motivation: "새 동기", email: "a@example.com" })
   );
   assert(r.ok, "A 이 공고 임시저장 성공");
+  assert(!directorDms.some((t) => t.startsWith("✏️")), "이미 있던 지원서 저장 → 작성 시작 알림 없음");
   assert(appRow("app-a").name === "A 새이름" && appRow("app-a").motivation === "새 동기", "이 공고 지원서에 저장");
   assert(JSON.stringify(appRow("app-a-old")) === JSON.stringify(before), "예전 공고 지원서는 그대로");
   assert(
@@ -547,6 +560,7 @@ loginAs(KAKAO_B);
   assert(((v!.data as Row).documents as Row).resume === cResume, "이력에는 옛 첨부 경로");
   assert(db.recruitment_status_logs.some((l) => l.application_id === "app-c" && String(l.note).includes("수정 재제출")), "수정 재제출 기록");
   assert(smsSent.length === 0, "수정 재제출 때는 접수 문자를 보내지 않음");
+  assert(directorDms.some((t) => t.startsWith("📥") && t.includes("수정 재제출(1회)")), "수정 재제출 → 관장 DM");
 
   // 심사가 시작되면 수정 거부.
   c.status = "screening_passed";
@@ -606,6 +620,7 @@ loginAs(KAKAO_B);
   const snap = appRow("app-b").consent_snapshot as { agreed: Row; consent_texts: Row };
   assert(snap.agreed.no_disqualification === true && snap.agreed.privacy === true, "스냅샷 agreed 에 확인 기록(기존 값 유지)");
   assert(String(snap.consent_texts.no_disqualification).includes("타 기관 재직 중인 자"), "스냅샷에 당시 지원 불가 문구");
+  assert(directorDms.some((t) => t.startsWith("📥") && t.includes("B님 지원 완료") && t.includes("지원자 목록 보기")), "처음 제출 → 관장 DM(지원자 목록 링크)");
   // 처음 제출 → 접수 안내 문자 1건(번호·접수번호 끝 4자리·마감·내 지원서 주소).
   assert(smsSent.length === 1 && smsSent[0].template === "receipt" && smsSent[0].applicationId === "app-b", "처음 제출 때 접수 문자 1건");
   assert(smsSent[0].to === "01011112222", "지원서에 적은 번호로");
@@ -616,6 +631,21 @@ loginAs(KAKAO_B);
     "접수 문자 문구"
   );
   delete postingRow.disqualifications;
+}
+
+// ---------------------------------------------------------------------
+// 10. 새 사람이 처음 들어와 지원서 행이 생길 때만 ✏️ 작성 시작 알림(관장 DM) 1번
+// ---------------------------------------------------------------------
+{
+  cookieJar = { kakao_id: signPayload({ kakaoId: "kakao-new-d" }), kakao_nickname: "디닉" };
+  const before = directorDms.filter((t) => t.startsWith("✏️")).length;
+  const r1 = await actions.saveApplicationDraft(POSTING.slug, form({}));
+  assert(r1.ok, "새 사람 첫 저장(빈 지원서) 성공");
+  const starts = directorDms.filter((t) => t.startsWith("✏️"));
+  assert(starts.length === before + 1, "처음 행 생성 → 작성 시작 알림 1번");
+  assert(starts.at(-1)!.includes("디닉님 지원서 작성 시작 (작성 중 1명 · 제출 2명)"), "이름 없으면 카카오 닉네임");
+  const r2 = await actions.saveApplicationDraft(POSTING.slug, form({ name: "디" }));
+  assert(r2.ok && directorDms.filter((t) => t.startsWith("✏️")).length === before + 1, "두 번째 저장 → 다시 안 보냄");
 }
 
 console.log(`✓ applicant-upload-actions: ${passed}개 확인 통과`);

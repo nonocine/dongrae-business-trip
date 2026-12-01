@@ -2,7 +2,12 @@
 
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { sendSlack, siteBaseUrl, slackLink } from "@/lib/slack";
+import {
+  notifyDirector,
+  postingApplicationCounts,
+  recruitmentAdminUrl,
+} from "@/lib/recruitmentNotify";
+import { draftStartNotice, notifyDisplayName, submitNotice } from "@/lib/recruitmentNotifyText";
 import {
   supabase,
   parseEducationInput,
@@ -608,26 +613,38 @@ async function sendApplicationReceiptMail(input: {
 }
 
 // 관리자 채널 알림(부가기능) — 실패해도 지원 제출에는 절대 영향 없게 완전 격리.
+//   2026-12: 채널(SLACK_WEBHOOK_ADMIN) 대신 관장 개인 DM(lib/recruitmentNotify).
 async function notifyAdmins(posting: ApplyPosting, slug: string, text: string): Promise<void> {
   try {
-    const { count } = await supabaseAdmin
-      .from("recruitment_applications")
-      .select("id", { count: "exact", head: true })
-      .eq("posting_id", posting.id)
-      .neq("status", "draft");
-    const base = siteBaseUrl();
-    const link = base
-      ? `\n${slackLink(`${base}/hr/recruitment/${slug}`, "지원자 목록 보기")}`
-      : "";
-    await sendSlack(
-      "SLACK_WEBHOOK_ADMIN",
-      `📥 [${posting.title}] ${text} (누적 ${count ?? 0}명)${link}`
+    const { submitted } = await postingApplicationCounts(posting.id);
+    await notifyDirector(
+      submitNotice({ title: posting.title, text, total: submitted, adminUrl: recruitmentAdminUrl(slug) })
     );
   } catch (notifyErr) {
     console.warn(
       "[slack] 지원 알림 실패:",
       notifyErr instanceof Error ? notifyErr.message : notifyErr
     );
+  }
+}
+
+// ✏️ 작성 시작 — 이 공고에서 이 사람의 지원서 행이 처음 만들어졌을 때 1번(관장 DM).
+//   이름: 지원서에 쓴 이름 → 카카오 닉네임 → "새 지원자". 실패해도 저장에는 영향 없음.
+async function notifyDraftStart(posting: ApplyPosting, slug: string, formName: unknown): Promise<void> {
+  try {
+    const session = await getKakaoSession();
+    const counts = await postingApplicationCounts(posting.id);
+    await notifyDirector(
+      draftStartNotice({
+        title: posting.title,
+        name: notifyDisplayName(typeof formName === "string" ? formName : null, session?.nickname),
+        drafts: counts.drafts,
+        submitted: counts.submitted,
+        adminUrl: recruitmentAdminUrl(slug),
+      })
+    );
+  } catch (e) {
+    console.warn("[slack] 작성 시작 알림 실패:", e instanceof Error ? e.message : e);
   }
 }
 
@@ -694,6 +711,9 @@ export async function saveApplicationDraft(
       .single();
     if (appErr) throw new Error(appErr.message);
     const applicationId = String((appRow as { id: unknown }).id);
+
+    // 이 공고 지원서가 방금 처음 생겼으면 관장에게 '작성 시작' 알림.
+    if (!existing) await notifyDraftStart(posting, slug, formRow.name);
 
     revalidatePath(`/recruitment/${slug}/apply`);
     return {
@@ -1128,6 +1148,9 @@ export async function loadPreviousApplication(
         { onConflict: "posting_id,applicant_id" }
       );
     if (error) throw new Error(error.message);
+
+    // 불러오기로 이 공고 지원서가 처음 생겼으면 '작성 시작' 알림.
+    if (!current) await notifyDraftStart(posting, slug, snap.name);
 
     revalidatePath(`/recruitment/${slug}/apply`);
     return { ok: true, copiedFiles };
