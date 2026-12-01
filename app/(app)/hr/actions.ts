@@ -768,6 +768,8 @@ export type RecruitmentPostingAdmin = {
   application_start: string;
   application_end: string;
   qualifications: string | null;
+  // 지원 불가(결격사유) — 선택 입력(2026-12).
+  disqualifications: string | null;
   preferred: string | null;
   salary_info: string | null;
   work_contract_period: string | null;
@@ -808,6 +810,7 @@ function normalizeRecruitmentPostingAdmin(
     application_start: String(raw.application_start ?? ""),
     application_end: String(raw.application_end ?? ""),
     qualifications: (raw.qualifications as string | null) ?? null,
+    disqualifications: (raw.disqualifications as string | null) ?? null,
     preferred: (raw.preferred as string | null) ?? null,
     salary_info: (raw.salary_info as string | null) ?? null,
     work_contract_period: (raw.work_contract_period as string | null) ?? null,
@@ -925,6 +928,7 @@ export async function saveRecruitmentPosting(
       application_start: startIso,
       application_end: endIso,
       qualifications: trimToNull("qualifications"),
+      disqualifications: trimToNull("disqualifications"),
       preferred: trimToNull("preferred"),
       salary_info: trimToNull("salary_info"),
       work_contract_period: trimToNull("work_contract_period"),

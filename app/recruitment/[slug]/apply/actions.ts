@@ -66,6 +66,9 @@ const KAKAO_NICKNAME_COOKIE = "kakao_nickname";
 // 상태 변경 기록(recruitment_status_logs)에 남는 '누가' — 지원자 본인.
 const APPLICANT_ACTOR = "지원자 본인";
 
+// 지원 불가 사항 확인 문구 — 화면(ApplyForm)과 같은 문장.
+const NO_DISQUALIFICATION_TEXT = "공고의 지원 불가 사항에 해당하지 않음을 확인합니다.";
+
 export type KakaoSession = {
   kakaoId: string;
   nickname: string;
@@ -118,6 +121,8 @@ export type ApplyPosting = {
   status: string;
   // 제출 서류 5종 필수/선택 — recruitment_postings.required_documents jsonb 그대로.
   required_documents: RequiredDoc[];
+  // 지원 불가(결격사유) — 적혀 있으면 제출 때 '해당하지 않음' 확인이 필수.
+  disqualifications: string | null;
 };
 
 // 지원서 입력값(화면 폼) — id·applicant_number 는 카카오 계정 행, 나머지는 이 공고 지원서.
@@ -145,6 +150,8 @@ export type RecruitmentApplicant = {
   agreed_privacy: boolean;
   agreed_criminal_check: boolean;
   agreed_truth: boolean;
+  // 지원 불가 사항 미해당 확인 — 새 칸 없이 consent_snapshot.agreed.no_disqualification 에 기록.
+  agreed_no_disqualification: boolean;
   consent_signature: string | null;
   consent_signature_type: "drawn" | "typed" | null;
 };
@@ -229,6 +236,9 @@ function formToApplicant(
     agreed_privacy: raw.agreed_privacy === true,
     agreed_criminal_check: raw.agreed_criminal_check === true,
     agreed_truth: raw.agreed_truth === true,
+    agreed_no_disqualification:
+      ((raw.consent_snapshot as { agreed?: { no_disqualification?: unknown } } | null)
+        ?.agreed?.no_disqualification ?? false) === true,
     consent_signature: (raw.consent_signature as string | null) ?? null,
     consent_signature_type:
       raw.consent_signature_type === "drawn" ||
@@ -289,6 +299,10 @@ export async function getApplyPosting(
     application_end: String(r.application_end ?? ""),
     status: String(r.status ?? ""),
     required_documents: requiredDocuments,
+    disqualifications:
+      typeof r.disqualifications === "string" && r.disqualifications.trim()
+        ? r.disqualifications.trim()
+        : null,
   };
 }
 
@@ -730,9 +744,38 @@ export async function submitApplication(
       return { ok: false, message: "모든 동의 항목에 체크해주세요." };
     }
 
+    // 지원 불가(결격사유)가 적힌 공고 — '해당하지 않음' 확인 필수.
+    const agreedNoDisq = boolOn(formData, "agreed_no_disqualification");
+    if (posting.disqualifications && !agreedNoDisq) {
+      return {
+        ok: false,
+        message: "공고의 지원 불가 사항에 해당하지 않음을 확인해주세요.",
+      };
+    }
+
     const person = await ensurePerson(kakaoId);
     const existing = await findExistingApplication(posting.id, person.id);
     const formRow = buildApplicationFormRow(formData, kakaoId);
+    // 확인 여부와 그때 공고에 적혀 있던 지원 불가 문구를 동의 스냅샷에 함께(서버 값으로) 기록.
+    if (posting.disqualifications) {
+      const snap = (formRow.consent_snapshot as Record<string, unknown> | null) ?? {};
+      const agreed =
+        snap.agreed != null && typeof snap.agreed === "object" && !Array.isArray(snap.agreed)
+          ? (snap.agreed as Record<string, unknown>)
+          : {};
+      const texts =
+        snap.consent_texts != null && typeof snap.consent_texts === "object" && !Array.isArray(snap.consent_texts)
+          ? (snap.consent_texts as Record<string, unknown>)
+          : {};
+      formRow.consent_snapshot = {
+        ...snap,
+        agreed: { ...agreed, no_disqualification: true },
+        consent_texts: {
+          ...texts,
+          no_disqualification: `${NO_DISQUALIFICATION_TEXT}\n[공고의 지원 불가 사항]\n${posting.disqualifications}`,
+        },
+      };
+    }
 
     if (existing && existing.status === "submitted") {
       return await resubmit(posting, slug, person, existing, formRow);

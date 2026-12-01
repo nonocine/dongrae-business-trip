@@ -143,11 +143,17 @@ export default async function RecruitmentPostingPage({
       {/* 자격·우대·임금 */}
       {beforeWork.map((s) =>
         s.body ? (
-          <SectionCard key={s.title} title={s.title} accent={s.accent}>
-            <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-ink-body">
-              {s.body}
-            </p>
-          </SectionCard>
+          <div key={s.title}>
+            <SectionCard title={s.title} accent={s.accent}>
+              <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-ink-body">
+                {s.body}
+              </p>
+            </SectionCard>
+            {/* 지원 불가(결격사유) — 자격요건 바로 다음, 옅은 빨간 테두리. 비어 있으면 숨김. */}
+            {s.title === "자격요건" && <DisqualificationsBox body={posting.disqualifications} />}
+          </div>
+        ) : s.title === "자격요건" ? (
+          <DisqualificationsBox key="disqualifications" body={posting.disqualifications} />
         ) : null
       )}
 
@@ -220,5 +226,26 @@ export default async function RecruitmentPostingPage({
         )}
       </div>
     </main>
+  );
+}
+
+// 지원 불가(결격사유) — 눈에 띄게 옅은 빨간 테두리 박스. 비어 있으면 아무것도 그리지 않음.
+function DisqualificationsBox({ body }: { body: string | null }) {
+  const text = (body ?? "").trim();
+  if (!text) return null;
+  return (
+    <section className="mb-4 rounded-xl border-2 border-stamp/40 bg-stamp-soft/40 p-4 shadow-sm sm:p-5">
+      <h2 className="flex items-center gap-2 text-sm font-bold text-stamp">
+        <span aria-hidden>⚠️</span>
+        지원 불가
+      </h2>
+      <p className="mt-1 text-xs text-stamp/80">
+        아래에 해당하는 분은 지원할 수 없습니다. 해당 사실이 확인되면 합격 또는 임용이
+        취소될 수 있습니다.
+      </p>
+      <p className="mt-2.5 whitespace-pre-wrap text-[15px] leading-relaxed text-ink-body">
+        {text}
+      </p>
+    </section>
   );
 }

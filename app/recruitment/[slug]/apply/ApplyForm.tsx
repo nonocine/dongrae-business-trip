@@ -140,8 +140,13 @@ const CONSENT_ITEMS: {
   },
 ];
 
+type ConsentBoxItem = { key: string; title: string; bullets: string[] };
+
+// 지원 불가 사항 확인 — 공고에 '지원 불가'가 적혀 있을 때만 붙는 필수 확인(서버 문구와 같음).
+const NO_DISQUALIFICATION_TEXT = "공고의 지원 불가 사항에 해당하지 않음을 확인합니다.";
+
 // 한 항목의 전문 텍스트(제목 + 불릿) — 스냅샷 보존용.
-function consentItemFullText(item: (typeof CONSENT_ITEMS)[number]): string {
+function consentItemFullText(item: ConsentBoxItem): string {
   return [item.title, ...item.bullets.map((b) => `· ${b}`)].join("\n");
 }
 
@@ -247,6 +252,21 @@ export default function ApplyForm({
   const [agreedTruth, setAgreedTruth] = useState(
     initialApplicant?.agreed_truth === true
   );
+  // 지원 불가 사항 미해당 확인 — 이 공고에 '지원 불가'가 적혀 있을 때만 필수.
+  const disqualificationLines = (posting.disqualifications ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const hasDisqualifications = disqualificationLines.length > 0;
+  const [agreedNoDisq, setAgreedNoDisq] = useState(
+    initialApplicant?.agreed_no_disqualification === true
+  );
+  const noDisqOk = !hasDisqualifications || agreedNoDisq;
+  const disqualificationItem: ConsentBoxItem = {
+    key: "no_disqualification",
+    title: "[필수] 지원 불가 사항 확인",
+    bullets: [...disqualificationLines, NO_DISQUALIFICATION_TEXT],
+  };
 
   // 서명 — "직접 서명"(손글씨 dataURL) 또는 "이름 입력"(타이핑) 자유 선택.
   //   초안 재방문 시 저장된 방식/값으로 복원합니다.
@@ -326,6 +346,7 @@ export default function ApplyForm({
     if (agreedPrivacy) fd.set("agreed_privacy", "on");
     if (agreedCriminal) fd.set("agreed_criminal_check", "on");
     if (agreedTruth) fd.set("agreed_truth", "on");
+    if (hasDisqualifications && agreedNoDisq) fd.set("agreed_no_disqualification", "on");
     // 동의 서명 + 스냅샷 — 서명이 있을 때만 본문 전송(빈 dataURL/이름 방지).
     fd.set("consent_signature_type", signatureType);
     if (consentSignature) fd.set("consent_signature", consentSignature);
@@ -341,8 +362,12 @@ export default function ApplyForm({
         privacy: agreedPrivacy,
         criminal_check: agreedCriminal,
         truth: agreedTruth,
+        // 공고에 지원 불가가 없으면 null(확인 대상 아님).
+        no_disqualification: hasDisqualifications ? agreedNoDisq : null,
       },
-      consent_texts: CONSENT_TEXTS_MAP,
+      consent_texts: hasDisqualifications
+        ? { ...CONSENT_TEXTS_MAP, no_disqualification: consentItemFullText(disqualificationItem) }
+        : CONSENT_TEXTS_MAP,
       applicant: {
         name,
         birth_date: birthDate,
@@ -382,7 +407,7 @@ export default function ApplyForm({
 
   function handleSubmit() {
     if (readOnly) return;
-    if (!agreedPrivacy || !agreedCriminal || !agreedTruth) {
+    if (!agreedPrivacy || !agreedCriminal || !agreedTruth || !noDisqOk) {
       setError("모든 동의 항목에 체크해주세요.");
       return;
     }
@@ -977,8 +1002,8 @@ export default function ApplyForm({
           {/* 9) 동의 및 제출 */}
           <div className={tab === "agree" ? "" : "hidden"}>
             <p className="mb-2 text-xs text-ink-muted">
-              아래 3개 항목은 모두 필수입니다. 각 항목의 전문을 확인한 뒤
-              체크해주세요.
+              아래 {hasDisqualifications ? 4 : 3}개 항목은 모두 필수입니다. 각
+              항목의 전문을 확인한 뒤 체크해주세요.
             </p>
             <ul className="space-y-2">
               {CONSENT_ITEMS.map((item) => (
@@ -990,6 +1015,14 @@ export default function ApplyForm({
                   readOnly={readOnly}
                 />
               ))}
+              {hasDisqualifications && (
+                <ConsentBox
+                  item={disqualificationItem}
+                  checked={agreedNoDisq}
+                  onChange={setAgreedNoDisq}
+                  readOnly={readOnly}
+                />
+              )}
             </ul>
 
             {/* 서명 — 직접 서명 / 이름 입력 자유 선택 */}
@@ -1075,6 +1108,7 @@ export default function ApplyForm({
                   !agreedPrivacy ||
                   !agreedCriminal ||
                   !agreedTruth ||
+                  !noDisqOk ||
                   !signatureValid ||
                   missingRequiredDocs.length > 0
                 }
@@ -1276,7 +1310,7 @@ function ConsentBox({
   onChange,
   readOnly,
 }: {
-  item: (typeof CONSENT_ITEMS)[number];
+  item: ConsentBoxItem;
   checked: boolean;
   onChange: (next: boolean) => void;
   readOnly: boolean;

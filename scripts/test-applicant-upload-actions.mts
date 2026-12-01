@@ -567,4 +567,34 @@ loginAs(KAKAO_B);
   assert(!s.ok && appRow("app-c-closed").name === "마감 제출본", "마감 공고 재제출 거부");
 }
 
+// ---------------------------------------------------------------------
+// 9. 지원 불가(결격사유)가 적힌 공고 — '해당하지 않음' 확인 필수, consent_snapshot 에 기록
+// ---------------------------------------------------------------------
+{
+  const postingRow = db.recruitment_postings.find((p) => p.id === POSTING.id)!;
+  postingRow.disqualifications = "타 기관 재직 중인 자";
+  loginAs(KAKAO_B);
+  const base = {
+    name: "B",
+    email: "b@example.com",
+    birth_date: "2000-01-01",
+    phone: "01011112222",
+    agreed_privacy: "on",
+    agreed_criminal_check: "on",
+    agreed_truth: "on",
+    consent_snapshot: JSON.stringify({ agreed: { privacy: true } }),
+  };
+  const no = await actions.submitApplication(POSTING.slug, form(base));
+  assert(!no.ok && appRow("app-b").status === "draft", "지원 불가 확인 없이 제출 거부");
+  const yes = await actions.submitApplication(
+    POSTING.slug,
+    form({ ...base, agreed_no_disqualification: "on" })
+  );
+  assert(yes.ok && appRow("app-b").status === "submitted", "확인하면 제출");
+  const snap = appRow("app-b").consent_snapshot as { agreed: Row; consent_texts: Row };
+  assert(snap.agreed.no_disqualification === true && snap.agreed.privacy === true, "스냅샷 agreed 에 확인 기록(기존 값 유지)");
+  assert(String(snap.consent_texts.no_disqualification).includes("타 기관 재직 중인 자"), "스냅샷에 당시 지원 불가 문구");
+  delete postingRow.disqualifications;
+}
+
 console.log(`✓ applicant-upload-actions: ${passed}개 확인 통과`);

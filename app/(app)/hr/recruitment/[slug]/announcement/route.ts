@@ -39,6 +39,7 @@ export async function GET(
     field: String(r.field ?? ""),
     recruit_count: Number(r.recruit_count ?? 0),
     qualifications: s(r.qualifications),
+    disqualifications: s(r.disqualifications),
     preferred: s(r.preferred),
     salary_grade: s(r.salary_grade), // 컬럼 없으면 null → 빈칸
     work_contract_period: s(r.work_contract_period),

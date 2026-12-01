@@ -458,6 +458,10 @@ function PostingForm({
   const [qualifications, setQualifications] = useState(
     initial?.qualifications ?? ""
   );
+  // 지원 불가(결격사유) — 복제 때도 initial 에서 그대로 복사됩니다.
+  const [disqualifications, setDisqualifications] = useState(
+    initial?.disqualifications ?? ""
+  );
   const [preferred, setPreferred] = useState(initial?.preferred ?? "");
   const [salaryInfo, setSalaryInfo] = useState(initial?.salary_info ?? "");
   const [processInfo, setProcessInfo] = useState(initial?.process_info ?? "");
@@ -525,6 +529,7 @@ function PostingForm({
         fd.set("application_start", startLocal);
         fd.set("application_end", endLocal);
         fd.set("qualifications", qualifications);
+        fd.set("disqualifications", disqualifications);
         fd.set("preferred", preferred);
         fd.set("salary_info", salaryInfo);
         fd.set("work_contract_period", workContractPeriod);
@@ -688,6 +693,23 @@ function PostingForm({
             placeholder="- 학력: 전문대학 졸업 이상&#10;- 청소년지도사 2급 이상 자격 소지자"
             className={longTextCls}
           />
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className={labelCls}>
+            지원 불가(결격사유){" "}
+            <span className="font-normal text-ink-hint">— 선택</span>
+          </label>
+          <AutoGrowTextarea
+            value={disqualifications}
+            onChange={(e) => setDisqualifications(e.target.value)}
+            placeholder={"- 공고일 현재 타 기관 재직 중으로 임용일에 근무가 불가능한 자\n- 같은 직급 채용에서 최근 1년 이내 최종합격 후 임용을 포기한 자"}
+            className={longTextCls}
+          />
+          <p className="mt-1 text-[11px] text-ink-hint">
+            적으면 공고 화면·공고문 워드에 표시되고, 지원자는 제출 전에
+            &ldquo;지원 불가 사항에 해당하지 않음&rdquo;을 확인해야 합니다.
+          </p>
         </div>
 
         <div className="sm:col-span-2">

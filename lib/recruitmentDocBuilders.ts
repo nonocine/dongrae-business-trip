@@ -1223,6 +1223,7 @@ export type AnnouncementPosting = {
   field: string; // 지원분야
   recruit_count: number;
   qualifications: string | null; // 필수
+  disqualifications?: string | null; // 지원 불가(결격사유) — 비어 있으면 줄 생략
   preferred: string | null; // 우대
   salary_grade: string | null; // 기준급수(없으면 빈칸)
   work_contract_period: string | null;
@@ -1499,6 +1500,21 @@ export async function buildAnnouncementDoc(
         ),
       ],
     }),
+    // 지원 불가(결격사유) — 공고에 적었을 때만 한 줄(공통 지원자격과 같은 양식).
+    ...(p.disqualifications && p.disqualifications.trim()
+      ? [
+          new TableRow({
+            children: [
+              aBodyCell("지원 불가", {
+                fill: G_LIGHT,
+                bold: true,
+                align: AlignmentType.CENTER,
+              }),
+              aBodyCell(aMultiline(p.disqualifications, ""), { columnSpan: 2 }),
+            ],
+          }),
+        ]
+      : []),
   ]);
 
   // 1-나. 근무조건
