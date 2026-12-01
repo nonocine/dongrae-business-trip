@@ -18,6 +18,8 @@ export type RecruitmentPosting = {
   application_end: string;
   qualifications: string | null;
   disqualifications: string | null;
+  headline: string | null;
+  ideal_profile: string | null;
   preferred: string | null;
   salary_info: string | null;
   work_contract_period: string | null;
@@ -51,6 +53,8 @@ function normalizeRecruitmentPosting(
     application_end: String(raw.application_end ?? ""),
     qualifications: (raw.qualifications as string | null) ?? null,
     disqualifications: (raw.disqualifications as string | null) ?? null,
+    headline: (raw.headline as string | null) ?? null,
+    ideal_profile: (raw.ideal_profile as string | null) ?? null,
     preferred: (raw.preferred as string | null) ?? null,
     salary_info: (raw.salary_info as string | null) ?? null,
     work_contract_period: (raw.work_contract_period as string | null) ?? null,

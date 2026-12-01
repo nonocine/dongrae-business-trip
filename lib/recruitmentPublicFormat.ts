@@ -55,22 +55,3 @@ export function daysLeftKst(endIso: string, now: number): number {
   const day = (ms: number) => Math.floor((ms + 9 * 3600 * 1000) / 86400000);
   return day(new Date(endIso).getTime()) - day(now);
 }
-
-// 받침 있으면 "을", 없으면 "를"(한글이 아니면 "을(를)").
-export function objectJosa(word: string): string {
-  const last = word.trim().slice(-1);
-  const code = last.charCodeAt(0);
-  if (code < 0xac00 || code > 0xd7a3) return "을(를)";
-  return (code - 0xac00) % 28 === 0 ? "를" : "을";
-}
-
-// 큰 제목 — 공고 제목이 짧으면 그대로, 길면 "<분야>을(를) 찾아요" + 원문 제목은 작게.
-//   분야는 첫 번째 모집분야에서 괄호 앞부분만(예: "청소년지도사(팀원)" → "청소년지도사").
-export const HERO_TITLE_MAX = 20;
-export function heroTitle(title: string, firstField: string | null): { big: string; sub: string | null } {
-  const t = title.trim();
-  if (t.length <= HERO_TITLE_MAX) return { big: t, sub: null };
-  const f = (firstField ?? "").replace(/\(.*$/, "").trim();
-  if (!f) return { big: t, sub: null };
-  return { big: `${f}${objectJosa(f)} 찾아요`, sub: t };
-}

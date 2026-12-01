@@ -1224,6 +1224,7 @@ export type AnnouncementPosting = {
   recruit_count: number;
   qualifications: string | null; // 필수
   disqualifications?: string | null; // 지원 불가(결격사유) — 비어 있으면 줄 생략
+  ideal_profile?: string | null; // 인재상 — 비어 있으면 줄 생략
   preferred: string | null; // 우대
   salary_grade: string | null; // 기준급수(없으면 빈칸)
   work_contract_period: string | null;
@@ -1511,6 +1512,21 @@ export async function buildAnnouncementDoc(
                 align: AlignmentType.CENTER,
               }),
               aBodyCell(aMultiline(p.disqualifications, ""), { columnSpan: 2 }),
+            ],
+          }),
+        ]
+      : []),
+    // 인재상 — 공고에 적었을 때만 한 줄(같은 양식).
+    ...(p.ideal_profile && p.ideal_profile.trim()
+      ? [
+          new TableRow({
+            children: [
+              aBodyCell("인재상", {
+                fill: G_LIGHT,
+                bold: true,
+                align: AlignmentType.CENTER,
+              }),
+              aBodyCell(aMultiline(p.ideal_profile, ""), { columnSpan: 2 }),
             ],
           }),
         ]

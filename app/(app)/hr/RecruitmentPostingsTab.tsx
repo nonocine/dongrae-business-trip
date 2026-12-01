@@ -445,6 +445,9 @@ function PostingForm({
   //   status 는 draft 로, id 는 넘기지 않는다(insert → 새 공고 생성).
   const [slug, setSlug] = useState(isEdit ? (initial?.slug ?? "") : "");
   const [title, setTitle] = useState(initial?.title ?? "");
+  // 지원자 화면 큰 제목·인재상 — 복제 때도 initial 에서 그대로 복사됩니다.
+  const [headline, setHeadline] = useState(initial?.headline ?? "");
+  const [idealProfile, setIdealProfile] = useState(initial?.ideal_profile ?? "");
   const [field, setField] = useState(initial?.field ?? "");
   const [recruitCount, setRecruitCount] = useState(
     String(initial?.recruit_count ?? 1)
@@ -530,6 +533,8 @@ function PostingForm({
         fd.set("application_end", endLocal);
         fd.set("qualifications", qualifications);
         fd.set("disqualifications", disqualifications);
+        fd.set("headline", headline);
+        fd.set("ideal_profile", idealProfile);
         fd.set("preferred", preferred);
         fd.set("salary_info", salaryInfo);
         fd.set("work_contract_period", workContractPeriod);
@@ -641,6 +646,24 @@ function PostingForm({
           />
         </div>
 
+        <div className="sm:col-span-2">
+          <label className={labelCls}>
+            지원자 화면 큰 제목{" "}
+            <span className="font-normal text-ink-hint">— 선택, 한 줄</span>
+          </label>
+          <input
+            type="text"
+            value={headline}
+            onChange={(e) => setHeadline(e.target.value)}
+            placeholder="예: 방과후아카데미 담임 선생님을 찾아요"
+            maxLength={60}
+            className={inputCls}
+          />
+          <p className="mt-1 text-[11px] text-ink-hint">
+            지원자 공고 화면 맨 위에 크게 보입니다. 비우면 위 공고 제목이 그대로 큰 제목이 됩니다.
+          </p>
+        </div>
+
         <div>
           <label className={labelCls}>채용분야 *</label>
           <input
@@ -709,6 +732,22 @@ function PostingForm({
           <p className="mt-1 text-[11px] text-ink-hint">
             적으면 공고 화면·공고문 워드에 표시되고, 지원자는 제출 전에
             &ldquo;지원 불가 사항에 해당하지 않음&rdquo;을 확인해야 합니다.
+          </p>
+        </div>
+
+        <div className="sm:col-span-2">
+          <label className={labelCls}>
+            인재상 / 이런 분과는 함께하기 어려워요{" "}
+            <span className="font-normal text-ink-hint">— 선택</span>
+          </label>
+          <AutoGrowTextarea
+            value={idealProfile}
+            onChange={(e) => setIdealProfile(e.target.value)}
+            placeholder={"- 청소년의 이야기를 끝까지 들어 주는 분\n- 주말·저녁 행사 근무가 어려운 분과는 함께하기 어려워요"}
+            className={longTextCls}
+          />
+          <p className="mt-1 text-[11px] text-ink-hint">
+            공고 화면(지원 불가 다음, 회색 카드)과 공고문 워드에 표시됩니다. 지원서 필수 확인과는 관계없습니다.
           </p>
         </div>
 

@@ -770,6 +770,9 @@ export type RecruitmentPostingAdmin = {
   qualifications: string | null;
   // 지원 불가(결격사유) — 선택 입력(2026-12).
   disqualifications: string | null;
+  // 지원자 화면 큰 제목(한 줄, 선택) · 인재상(선택) — 2026-12.
+  headline: string | null;
+  ideal_profile: string | null;
   preferred: string | null;
   salary_info: string | null;
   work_contract_period: string | null;
@@ -811,6 +814,8 @@ function normalizeRecruitmentPostingAdmin(
     application_end: String(raw.application_end ?? ""),
     qualifications: (raw.qualifications as string | null) ?? null,
     disqualifications: (raw.disqualifications as string | null) ?? null,
+    headline: (raw.headline as string | null) ?? null,
+    ideal_profile: (raw.ideal_profile as string | null) ?? null,
     preferred: (raw.preferred as string | null) ?? null,
     salary_info: (raw.salary_info as string | null) ?? null,
     work_contract_period: (raw.work_contract_period as string | null) ?? null,
@@ -929,6 +934,8 @@ export async function saveRecruitmentPosting(
       application_end: endIso,
       qualifications: trimToNull("qualifications"),
       disqualifications: trimToNull("disqualifications"),
+      headline: trimToNull("headline"),
+      ideal_profile: trimToNull("ideal_profile"),
       preferred: trimToNull("preferred"),
       salary_info: trimToNull("salary_info"),
       work_contract_period: trimToNull("work_contract_period"),

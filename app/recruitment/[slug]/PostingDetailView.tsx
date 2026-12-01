@@ -2,7 +2,6 @@ import Link from "next/link";
 import type { RecruitmentPosting } from "./actions";
 import { splitRecruitmentFields } from "@/lib/ui";
 import {
-  heroTitle,
   kstDateTimeDow,
   kstDeadlineLong,
 } from "@/lib/recruitmentPublicFormat";
@@ -40,7 +39,10 @@ export default function PostingDetailView({
   mine: { state: MyApplicationState } | null;
 }) {
   const fields = splitRecruitmentFields(posting.field);
-  const hero = heroTitle(posting.title, fields[0] ?? null);
+  // 큰 제목 — 공고 편집에서 적은 '지원자 화면 큰 제목'(headline), 없으면 공고 제목 그대로.
+  //   큰 제목을 따로 적었으면 원문 공고 제목을 그 아래 작게.
+  const headline = (posting.headline ?? "").trim();
+  const hero = headline ? { big: headline, sub: posting.title } : { big: posting.title, sub: null };
   const deadlineBadge =
     timing === "upcoming"
       ? { tone: "gray" as const, text: "접수 예정" }
@@ -59,21 +61,23 @@ export default function PostingDetailView({
 
   const schedule = [
     { label: "서류 접수", value: `~ ${kstDateTimeDow(posting.application_end)}` },
-    { label: "면접 대상자 발표", value: posting.interview_candidate_announce_date },
+    { label: "면접 대상자 발표", value: stripLead(posting.interview_candidate_announce_date) },
     {
       label: "면접",
       value: [posting.interview_datetime, posting.interview_location]
-        .map((v) => (v ?? "").trim())
+        .map((v) => stripLead(v))
         .filter(Boolean)
         .join(" · "),
     },
-    { label: "최종 발표", value: posting.final_result_announce_date },
+    { label: "최종 발표", value: stripLead(posting.final_result_announce_date) },
   ].filter((s) => (s.value ?? "").trim());
 
   // 상세 내용 — 값 있는 것만. 자격요건·지원 불가는 펼친 채로.
   const sections: { key: string; title: string; body: string | null; open?: boolean; danger?: boolean }[] = [
     { key: "qual", title: "자격요건", body: posting.qualifications, open: true },
     { key: "disq", title: "지원 불가", body: posting.disqualifications, open: true, danger: true },
+    // 인재상 — 지원 불가 다음, 회색 카드(빨강 아님). 지원서 필수 확인과 무관.
+    { key: "ideal", title: "인재상 · 이런 분과는 함께하기 어려워요", body: posting.ideal_profile, open: true },
     { key: "pref", title: "우대사항", body: posting.preferred },
     { key: "salary", title: "임금", body: posting.salary_info },
     { key: "duties", title: "주요업무", body: posting.work_duties },
@@ -257,4 +261,9 @@ export default function PostingDetailView({
       </BottomBar>
     </Screen>
   );
+}
+
+// 채용 일정 값 앞의 머리 기호("· ", "- ", "• " 등)는 떼고 표시.
+function stripLead(v: string | null | undefined): string {
+  return (v ?? "").replace(/^[\s·•∙ㆍ\-–—*]+/, "").trim();
 }

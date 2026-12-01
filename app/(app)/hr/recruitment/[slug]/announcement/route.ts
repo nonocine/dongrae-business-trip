@@ -40,6 +40,7 @@ export async function GET(
     recruit_count: Number(r.recruit_count ?? 0),
     qualifications: s(r.qualifications),
     disqualifications: s(r.disqualifications),
+    ideal_profile: s(r.ideal_profile),
     preferred: s(r.preferred),
     salary_grade: s(r.salary_grade), // 컬럼 없으면 null → 빈칸
     work_contract_period: s(r.work_contract_period),

@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 // =====================================================================
@@ -7,6 +8,8 @@ import { useEffect, useState } from "react";
 //   * 서버/클라 모두 기본 "show" 로 렌더해 콘텐츠 깜빡임 없이 즉시 덮습니다.
 //     (sessionStorage 는 클라 전용이라 effect 에서 '본 세션'이면 즉시 제거)
 //   * 라이브러리 없이 CSS keyframe 애니메이션만 사용.
+//   * 채용 지원자 화면(/recruitment 이하)에서는 보이지 않습니다(2026-12) — 외부 지원자에게
+//     내부 앱 이름이 뜨지 않게. 서버 렌더에서도 빠지고, '본 세션' 표시도 남기지 않습니다.
 // =====================================================================
 
 const SEEN_KEY = "dongrae_splash_seen";
@@ -17,8 +20,11 @@ type Phase = "show" | "hide" | "done";
 
 export default function SplashScreen() {
   const [phase, setPhase] = useState<Phase>("show");
+  const pathname = usePathname() ?? "";
+  const isRecruitment = pathname === "/recruitment" || pathname.startsWith("/recruitment/");
 
   useEffect(() => {
+    if (isRecruitment) return;
     let seen = false;
     try {
       seen = sessionStorage.getItem(SEEN_KEY) === "1";
@@ -41,9 +47,9 @@ export default function SplashScreen() {
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, []);
+  }, [isRecruitment]);
 
-  if (phase === "done") return null;
+  if (isRecruitment || phase === "done") return null;
 
   return (
     <div
