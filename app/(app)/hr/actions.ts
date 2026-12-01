@@ -4,7 +4,6 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { getSession, getGoogleSession } from "@/app/actions";
 import {
-  supabase,
   HR_ADMIN_RANKS,
   normalizeEmployeeProfile,
   EMPLOYEE_PROFILE_COLUMNS,
@@ -843,7 +842,7 @@ export async function listRecruitmentPostings(): Promise<
 > {
   await requireHrAdmin("recruitment");
   // select("*") — require_certificate_copy 등 신규 컬럼이 없어도 안전.
-  const { data, error } = await supabase
+  const { data, error } = await supabaseAdmin
     .from("recruitment_postings")
     .select("*")
     .order("created_at", { ascending: false });
@@ -949,7 +948,7 @@ export async function saveRecruitmentPosting(
     };
 
     // slug unique 충돌 사전 체크 (서로 다른 id 가 같은 slug 를 가지려 할 때).
-    const { data: dupe, error: dupeErr } = await supabase
+    const { data: dupe, error: dupeErr } = await supabaseAdmin
       .from("recruitment_postings")
       .select("id")
       .eq("slug", slug)
@@ -964,13 +963,13 @@ export async function saveRecruitmentPosting(
 
     let savedId = id;
     if (id) {
-      const { error } = await supabase
+      const { error } = await supabaseAdmin
         .from("recruitment_postings")
         .update(row)
         .eq("id", id);
       if (error) throw new Error(error.message);
     } else {
-      const { data: inserted, error } = await supabase
+      const { data: inserted, error } = await supabaseAdmin
         .from("recruitment_postings")
         .insert({ ...row, created_by: me.name })
         .select("id")
@@ -1013,7 +1012,7 @@ export async function deleteRecruitmentPosting(
       };
     }
 
-    const { error } = await supabase
+    const { error } = await supabaseAdmin
       .from("recruitment_postings")
       .delete()
       .eq("id", id);
@@ -1044,7 +1043,7 @@ export async function setRecruitmentPostingStatus(
       return { ok: false, message: "허용되지 않는 상태입니다." };
     }
 
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from("recruitment_postings")
       .update({ status, updated_at: new Date().toISOString() })
       .eq("id", id)
@@ -1078,7 +1077,7 @@ export async function archiveRecruitmentPosting(
     await requireHrAdmin("recruitment");
     if (!id) return { ok: false, message: "공고 ID가 없습니다." };
 
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from("recruitment_postings")
       .update({ status: "archived", updated_at: new Date().toISOString() })
       .eq("id", id)
@@ -1109,7 +1108,7 @@ export async function unarchiveRecruitmentPosting(
     await requireHrAdmin("recruitment");
     if (!id) return { ok: false, message: "공고 ID가 없습니다." };
 
-    const { data, error } = await supabase
+    const { data, error } = await supabaseAdmin
       .from("recruitment_postings")
       .update({ status: "closed", updated_at: new Date().toISOString() })
       .eq("id", id)
