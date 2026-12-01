@@ -310,6 +310,17 @@ mock.module(url("lib/supabase.ts"), {
 mock.module(url("lib/slack.ts"), {
   namedExports: { sendSlack: async () => {}, siteBaseUrl: () => "", slackLink: () => "" },
 });
+// 채용 문자 — 실제 발송 없이 기록만(운영 문자 금지).
+const smsSent: { to: string; text: string; template: string; applicationId: string | null }[] = [];
+mock.module(url("lib/recruitmentSmsServer.ts"), {
+  namedExports: {
+    RECRUITMENT_SMS_LOG_TABLE: "recruitment_sms_logs",
+    sendRecruitmentSms: async (i: { to: string; text: string; template: string; applicationId: string | null }) => {
+      smsSent.push({ to: i.to, text: i.text, template: i.template, applicationId: i.applicationId });
+      return { ok: true };
+    },
+  },
+});
 mock.module(url("lib/mailer.ts"), {
   namedExports: { sendPlainMail: async () => {}, isMailerConfigured: () => false },
 });
@@ -535,6 +546,7 @@ loginAs(KAKAO_B);
   assert(v && v.version === 1 && (v.data as Row).name === "C 제출본", "직전 제출본이 이력(version 1)에 보관");
   assert(((v!.data as Row).documents as Row).resume === cResume, "이력에는 옛 첨부 경로");
   assert(db.recruitment_status_logs.some((l) => l.application_id === "app-c" && String(l.note).includes("수정 재제출")), "수정 재제출 기록");
+  assert(smsSent.length === 0, "수정 재제출 때는 접수 문자를 보내지 않음");
 
   // 심사가 시작되면 수정 거부.
   c.status = "screening_passed";
@@ -594,6 +606,15 @@ loginAs(KAKAO_B);
   const snap = appRow("app-b").consent_snapshot as { agreed: Row; consent_texts: Row };
   assert(snap.agreed.no_disqualification === true && snap.agreed.privacy === true, "스냅샷 agreed 에 확인 기록(기존 값 유지)");
   assert(String(snap.consent_texts.no_disqualification).includes("타 기관 재직 중인 자"), "스냅샷에 당시 지원 불가 문구");
+  // 처음 제출 → 접수 안내 문자 1건(번호·접수번호 끝 4자리·마감·내 지원서 주소).
+  assert(smsSent.length === 1 && smsSent[0].template === "receipt" && smsSent[0].applicationId === "app-b", "처음 제출 때 접수 문자 1건");
+  assert(smsSent[0].to === "01011112222", "지원서에 적은 번호로");
+  assert(
+    smsSent[0].text.includes("B님 지원서가 접수되었습니다") &&
+      smsSent[0].text.includes("접수번호 끝 4자리 A-2") &&
+      smsSent[0].text.includes(`/recruitment/${POSTING.slug}/apply`),
+    "접수 문자 문구"
+  );
   delete postingRow.disqualifications;
 }
 

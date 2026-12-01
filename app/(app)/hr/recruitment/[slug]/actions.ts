@@ -1146,6 +1146,13 @@ export async function bulkAnonymizeApplicants(slug: string): Promise<
         .update({ data: { anonymized: true } })
         .in("application_id", targetIds);
       if (verErr) throw new Error(verErr.message);
+
+      // 채용 문자 기록의 본문(이름이 들어 있음)도 비움 — 보낸 시각·서식·성공 여부는 남김.
+      const { error: smsErr } = await supabaseAdmin
+        .from("recruitment_sms_logs")
+        .update({ text_body: null })
+        .in("application_id", targetIds);
+      if (smsErr) console.warn("[recruitment] 문자 기록 본문 비우기 실패:", smsErr.message);
     }
 
     revalidatePath(`/hr/recruitment/${slug}`);

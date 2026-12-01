@@ -39,6 +39,8 @@ import {
 } from "./actions";
 import Tabs from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
+import { BulkSmsButton, SmsHistoryCard } from "./RecruitmentSms";
+import type { RecruitmentSmsLogEntry } from "./smsActions";
 import {
   checkStatusChange,
   type DecisionContext,
@@ -98,6 +100,7 @@ export default function ScreeningDashboard({
   judges,
   statusLogs,
   versions,
+  smsLogs,
 }: {
   posting: AdminPosting;
   applicants: AdminApplicant[];
@@ -109,6 +112,7 @@ export default function ScreeningDashboard({
   judges: JudgeRef[];
   statusLogs: StatusLogEntry[];
   versions: ApplicationVersionEntry[];
+  smsLogs: RecruitmentSmsLogEntry[];
 }) {
   // 탭·선택한 지원자 = 주소(?tab=…&app=…) — 새로 고침·공유해도 그대로.
   const { value: tab, select: setTab } = useUrlTab<TabKey>({
@@ -163,6 +167,17 @@ export default function ScreeningDashboard({
             · 👁 조회 {posting.view_count.toLocaleString()}회
           </span>
         </div>
+        <div className="mt-3">
+          <BulkSmsButton
+            slug={posting.slug}
+            canSend={canManageAuth}
+            applicants={applicants.map((a) => ({
+              id: a.application_id,
+              name: a.name,
+              statusLabel: APPLICATION_STATUS_LABEL[a.status],
+            }))}
+          />
+        </div>
       </header>
 
       <Tabs
@@ -202,6 +217,9 @@ export default function ScreeningDashboard({
             )}
             versions={versions.filter(
               (v) => v.application_id === selected.application_id
+            )}
+            smsLogs={smsLogs.filter(
+              (l) => l.application_id === selected.application_id
             )}
           />
         ) : (
@@ -586,6 +604,7 @@ function ApplicantDetailView({
   decision,
   logs,
   versions,
+  smsLogs,
 }: {
   posting: AdminPosting;
   applicant: AdminApplicant;
@@ -595,6 +614,7 @@ function ApplicantDetailView({
   decision: DecisionContext;
   logs: StatusLogEntry[];
   versions: ApplicationVersionEntry[];
+  smsLogs: RecruitmentSmsLogEntry[];
 }) {
   // 내 서류 채점 — 없으면 빈 선택으로 시작.
   const myScreening =
@@ -646,6 +666,7 @@ function ApplicantDetailView({
           decision={decision}
         />
         <StatusHistoryCard logs={logs} />
+        <SmsHistoryCard logs={smsLogs} />
         <OtherReviewersCard
           scoresForApp={scoresForApp}
           myReviewerName={myReviewerName}

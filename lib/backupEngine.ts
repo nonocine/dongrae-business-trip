@@ -84,6 +84,7 @@ export const BACKUP_TABLES: readonly string[] = [
   "recruitment_judges",
   "recruitment_status_logs", // 2026-12 상태 변경 기록
   "recruitment_application_versions", // 2026-12 수정 재제출 이전 제출본
+  "recruitment_sms_logs", // 2026-12 지원자·위원별 채용 문자 기록
   "external_judges_pool",
   "recruitment_document_scores", // ②
   "recruitment_interview_scores", // ②

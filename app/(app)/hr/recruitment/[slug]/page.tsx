@@ -11,6 +11,7 @@ import {
   listStatusLogsForPosting,
   listApplicationVersionsForPosting,
 } from "./actions";
+import { listRecruitmentSmsLogs } from "./smsActions";
 
 export const dynamic = "force-dynamic";
 
@@ -28,12 +29,13 @@ export default async function RecruitmentAdminPage({
   const adm = await getPostingForAdmin(slug);
   if (!adm) notFound();
 
-  const [applicants, scores, judges, statusLogs, versions] = await Promise.all([
+  const [applicants, scores, judges, statusLogs, versions, smsLogs] = await Promise.all([
     listApplicantsForAdmin(slug),
     listScoresForPosting(slug),
     listActiveJudgesForPosting(slug),
     listStatusLogsForPosting(slug),
     listApplicationVersionsForPosting(slug),
+    listRecruitmentSmsLogs(slug),
   ]);
 
   // 최종합격자(면접합격→최종합격 처리) 수 — 최종합격자 공고 버튼 활성 여부.
@@ -139,6 +141,7 @@ export default async function RecruitmentAdminPage({
         judges={judges}
         statusLogs={statusLogs}
         versions={versions}
+        smsLogs={smsLogs}
       />
     </div>
   );

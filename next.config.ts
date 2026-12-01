@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
     "/hr/leave-plans/**": ["./lib/fonts/*.ttf"],
     // 의무교육 수료증 일괄 받기 — 표지(나눔고딕).
     "/hr/trainings/**": ["./lib/fonts/*.ttf"],
+    // 지원자 본인 지원서 PDF 내려받기(/recruitment/[slug]/apply/pdf, 나눔고딕).
+    "/recruitment/**": ["./lib/fonts/*.ttf"],
   },
 };
 

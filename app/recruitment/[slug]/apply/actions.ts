@@ -24,6 +24,8 @@ import { verifyPayload } from "@/lib/signedCookie";
 import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import { sendPlainMail, isMailerConfigured } from "@/lib/mailer";
 import { recruitmentApplyUrl } from "@/lib/siteUrl";
+import { receiptSmsText, smsPhoneProblem } from "@/lib/recruitmentSms";
+import { sendRecruitmentSms } from "@/lib/recruitmentSmsServer";
 import {
   APPLICANT_DOC_MAX,
   APPLICANT_DOC_TYPES,
@@ -839,6 +841,32 @@ export async function submitApplication(
       );
     }
 
+    // 접수 안내 문자(부가기능) — 처음 제출 때만(수정 재제출은 위 resubmit 으로 빠져 여기 안 옴).
+    //   번호가 없거나 형식이 틀리면 조용히 건너뜁니다. 실패해도 제출은 성공.
+    try {
+      if (!smsPhoneProblem(phone)) {
+        await sendRecruitmentSms({
+          to: phone,
+          text: receiptSmsText({
+            name,
+            last4: applicantNumberLast4(person.applicant_number),
+            applicationEnd: posting.application_end,
+            applyUrl: recruitmentApplyUrl(slug),
+          }),
+          template: "receipt",
+          applicationId,
+          sentBy: null,
+          sentByName: "자동(지원서 제출)",
+          purpose: `채용 지원서 접수 안내 — ${posting.slug}`,
+        });
+      }
+    } catch (smsErr) {
+      console.warn(
+        "[sms] 접수 안내 문자 실패:",
+        smsErr instanceof Error ? smsErr.message : smsErr
+      );
+    }
+
     await notifyAdmins(posting, slug, `${name}님 지원 완료`);
 
     return {
@@ -1397,4 +1425,27 @@ export async function signApplicantStoragePath(
   };
   if (!canSignApplicantPath(path, own)) return null;
   return signHrDocument(path);
+}
+
+// =====================================================================
+// 내 지원서 요약 — 공고 상세 화면의 상태 배지용(카카오 로그인 상태에서만).
+//   작성 중 / 제출 완료 / 수정 중 + 마지막 제출 시각. 지원서가 없으면 null.
+// =====================================================================
+export async function getMyApplicationSummary(slug: string): Promise<{
+  state: "draft" | "submitted" | "editing";
+  lastSubmittedAt: string | null;
+} | null> {
+  const session = await getKakaoSession();
+  if (!session || !slug) return null;
+  const posting = await getApplyPosting(slug);
+  if (!posting) return null;
+  const person = await findPerson(session.kakaoId);
+  if (!person) return null;
+  const row = await findExistingApplication(posting.id, person.id);
+  if (!row) return null;
+  const app = normalizeApplication(row);
+  return {
+    state: app.status === "draft" ? "draft" : app.editing ? "editing" : "submitted",
+    lastSubmittedAt: app.last_submitted_at ?? app.submitted_at,
+  };
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useTransition } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   EducationTab,
   LicenseTab,
@@ -387,10 +387,16 @@ export default function ApplyForm({
     setOk(null);
     startTransition(async () => {
       try {
+        const key = contentKey;
         const res = await saveApplicationDraft(posting.slug, buildFormData());
         if (res.ok) {
           setApplicantId(res.applicantId);
           if (res.applicantNumber) setApplicantNumber(res.applicantNumber);
+          setSavedKey(key);
+          const t = Date.now();
+          setLastSavedAt(t);
+          setClock(t);
+          setAutoError(null);
           setOk("임시저장되었습니다.");
         } else {
           setError(res.message);
@@ -427,16 +433,23 @@ export default function ApplyForm({
     setOk(null);
     startTransition(async () => {
       try {
+        // 제출 중에는 자동 저장을 멈춤 — 제출 뒤 늦게 도착한 자동 저장이 '수정 중'을 만들지 않게.
+        submittingRef.current = true;
+        // 이미 나가 있던 자동 저장이 끝난 뒤에 제출(순서가 뒤바뀌지 않게).
+        while (savingRef.current) await new Promise((r) => setTimeout(r, 100));
         const res = await submitApplication(posting.slug, buildFormData());
+        if (!res.ok) submittingRef.current = false;
         if (res.ok) {
           setApplicantId(res.applicantId);
           if (res.applicantNumber) setApplicantNumber(res.applicantNumber);
           // 페이지를 새로 불러와 제출 완료 상태로 전환.
+          allowLeaveRef.current = true;
           if (typeof window !== "undefined") window.location.reload();
         } else {
           setError(res.message);
         }
       } catch (e) {
+        submittingRef.current = false;
         setError(
           e instanceof Error
             ? `제출 실패: ${e.message}`
@@ -563,15 +576,147 @@ export default function ApplyForm({
 
   function goNextTab() {
     const idx = TAB_ORDER.indexOf(tab);
-    if (idx >= 0 && idx < TAB_ORDER.length - 1) setTab(TAB_ORDER[idx + 1]);
+    if (idx >= 0 && idx < TAB_ORDER.length - 1) changeTab(TAB_ORDER[idx + 1]);
   }
 
   function goPrevTab() {
     const idx = TAB_ORDER.indexOf(tab);
-    if (idx > 0) setTab(TAB_ORDER[idx - 1]);
+    if (idx > 0) changeTab(TAB_ORDER[idx - 1]);
   }
 
   const readOnly = alreadySubmitted && !editing;
+
+  // ===================================================================
+  // 중간 저장(2026-12) — 작성 중·수정 중 모두.
+  //   · 입력 내용이 바뀌었으면 30초마다, 탭을 옮길 때, 화면을 내릴 때(휴대폰 홈 버튼 등) 자동 저장.
+  //   · 저장 안 된 내용이 있으면 창 닫기·새로 고침·다른 주소로 가는 링크에서 경고.
+  //   · 처음 들어오면(이 공고 지원서가 아직 없으면) 바로 한 번 저장해 사진·서류를 곧장 올릴 수 있게.
+  //   · [임시저장] 버튼은 그대로.
+  // ===================================================================
+  const contentKey = JSON.stringify([
+    email, name, birthDate, gender, address, phone,
+    education, licenses, careers, awards, trainings,
+    motivation, selfDev, careerSummary, philosophy,
+    agreedPrivacy, agreedCriminal, agreedTruth, agreedNoDisq,
+    signatureType, consentSignature,
+  ]);
+  const [savedKey, setSavedKey] = useState(contentKey);
+  const dirty = !readOnly && contentKey !== savedKey;
+  const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
+  const [clock, setClock] = useState(0);
+  const [autoError, setAutoError] = useState<string | null>(null);
+  const [autoSaving, setAutoSaving] = useState(false);
+  const savingRef = useRef(false);
+  // 제출 중(자동 저장 멈춤) · 우리가 새로 고침할 때(떠남 경고 안 띄움).
+  const submittingRef = useRef(false);
+  const allowLeaveRef = useRef(false);
+
+  async function autoSave(force = false): Promise<void> {
+    if (readOnly || savingRef.current || submittingRef.current) return;
+    if (!force && contentKey === savedKey) return;
+    savingRef.current = true;
+    setAutoSaving(true);
+    const key = contentKey;
+    try {
+      const res = await saveApplicationDraft(posting.slug, buildFormData());
+      if (res.ok) {
+        setApplicantId(res.applicantId);
+        if (res.applicantNumber) setApplicantNumber(res.applicantNumber);
+        setSavedKey(key);
+        const t = Date.now();
+        setLastSavedAt(t);
+        setClock(t);
+        setAutoError(null);
+      } else {
+        setAutoError(res.message);
+      }
+    } catch (e) {
+      setAutoError(e instanceof Error ? e.message : "자동 저장에 실패했습니다.");
+    } finally {
+      savingRef.current = false;
+      setAutoSaving(false);
+    }
+  }
+  // setInterval·이벤트 안에서 최신 autoSave 를 부르기 위한 참조.
+  const autoSaveRef = useRef(autoSave);
+  useEffect(() => {
+    autoSaveRef.current = autoSave;
+  });
+  const dirtyRef = useRef(dirty);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+
+  function changeTab(next: ApplyTabKey) {
+    setTab(next);
+    void autoSaveRef.current();
+  }
+
+  // 30초마다(바뀐 내용이 있을 때만) + '몇 분 전' 표시 갱신.
+  useEffect(() => {
+    if (readOnly) return;
+    const t = window.setInterval(() => {
+      setClock(Date.now());
+      void autoSaveRef.current();
+    }, 30_000);
+    return () => window.clearInterval(t);
+  }, [readOnly]);
+
+  // 처음 들어왔을 때 이 공고 지원서가 없으면 바로 만듦(사진·서류 즉시 업로드).
+  const createdOnce = useRef(false);
+  useEffect(() => {
+    if (readOnly || initialApplication || createdOnce.current) return;
+    createdOnce.current = true;
+    void autoSaveRef.current(true);
+  }, [readOnly, initialApplication]);
+
+  // 화면을 내릴 때 저장 + 저장 안 된 채 나가면 경고.
+  useEffect(() => {
+    if (readOnly) return;
+    const onHide = () => {
+      if (document.visibilityState === "hidden") void autoSaveRef.current();
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!dirtyRef.current || allowLeaveRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    // 앱 안 링크(공고로 돌아가기 등)는 beforeunload 가 안 뜨므로 직접 확인.
+    const onClick = (e: MouseEvent) => {
+      if (!dirtyRef.current || e.defaultPrevented || e.button !== 0) return;
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as HTMLElement | null)?.closest?.("a");
+      if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
+      const href = a.getAttribute("href") ?? "";
+      if (!href || href.startsWith("#") || href.endsWith("/apply/pdf")) return;
+      if (!confirm("저장하지 않은 내용이 있습니다. 이 화면을 떠날까요?")) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    // 브라우저 뒤로 가기(앱 안 이동)는 막을 수 없어 곧바로 저장합니다.
+    const onPop = () => {
+      if (dirtyRef.current) void autoSaveRef.current();
+    };
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("popstate", onPop);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      document.removeEventListener("click", onClick, true);
+      window.removeEventListener("popstate", onPop);
+    };
+  }, [readOnly]);
+
+  const savedAgo =
+    lastSavedAt && clock
+      ? (() => {
+          const m = Math.floor(Math.max(0, clock - lastSavedAt) / 60_000);
+          return m < 1 ? "방금" : m < 60 ? `${m}분 전` : `${Math.floor(m / 60)}시간 전`;
+        })()
+      : null;
 
   // [수정하기] / [수정 취소] / [이전 지원서 불러오기] — 서버에서 상태를 바꾼 뒤 새로 불러옵니다.
   function runAndReload(
@@ -584,7 +729,10 @@ export default function ApplyForm({
     startTransition(async () => {
       try {
         const res = await action();
-        if (res.ok) window.location.reload();
+        if (res.ok) {
+          allowLeaveRef.current = true;
+          window.location.reload();
+        }
         else setError(res.message);
       } catch (e) {
         setError(e instanceof Error ? e.message : "처리 중 오류가 발생했습니다.");
@@ -720,6 +868,39 @@ export default function ApplyForm({
           </span>
         </div>
 
+        {/* 자동 저장 상태 · PDF 내려받기 */}
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          {!readOnly ? (
+            autoError ? (
+              <span className="font-semibold text-stamp" role="alert">
+                ⚠ 자동 저장 실패 — {autoError} ([임시저장]을 눌러 주세요)
+              </span>
+            ) : autoSaving ? (
+              <span className="text-ink-muted">저장 중…</span>
+            ) : dirty ? (
+              <span className="text-warning">저장 안 된 변경 있음 · 곧 자동 저장됩니다</span>
+            ) : savedAgo ? (
+              <span className="text-brand-green">✓ 자동 저장됨 · {savedAgo}</span>
+            ) : (
+              <span className="text-ink-hint">입력하면 30초마다 자동 저장됩니다</span>
+            )
+          ) : (
+            <span />
+          )}
+          {alreadySubmitted ? (
+            <a
+              href={`/recruitment/${posting.slug}/apply/pdf`}
+              className="inline-flex items-center gap-1 rounded-lg border border-navy bg-card px-3 py-1.5 font-semibold text-navy hover:bg-navy-soft"
+            >
+              📄 PDF 내려받기{editing ? "(마지막 제출본)" : ""}
+            </a>
+          ) : (
+            <span className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-hint">
+              📄 PDF는 제출 후 받을 수 있습니다
+            </span>
+          )}
+        </div>
+
         {/* 공고 제목 + 상태 */}
         <div className="mt-3 flex items-center justify-between gap-2">
           <h4 className="text-sm font-bold text-ink sm:text-base">
@@ -740,7 +921,7 @@ export default function ApplyForm({
               <button
                 key={t.key}
                 type="button"
-                onClick={() => setTab(t.key)}
+                onClick={() => changeTab(t.key)}
                 className={applyTabItemCls(t.key === tab)}
               >
                 {t.label}

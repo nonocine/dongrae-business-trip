@@ -8,6 +8,7 @@ import { normalizeExternalJudge } from "@/lib/supabase";
 import { getPostingForAdmin, listJudges } from "../actions";
 import JudgesAssignManager from "./JudgesAssignManager";
 import JudgeLoginShare from "./JudgeLoginShare";
+import { JudgeLoginSmsButton } from "../RecruitmentSms";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ export default async function JudgesAssignPage({
   params: Promise<{ slug: string }>;
 }) {
   await enforcePasswordChange();
-  await requireHrAdmin("recruitment");
+  const me = await requireHrAdmin("recruitment");
 
   const { slug } = await params;
   const adm = await getPostingForAdmin(slug);
@@ -78,6 +79,9 @@ export default async function JudgesAssignPage({
       </div>
 
       <JudgeLoginShare slug={slug} judgeNames={judgeNames} />
+      <div className="mt-2 flex justify-end">
+        <JudgeLoginSmsButton slug={slug} canSend={me.isM0} />
+      </div>
 
       <JudgesAssignManager
         slug={slug}

@@ -13,6 +13,7 @@ import {
   type SectionAccent,
 } from "@/app/recruitment/[slug]/PublicUi";
 import RecruitmentViewTracker from "@/app/recruitment/[slug]/RecruitmentViewTracker";
+import { getMyApplicationSummary } from "@/app/recruitment/[slug]/apply/actions";
 
 // DB 조회 기반이므로 매 요청마다 최신 공고를 렌더링합니다.
 export const dynamic = "force-dynamic";
@@ -51,6 +52,8 @@ export default async function RecruitmentPostingPage({
     posting.application_end,
     now
   );
+  // 카카오 로그인 상태면 이 공고 내 지원서 상태(작성 중·제출 완료·수정 중).
+  const mine = await getMyApplicationSummary(slug);
   const upcoming = timing === "upcoming";
   const closed = timing === "closed";
   const endTime = new Date(posting.application_end).getTime();
@@ -113,6 +116,51 @@ export default async function RecruitmentPostingPage({
           </span>
         )}
       </RecruitmentHeader>
+
+      {/* 지원하기 · 내 지원서 보기 — 위쪽. 마감 후에는 내 지원서 보기만. */}
+      {!upcoming && (
+        <div className="mb-4 rounded-xl border border-line bg-card p-3 shadow-sm sm:p-4">
+          <div className="flex flex-wrap gap-2">
+            {!closed && (
+              <Link
+                href={`/recruitment/${posting.slug}/apply`}
+                className="inline-flex h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-r from-brand-blue to-navy px-4 text-sm font-bold text-white shadow-sm sm:flex-none sm:px-6"
+              >
+                지원하기 <span aria-hidden>→</span>
+              </Link>
+            )}
+            <Link
+              href={`/recruitment/${posting.slug}/apply`}
+              className="inline-flex h-[44px] flex-1 items-center justify-center gap-1.5 rounded-lg border-2 border-brand-blue bg-card px-4 text-sm font-bold text-brand-blue sm:flex-none sm:px-6"
+            >
+              📄 내 지원서 보기
+            </Link>
+          </div>
+          {mine ? (
+            <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-ink-muted">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                  mine.state === "submitted"
+                    ? "bg-brand-green text-white"
+                    : mine.state === "editing"
+                      ? "bg-warning text-white"
+                      : "bg-surface text-ink-body"
+                }`}
+              >
+                {mine.state === "submitted" ? "제출 완료" : mine.state === "editing" ? "수정 중" : "작성 중"}
+              </span>
+              {mine.lastSubmittedAt && mine.state !== "draft" && (
+                <span>마지막 제출 {fmtKST(mine.lastSubmittedAt)}</span>
+              )}
+              {mine.state === "draft" && <span>아직 제출하지 않았습니다.</span>}
+            </p>
+          ) : (
+            <p className="mt-2 text-xs text-ink-hint">
+              이미 지원하셨다면 [내 지원서 보기]에서 지원 때 쓴 카카오 계정으로 로그인하세요.
+            </p>
+          )}
+        </div>
+      )}
 
       {/* 접수기간 — 파랑 포인트 + 마감 강조 */}
       <SectionCard
@@ -214,7 +262,15 @@ export default async function RecruitmentPostingPage({
             </p>
           </div>
         ) : closed ? (
-          <p className={noticeWarning}>접수가 마감되었습니다.</p>
+          <div className="space-y-2">
+            <p className={noticeWarning}>접수가 마감되었습니다.</p>
+            <Link
+              href={`/recruitment/${posting.slug}/apply`}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-brand-blue bg-card py-3 text-base font-bold text-brand-blue"
+            >
+              📄 내 지원서 보기
+            </Link>
+          </div>
         ) : (
           <Link
             href={`/recruitment/${posting.slug}/apply`}
