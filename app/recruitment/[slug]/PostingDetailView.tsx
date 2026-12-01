@@ -93,8 +93,42 @@ export default function PostingDetailView({
   const applyHref = `/recruitment/${posting.slug}/apply`;
   const myHref = `/recruitment/${posting.slug}/my`;
 
+  // 핵심 조건 카드 — 휴대폰은 제목 아래, PC 는 오른쪽 따라오는 카드 안.
+  const conditionsCard = (
+    <Card className="flex flex-col gap-4">
+      {conditions.map((c) => (
+        <InfoRow key={c.label} label={c.label} strong={c.strong}>
+          {c.value}
+        </InfoRow>
+      ))}
+    </Card>
+  );
+
+  // PC 오른쪽 카드의 버튼(세로) — 휴대폰은 아래 고정 줄.
+  const desktopButtons =
+    timing === "closed" ? (
+      <Link href={myHref} className={`${btnMain} w-full`}>
+        내 지원서
+      </Link>
+    ) : (
+      <>
+        {timing === "open" ? (
+          <Link href={applyHref} className={`${btnMain} w-full`}>
+            지원하기
+          </Link>
+        ) : (
+          <button type="button" disabled className={`${btnMain} w-full`}>
+            접수 예정
+          </button>
+        )}
+        <Link href={myHref} className={`${btnSub} w-full`}>
+          내 지원서
+        </Link>
+      </>
+    );
+
   return (
-    <Screen>
+    <Screen layout="wide">
       <TopBar
         backHref="/recruitment"
         backLabel="공고 목록"
@@ -102,103 +136,104 @@ export default function PostingDetailView({
         right={<ShareButton url={recruitmentPostingUrl(posting.slug)} title={posting.title} />}
       />
 
-      <div className="flex flex-col gap-7 px-6 pt-2">
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap gap-1.5">
-            <Badge tone={deadlineBadge.tone}>{deadlineBadge.text}</Badge>
-            <Badge>{posting.recruit_count}명 채용</Badge>
-            {mine && (
-              <Badge tone={mine.state === "submitted" ? "green" : mine.state === "editing" ? "orange" : "gray"}>
-                내 지원서 · {mine.state === "submitted" ? "제출 완료" : mine.state === "editing" ? "수정 중" : "작성 중"}
-              </Badge>
+      {/* PC(1024px 이상): 왼쪽 넓게 + 오른쪽 360px 따라오는 카드 */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start lg:gap-14 lg:pt-6">
+        <div className="flex flex-col gap-7 px-6 pt-2 lg:gap-10 lg:px-0 lg:pt-0">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              <Badge tone={deadlineBadge.tone}>{deadlineBadge.text}</Badge>
+              <Badge>{posting.recruit_count}명 채용</Badge>
+              {mine && (
+                <Badge tone={mine.state === "submitted" ? "green" : mine.state === "editing" ? "orange" : "gray"}>
+                  내 지원서 · {mine.state === "submitted" ? "제출 완료" : mine.state === "editing" ? "수정 중" : "작성 중"}
+                </Badge>
+              )}
+            </div>
+            <h1 className="break-keep text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px] lg:text-[32px]">
+              {hero.big}
+            </h1>
+            {hero.sub && <p className="break-keep text-[15px] leading-[1.6] text-[#4E5968] lg:text-base">{hero.sub}</p>}
+            {!hero.sub && fields.length > 0 && (
+              <p className="text-[15px] leading-[1.6] text-[#4E5968] lg:text-base">{fields.join(" · ")}</p>
             )}
           </div>
-          <h1 className="break-keep text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px]">{hero.big}</h1>
-          {hero.sub && <p className="break-keep text-[15px] leading-[1.6] text-[#4E5968]">{hero.sub}</p>}
-          {!hero.sub && fields.length > 0 && (
-            <p className="text-[15px] leading-[1.6] text-[#4E5968]">{fields.join(" · ")}</p>
+
+          <div className="lg:hidden">{conditionsCard}</div>
+
+          {schedule.length > 0 && (
+            <section className="flex flex-col gap-3.5" aria-labelledby="schedule-h">
+              <h2 id="schedule-h" className="text-[19px] font-bold">
+                채용 일정
+              </h2>
+              <ol className="flex flex-col">
+                {schedule.map((s, i) => {
+                  const current = i === 0 && timing === "open";
+                  const last = i === schedule.length - 1;
+                  return (
+                    <li key={s.label} className="flex items-start gap-3.5">
+                      <span className="flex flex-col items-center" aria-hidden="true">
+                        <span className={`mt-1.5 h-2.5 w-2.5 rounded-full ${current ? "bg-[#1B64DA]" : "bg-[#D1D6DB]"}`} />
+                        {!last && <span className="h-[34px] w-0.5 bg-[#E5E8EB]" />}
+                      </span>
+                      <span className="flex min-w-0 flex-col gap-0.5 pb-1">
+                        <span className={`text-[15px] ${current ? "font-bold" : "font-medium"}`}>{s.label}</span>
+                        <span className="break-keep text-[13px] text-[#6B7684]">{s.value}</span>
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </section>
+          )}
+
+          {sections.length > 0 && (
+            <section className="flex flex-col gap-2" aria-labelledby="detail-h">
+              <h2 id="detail-h" className="mb-1.5 text-[19px] font-bold">
+                자세한 내용
+              </h2>
+              {sections.map((s) => (
+                <details
+                  key={s.key}
+                  open={s.open}
+                  className={`group rounded-[20px] ${s.danger ? "bg-[#FFF2F2]" : "bg-[#F9FAFB]"}`}
+                >
+                  <summary
+                    className={`flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-base font-bold [&::-webkit-details-marker]:hidden ${
+                      s.danger ? "text-[#D22030]" : ""
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      {s.danger && <Icon name="alert" size={18} />}
+                      {s.title}
+                    </span>
+                    <Icon name="chevronDown" size={20} className="shrink-0 text-[#8B95A1] transition group-open:rotate-180" />
+                  </summary>
+                  <div className="px-5 pb-5">
+                    {s.danger && (
+                      <p className="mb-2 text-sm text-[#D22030]">
+                        아래에 해당하면 지원할 수 없어요. 확인되면 합격·임용이 취소될 수 있어요.
+                      </p>
+                    )}
+                    <p className="whitespace-pre-wrap break-keep text-[15px] leading-[1.6] text-[#333D4B]">{s.body}</p>
+                  </div>
+                </details>
+              ))}
+            </section>
+          )}
+
+          {timing === "upcoming" && (
+            <p className="text-[15px] text-[#4E5968]">{kstDeadlineLong(posting.application_start)}부터 지원할 수 있어요.</p>
           )}
         </div>
 
-        <Card className="flex flex-col gap-4">
-          {conditions.map((c) => (
-            <InfoRow key={c.label} label={c.label} strong={c.strong}>
-              {c.value}
-            </InfoRow>
-          ))}
-        </Card>
-
-        {schedule.length > 0 && (
-          <section className="flex flex-col gap-3.5" aria-labelledby="schedule-h">
-            <h2 id="schedule-h" className="text-[19px] font-bold">
-              채용 일정
-            </h2>
-            <ol className="flex flex-col">
-              {schedule.map((s, i) => {
-                const current = i === 0 && timing === "open";
-                const last = i === schedule.length - 1;
-                return (
-                  <li key={s.label} className="flex items-start gap-3.5">
-                    <span className="flex flex-col items-center" aria-hidden="true">
-                      <span
-                        className={`mt-1.5 h-2.5 w-2.5 rounded-full ${current ? "bg-[#1B64DA]" : "bg-[#D1D6DB]"}`}
-                      />
-                      {!last && <span className="h-[34px] w-0.5 bg-[#E5E8EB]" />}
-                    </span>
-                    <span className="flex min-w-0 flex-col gap-0.5 pb-1">
-                      <span className={`text-[15px] ${current ? "font-bold" : "font-medium"}`}>{s.label}</span>
-                      <span className="break-keep text-[13px] text-[#6B7684]">{s.value}</span>
-                    </span>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-        )}
-
-        {sections.length > 0 && (
-          <section className="flex flex-col gap-2" aria-labelledby="detail-h">
-            <h2 id="detail-h" className="mb-1.5 text-[19px] font-bold">
-              자세한 내용
-            </h2>
-            {sections.map((s) => (
-              <details
-                key={s.key}
-                open={s.open}
-                className={`group rounded-[20px] ${s.danger ? "bg-[#FFF2F2]" : "bg-[#F9FAFB]"}`}
-              >
-                <summary
-                  className={`flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-base font-bold [&::-webkit-details-marker]:hidden ${
-                    s.danger ? "text-[#D22030]" : ""
-                  }`}
-                >
-                  <span className="flex items-center gap-2">
-                    {s.danger && <Icon name="alert" size={18} />}
-                    {s.title}
-                  </span>
-                  <Icon name="chevronDown" size={20} className="shrink-0 text-[#8B95A1] transition group-open:rotate-180" />
-                </summary>
-                <div className="px-5 pb-5">
-                  {s.danger && (
-                    <p className="mb-2 text-sm text-[#D22030]">
-                      아래에 해당하면 지원할 수 없어요. 확인되면 합격·임용이 취소될 수 있어요.
-                    </p>
-                  )}
-                  <p className="whitespace-pre-wrap break-keep text-[15px] leading-[1.6] text-[#333D4B]">{s.body}</p>
-                </div>
-              </details>
-            ))}
-          </section>
-        )}
-
-        {timing === "upcoming" && (
-          <p className="text-[15px] text-[#4E5968]">
-            {kstDeadlineLong(posting.application_start)}부터 지원할 수 있어요.
-          </p>
-        )}
+        {/* PC 오른쪽 — 마감·근무 조건 + 버튼, 스크롤을 따라옴 */}
+        <aside className="hidden lg:sticky lg:top-20 lg:flex lg:flex-col lg:gap-3" aria-label="지원">
+          {conditionsCard}
+          <div className="flex flex-col gap-2 pt-1">{desktopButtons}</div>
+        </aside>
       </div>
 
-      <BottomBar>
+      <BottomBar desktop="hide">
         {timing === "closed" ? (
           <Link href={myHref} className={`${btnMain} flex-1`}>
             내 지원서

@@ -776,21 +776,102 @@ export default function ApplyForm({
     </span>
   ) : null;
 
+  // PC 단계 목록의 '다 쓴 단계' 체크 — 필수 칸이 채워졌거나, 선택 단계(자격·경력·수상·교육)는 한 줄 이상.
+  const stepDone: Record<ApplyTabKey, boolean> = {
+    basic: !!(name.trim() && phone.trim() && email.trim() && birthDate),
+    education: education.length > 0,
+    license: licenses.length > 0,
+    career: careers.length > 0,
+    award: awards.length > 0,
+    training: trainings.length > 0,
+    statement: !!(motivation.trim() && selfDev.trim() && careerSummary.trim()),
+    documents: posting.required_documents.length > 0 && missingRequiredDocs.length === 0,
+    agree: agreedPrivacy && agreedCriminal && agreedTruth && noDisqOk && signatureValid,
+  };
+
+  // [이전] [다음]/[제출하기] — 휴대폰은 아래 고정 줄, PC 는 입력 칸 바로 아래.
+  const navButtons = (
+    <>
+      <button type="button" onClick={goPrevTab} disabled={stepIndex === 0} className={`${btnSub} shrink-0`}>
+        이전
+      </button>
+      {!isLast ? (
+        <button type="button" onClick={goNextTab} className={`${btnMain} flex-1`}>
+          다음
+        </button>
+      ) : readOnly ? (
+        <Link href={myHref} className={`${btnMain} flex-1`}>
+          내 지원서로
+        </Link>
+      ) : (
+        <button type="button" onClick={handleSubmit} disabled={submitDisabled} className={`${btnMain} flex-1`}>
+          {pending ? "제출하는 중…" : editing ? "다시 제출하기" : "제출하기"}
+        </button>
+      )}
+    </>
+  );
+
   return (
     <ProfileFormSkin.Provider value="applicant">
-      <Screen>
-        <TopBar backHref={backHref} backLabel={readOnly ? "내 지원서" : "공고로"} right={saveStatus} />
-        {/* 진행 막대 */}
-        <div className="mx-6 h-1 rounded-full bg-[#F2F4F6]" aria-hidden="true">
+      <Screen layout="wide">
+        <TopBar
+          backHref={backHref}
+          backLabel={readOnly ? "내 지원서" : "공고로"}
+          center={<span className="hidden lg:inline">{posting.title}</span>}
+          right={<span className="lg:hidden">{saveStatus}</span>}
+        />
+        {/* 진행 막대(휴대폰·태블릿) — PC 는 왼쪽 단계 목록 */}
+        <div className="mx-6 h-1 rounded-full bg-[#F2F4F6] lg:hidden" aria-hidden="true">
           <div
             className="h-1 rounded-full bg-[#1B64DA] transition-[width] duration-300"
             style={{ width: `${((stepIndex + 1) / TAB_ORDER.length) * 100}%` }}
           />
         </div>
 
+        <div className="lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-14 lg:pt-6">
+        {/* PC 왼쪽 — 단계 목록(현재 파랑, 다 쓴 단계 체크, 누르면 이동) + 자동 저장 상태 */}
+        <aside className="hidden lg:sticky lg:top-20 lg:block" aria-label="지원서 단계">
+          <ol className="flex flex-col gap-1 rounded-[20px] bg-[#F9FAFB] p-2">
+            {APPLY_TABS.map((t, i) => {
+              const current = t.key === tab;
+              const done = stepDone[t.key];
+              return (
+                <li key={t.key}>
+                  <button
+                    type="button"
+                    onClick={() => changeTab(t.key)}
+                    aria-current={current ? "step" : undefined}
+                    className={`flex h-12 w-full items-center gap-3 rounded-[14px] px-3 text-left text-[15px] transition ${
+                      current ? "bg-[#E8F1FF] font-bold text-[#1B64DA]" : "font-medium text-[#4E5968] hover:bg-[#F2F4F6]"
+                    }`}
+                  >
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
+                        current
+                          ? "bg-[#1B64DA] text-white"
+                          : done
+                            ? "bg-[#E7F7EE] text-[#12A150]"
+                            : "bg-[#E5E8EB] text-[#6B7684]"
+                      }`}
+                    >
+                      {done && !current ? <Icon name="check" size={14} strokeWidth={3} /> : i + 1}
+                    </span>
+                    {STEP_META[t.key].label}
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="mt-3 min-h-5 px-3">
+            {saveStatus ??
+              (!readOnly && <span className="text-[13px] text-[#8B95A1]">입력하면 자동으로 저장돼요</span>)}
+          </div>
+        </aside>
+
+        <div className="min-w-0">
         {/* 수정 중 띠 */}
         {editing && (
-          <div className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF3E0] px-4 py-3">
+          <div className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF3E0] px-4 py-3 lg:mx-0 lg:mt-0 lg:mb-6">
             <span className="text-sm font-bold text-[#8A4B00]">제출한 지원서를 수정하는 중</span>
             <button
               type="button"
@@ -809,17 +890,17 @@ export default function ApplyForm({
           </div>
         )}
         {readOnly && (
-          <div className="mx-6 mt-4 rounded-2xl bg-[#F2F4F6] px-4 py-3 text-sm text-[#4E5968]">
+          <div className="mx-6 mt-4 rounded-2xl bg-[#F2F4F6] px-4 py-3 text-sm text-[#4E5968] lg:mx-0 lg:mt-0 lg:mb-6">
             {viewOnly ? "접수가 마감되어 볼 수만 있어요." : "제출한 지원서예요. 고치려면 내 지원서에서 [수정해서 다시 내기]를 눌러 주세요."}
           </div>
         )}
         {autoError && !readOnly && (
-          <p className="mx-6 mt-4 rounded-2xl bg-[#FFF2F2] px-4 py-3 text-sm font-medium text-[#D22030]" role="alert">
+          <p className="mx-6 mt-4 rounded-2xl bg-[#FFF2F2] px-4 py-3 text-sm font-medium text-[#D22030] lg:mx-0 lg:mt-0 lg:mb-6" role="alert">
             자동 저장에 실패했어요 — {autoError}. 마지막 단계의 [임시저장]을 눌러 주세요.
           </p>
         )}
 
-        <div className="flex flex-col gap-7 px-6 pt-7">
+        <div className="flex flex-col gap-7 px-6 pt-7 lg:px-0 lg:pt-0">
           <div className="flex flex-col gap-2">
             <span className="text-sm font-bold text-[#1B64DA]">
               {stepIndex + 1} / {TAB_ORDER.length} · {meta.label}
@@ -1086,26 +1167,14 @@ export default function ApplyForm({
             </p>
           )}
           {ok && <p className="rounded-[20px] bg-[#E7F7EE] px-5 py-4 text-sm font-medium text-[#12A150]">{ok}</p>}
+
+          {/* PC — [이전] [다음] 은 입력 칸 바로 아래 */}
+          <div className="hidden gap-2 pt-2 lg:flex">{navButtons}</div>
+        </div>
+        </div>
         </div>
 
-        <BottomBar>
-          <button type="button" onClick={goPrevTab} disabled={stepIndex === 0} className={`${btnSub} shrink-0`}>
-            이전
-          </button>
-          {!isLast ? (
-            <button type="button" onClick={goNextTab} className={`${btnMain} flex-1`}>
-              다음
-            </button>
-          ) : readOnly ? (
-            <Link href={myHref} className={`${btnMain} flex-1`}>
-              내 지원서로
-            </Link>
-          ) : (
-            <button type="button" onClick={handleSubmit} disabled={submitDisabled} className={`${btnMain} flex-1`}>
-              {pending ? "제출하는 중…" : editing ? "다시 제출하기" : "제출하기"}
-            </button>
-          )}
-        </BottomBar>
+        <BottomBar desktop="hide">{navButtons}</BottomBar>
       </Screen>
     </ProfileFormSkin.Provider>
   );

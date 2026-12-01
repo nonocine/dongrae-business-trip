@@ -96,9 +96,9 @@ export default function MyApplicationView(p: MyApplicationProps) {
 
   const editing = p.state === "editing";
   return (
-    <Screen>
+    <Screen layout="card560">
       <TopBar backHref={postingHref} backLabel="공고로" />
-      <div className="flex flex-col gap-7 px-6 pt-3">
+      <div className="flex flex-col gap-7 px-6 pt-3 lg:px-10 lg:pt-6">
         <div className="flex flex-col gap-3.5">
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F1FF] text-[#1B64DA]">
             <Icon name="check" size={28} strokeWidth={2.5} />

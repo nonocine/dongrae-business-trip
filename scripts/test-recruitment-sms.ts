@@ -54,10 +54,29 @@ assert(kstMonthDayHour("2026-12-16T06:00:00.000Z") === "12월 16일 15시", "마
 assert(kstMonthDayHour("2026-12-16T06:30:00.000Z") === "12월 16일 15시 30분", "분이 있으면 분까지");
 const rc = receiptSmsText({ name: "홍길동", last4: "1234", applicationEnd: "2026-12-16T06:00:00.000Z", myUrl: "https://x/recruitment/t/my" });
 assert(
-  rc === "[동래구청소년센터] 홍길동님 지원서가 접수되었습니다(접수번호 끝 1234). 12월 16일 15시까지 수정할 수 있어요: https://x/recruitment/t/my",
+  rc === "[동래구청소년센터] 채용 접수 안내 — 홍길동님 지원서가 접수되었습니다(접수번호 끝 1234). 12월 16일 15시까지 수정할 수 있어요: https://x/recruitment/t/my",
   "접수 안내 문구"
 );
 assert(judgeLoginSmsText({ name: "김위원", title: "t", url: "https://x/recruitment/t/judge-login" }).includes("judge-login"), "위원 로그인 문구");
+
+// 이름이 앞 20자(문자 이력 화면에서 모든 직원에게 보이는 부분) 안에 오지 않음 — 모든 서식.
+{
+  const nm = "홍길동";
+  const all = [
+    rc,
+    judgeLoginSmsText({ name: "김위원", title: "t", url: "u" }),
+    bulkSmsText("screening_result", { name: nm, status: "screening_passed" }, posting),
+    bulkSmsText("screening_result", { name: nm, status: "screening_failed" }, posting),
+    bulkSmsText("interview_notice", { name: nm, status: "screening_passed" }, posting),
+    bulkSmsText("final_result", { name: nm, status: "final_passed" }, posting),
+    bulkSmsText("final_result", { name: nm, status: "final_rejected" }, posting),
+  ].map((t) => (typeof t === "string" ? t : "text" in t ? t.text : ""));
+  for (const t of all) {
+    const head = [...t].slice(0, 20).join("");
+    assert(t.startsWith("[동래구청소년센터] 채용 ") && t.includes(" 안내 — "), `머리 모양: ${t.slice(0, 30)}`);
+    assert(!head.includes(nm) && !head.includes("김위원"), `앞 20자에 이름 없음: ${head}`);
+  }
+}
 
 // 번호
 assert(smsPhoneProblem("") === "no_phone" && smsPhoneProblem(null) === "no_phone", "번호 없음");

@@ -31,11 +31,39 @@ export const fieldCls =
 export const fieldLabelCls = "mb-2 block text-sm font-medium text-[#4E5968]";
 
 // 화면 틀 — 가운데 480px, 아래 고정 버튼 자리만큼 여백.
-export function Screen({ children, bottomSpace = true }: { children: ReactNode; bottomSpace?: boolean }) {
+// 화면 틀 — 크기별 배치(2026-12):
+//   · 휴대폰(768px 미만): 가운데 최대 480px, 아래 고정 버튼 자리만큼 여백.
+//   · 태블릿(768~1023px): 같은 휴대폰 배치, 최대 640px.
+//   · PC(1024px 이상): layout 에 따라
+//       wide  — 최대 1080px(공고 상세·지원서 작성은 안에서 두 칸으로 나눔)
+//       card480 / card560 — 회색 바탕 가운데 흰 카드(본인 확인 480px, 내 지원서 560px)
+//   Tailwind 가 클래스를 찾을 수 있게 배치마다 글자 그대로 적습니다.
+export type ScreenLayout = "wide" | "card480" | "card560";
+const SCREEN_OUTER: Record<ScreenLayout, string> = {
+  wide: "min-h-dvh w-full bg-white text-[#191F28]",
+  card480: "min-h-dvh w-full bg-white text-[#191F28] lg:bg-[#F2F4F6] lg:py-16",
+  card560: "min-h-dvh w-full bg-white text-[#191F28] lg:bg-[#F2F4F6] lg:py-16",
+};
+const SCREEN_INNER: Record<ScreenLayout, string> = {
+  wide: "mx-auto w-full max-w-[480px] md:max-w-[640px] lg:max-w-[1080px] lg:px-8 lg:pb-20",
+  card480:
+    "mx-auto w-full max-w-[480px] md:max-w-[640px] lg:max-w-[480px] lg:overflow-hidden lg:rounded-[28px] lg:bg-white lg:pb-10 lg:shadow-[0_8px_32px_rgba(0,0,0,0.06)]",
+  card560:
+    "mx-auto w-full max-w-[480px] md:max-w-[640px] lg:max-w-[560px] lg:overflow-hidden lg:rounded-[28px] lg:bg-white lg:pb-10 lg:shadow-[0_8px_32px_rgba(0,0,0,0.06)]",
+};
+export function Screen({
+  children,
+  layout = "wide",
+  bottomSpace = true,
+}: {
+  children: ReactNode;
+  layout?: ScreenLayout;
+  bottomSpace?: boolean;
+}) {
   return (
-    <div className="min-h-dvh w-full bg-white text-[#191F28]">
+    <div className={SCREEN_OUTER[layout]}>
       <div
-        className={`mx-auto w-full max-w-[480px] ${
+        className={`${SCREEN_INNER[layout]} ${
           bottomSpace ? "pb-[calc(112px+env(safe-area-inset-bottom))]" : "pb-8"
         }`}
       >
@@ -76,11 +104,28 @@ export function TopBar({
   );
 }
 
-// 화면 아래 고정 버튼 줄.
-export function BottomBar({ children, above }: { children: ReactNode; above?: ReactNode }) {
+// 화면 아래 고정 버튼 줄(휴대폰·태블릿).
+//   PC(1024px 이상)에서는 desktop 에 따라
+//     hide   — 숨김(그 화면이 PC 용 버튼을 따로 그림: 공고 상세 오른쪽 카드, 지원서 입력 칸 아래)
+//     inline — 고정을 풀고 카드 안 맨 아래에 놓음(본인 확인·내 지원서)
+export function BottomBar({
+  children,
+  above,
+  desktop = "inline",
+}: {
+  children: ReactNode;
+  above?: ReactNode;
+  desktop?: "hide" | "inline";
+}) {
   return (
-    <div className="fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur">
-      <div className="mx-auto w-full max-w-[480px] px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-3">
+    <div
+      className={
+        desktop === "hide"
+          ? "fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur lg:hidden"
+          : "fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur lg:static lg:bg-transparent lg:backdrop-blur-none"
+      }
+    >
+      <div className="mx-auto w-full max-w-[480px] px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-3 md:max-w-[640px] lg:max-w-none lg:px-10 lg:pb-0 lg:pt-10">
         {above}
         <div className="flex gap-2">{children}</div>
       </div>
@@ -197,9 +242,9 @@ export function KakaoGate({
     { icon: "fileDown", title: "낸 지원서를 PDF로 받을 수 있어요", desc: "면접 준비할 때 내가 쓴 내용을 다시 확인하세요." },
   ];
   return (
-    <Screen>
+    <Screen layout="card480">
       <TopBar backHref={backHref} />
-      <div className="flex flex-col gap-9 px-6 pt-4">
+      <div className="flex flex-col gap-9 px-6 pt-4 lg:px-10 lg:pt-6">
         <div className="flex flex-col gap-3">
           <h1 className="whitespace-pre-line text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px]">{title}</h1>
           <p className="text-[15px] leading-[1.6] text-[#4E5968]">{lead}</p>
@@ -245,9 +290,9 @@ export function MessageScreen({
   actions?: ReactNode;
 }) {
   return (
-    <Screen>
+    <Screen layout="card480">
       <TopBar backHref={backHref} />
-      <div className="flex flex-col gap-3.5 px-6 pt-3">
+      <div className="flex flex-col gap-3.5 px-6 pt-3 lg:px-10 lg:pt-6">
         <span
           className={`flex h-14 w-14 items-center justify-center rounded-full ${
             tone === "blue" ? "bg-[#E8F1FF] text-[#1B64DA]" : "bg-[#F2F4F6] text-[#6B7684]"

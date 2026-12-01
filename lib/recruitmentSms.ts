@@ -88,6 +88,13 @@ export type SmsPostingInfo = {
 
 const HEAD = "[동래구청소년센터]";
 
+// 문구 머리 — "[동래구청소년센터] 채용 ○○ 안내 — " (2026-12).
+//   문자 이력 화면은 모든 직원에게 앞 20자를 보여 주므로, 지원자·위원 이름이 그 안에 오지 않게
+//   서식 이름을 먼저 둡니다(머리만 22자 이상).
+export function smsHead(kind: string): string {
+  return `${HEAD} 채용 ${kind} 안내 — `;
+}
+
 // 서식 → 그 사람에게 보낼 문구. 상태에 맞는 문구가 없으면 { skip }.
 export function bulkSmsText(
   template: BulkSmsTemplate,
@@ -99,11 +106,11 @@ export function bulkSmsText(
   if (template === "screening_result") {
     if (PASSED_SCREENING.includes(person.status))
       return {
-        text: `${HEAD} ${name}님, ${title} 서류전형에 합격하셨습니다. 면접 일정은 따로 안내해 드리겠습니다.`,
+        text: `${smsHead("서류 결과")}${name}님, ${title} 서류전형에 합격하셨습니다. 면접 일정은 따로 안내해 드리겠습니다.`,
       };
     if (person.status === "screening_failed")
       return {
-        text: `${HEAD} ${name}님, ${title} 서류전형 결과 아쉽게도 합격하지 못하셨습니다. 지원해 주셔서 감사합니다.`,
+        text: `${smsHead("서류 결과")}${name}님, ${title} 서류전형 결과 아쉽게도 합격하지 못하셨습니다. 지원해 주셔서 감사합니다.`,
       };
     return { skip: "서류 결과가 아직 없음" };
   }
@@ -114,7 +121,7 @@ export function bulkSmsText(
     if (!when) return { skip: "공고에 면접 일시가 없음" };
     return {
       text:
-        `${HEAD} ${name}님, ${title} 면접을 안내해 드립니다.\n` +
+        `${smsHead("면접")}${name}님, ${title} 면접을 안내해 드립니다.\n` +
         `일시: ${when}\n` +
         (where ? `장소: ${where}\n` : "") +
         "신분증을 지참하시고 10분 전까지 와 주세요.",
@@ -123,11 +130,11 @@ export function bulkSmsText(
   // final_result
   if (person.status === "final_passed")
     return {
-      text: `${HEAD} ${name}님, ${title}에 최종 합격하셨습니다. 축하드립니다. 임용 관련 사항은 따로 연락드리겠습니다.`,
+      text: `${smsHead("최종 결과")}${name}님, ${title}에 최종 합격하셨습니다. 축하드립니다. 임용 관련 사항은 따로 연락드리겠습니다.`,
     };
   if (person.status === "final_rejected" || person.status === "interview_failed")
     return {
-      text: `${HEAD} ${name}님, ${title} 최종 결과 아쉽게도 합격하지 못하셨습니다. 지원해 주셔서 감사합니다.`,
+      text: `${smsHead("최종 결과")}${name}님, ${title} 최종 결과 아쉽게도 합격하지 못하셨습니다. 지원해 주셔서 감사합니다.`,
     };
   return { skip: "최종 결과가 아직 없음" };
 }
@@ -159,14 +166,14 @@ export function receiptSmsText(input: {
   myUrl: string; // 내 지원서 주소
 }): string {
   return (
-    `${HEAD} ${input.name.trim() || "지원자"}님 지원서가 접수되었습니다(접수번호 끝 ${input.last4}). ` +
+    `${smsHead("접수")}${input.name.trim() || "지원자"}님 지원서가 접수되었습니다(접수번호 끝 ${input.last4}). ` +
     `${kstMonthDayHour(input.applicationEnd)}까지 수정할 수 있어요: ${input.myUrl}`
   );
 }
 
 export function judgeLoginSmsText(input: { name: string; title: string; url: string }): string {
   return (
-    `${HEAD} ${input.name.trim()} 위원님, ${input.title} 면접 채점 로그인 안내입니다. ` +
+    `${smsHead("심사위원 로그인")}${input.name.trim()} 위원님, ${input.title} 면접 채점 로그인 주소입니다. ` +
     `이름과 휴대폰 번호로 로그인해 주세요: ${input.url}`
   );
 }
