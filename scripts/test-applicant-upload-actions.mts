@@ -610,9 +610,9 @@ loginAs(KAKAO_B);
   assert(smsSent.length === 1 && smsSent[0].template === "receipt" && smsSent[0].applicationId === "app-b", "처음 제출 때 접수 문자 1건");
   assert(smsSent[0].to === "01011112222", "지원서에 적은 번호로");
   assert(
-    smsSent[0].text.includes("B님 지원서가 접수되었습니다") &&
-      smsSent[0].text.includes("접수번호 끝 4자리 A-2") &&
-      smsSent[0].text.includes(`/recruitment/${POSTING.slug}/apply`),
+    smsSent[0].text.includes("B님 지원서가 접수되었습니다(접수번호 끝 A-2)") &&
+      smsSent[0].text.includes("까지 수정할 수 있어요") &&
+      smsSent[0].text.includes(`/recruitment/${POSTING.slug}/my`),
     "접수 문자 문구"
   );
   delete postingRow.disqualifications;

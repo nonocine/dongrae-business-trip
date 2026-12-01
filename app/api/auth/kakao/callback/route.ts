@@ -41,12 +41,15 @@ function fallbackOrigin(request: Request): string {
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const code = (url.searchParams.get("code") ?? "").trim();
-  const state = (url.searchParams.get("state") ?? "").trim();
+  const rawState = (url.searchParams.get("state") ?? "").trim();
+  // state = "<slug>" 또는 "<slug>:my"(내 지원서로 돌아가기).
+  const [state, nextRaw] = rawState.split(":");
+  const nextPage = nextRaw === "my" ? "my" : "apply";
   const error = url.searchParams.get("error");
 
   const origin = fallbackOrigin(request);
   const applyPath = state
-    ? `/recruitment/${encodeURIComponent(state)}/apply`
+    ? `/recruitment/${encodeURIComponent(state)}/${nextPage}`
     : "/recruitment";
 
   if (error) {

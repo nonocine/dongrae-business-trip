@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   const url = new URL(request.url);
   const slug = (url.searchParams.get("slug") ?? "").trim();
+  // 로그인 뒤 돌아갈 곳 — 기본은 지원서 작성(/apply), next=my 면 내 지원서(/my). (2026-12)
+  //   공고 주소(slug)에는 ":" 가 올 수 없어(영문 소문자·숫자·하이픈) 구분자로 씁니다.
+  const next = url.searchParams.get("next") === "my" ? "my" : "";
 
   const clientId = process.env.KAKAO_REST_API_KEY;
   const redirectUri = process.env.KAKAO_REDIRECT_URI;
@@ -24,7 +27,7 @@ export async function GET(request: Request) {
   authUrl.searchParams.set("response_type", "code");
   authUrl.searchParams.set("client_id", clientId);
   authUrl.searchParams.set("redirect_uri", redirectUri);
-  if (slug) authUrl.searchParams.set("state", slug);
+  if (slug) authUrl.searchParams.set("state", next ? `${slug}:${next}` : slug);
 
   return NextResponse.redirect(authUrl.toString());
 }

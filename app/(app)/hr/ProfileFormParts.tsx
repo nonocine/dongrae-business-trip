@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   EDUCATION_DEGREES,
   FAMILY_RELATIONS,
@@ -92,14 +92,42 @@ const subInputBase =
   "block w-full rounded-md border border-line px-2.5 py-1.5 text-sm text-ink-body shadow-sm placeholder:text-ink-hint focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy";
 const subLabelCls = "text-xs font-medium text-ink-muted";
 
-function fieldClsOf(readOnly: boolean): string {
+// 겉모양 — 기본 "admin"(인사기록카드·관리 화면, 지금 모양 그대로).
+//   지원자 지원서 화면(app/recruitment/[slug]/apply)만 <ProfileFormSkin.Provider value="applicant">
+//   로 감싸 큰 입력칸·회색 면 카드로 바꿉니다(2026-12). 동작·데이터는 같습니다.
+export type ProfileFormSkinName = "admin" | "applicant";
+export const ProfileFormSkin = createContext<ProfileFormSkinName>("admin");
+
+const applicantInputBase =
+  "block min-h-14 w-full rounded-[14px] border-2 border-transparent bg-[#F2F4F6] px-4 py-3 text-[17px] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white";
+
+function fieldClsOf(readOnly: boolean, skin: ProfileFormSkinName = "admin"): string {
+  if (skin === "applicant")
+    return readOnly
+      ? `${applicantInputBase} text-[#4E5968] focus:border-transparent focus:bg-[#F2F4F6]`
+      : applicantInputBase;
   return readOnly
     ? `${subInputBase} cursor-not-allowed bg-surface text-ink-muted`
     : `${subInputBase} bg-card`;
 }
 
+function subLabelClsOf(skin: ProfileFormSkinName): string {
+  return skin === "applicant" ? "mb-2 block text-sm font-medium text-[#4E5968]" : subLabelCls;
+}
+
 // 동적 폼 카드 한 칸 (추가 버튼 / 빈 상태 / 항목 카드 머리)
 function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const skin = useContext(ProfileFormSkin);
+  if (skin === "applicant")
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl bg-[#E8F1FF] px-3.5 text-sm font-bold text-[#1B64DA]"
+      >
+        + {label}
+      </button>
+    );
   return (
     <button
       type="button"
@@ -112,6 +140,17 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 }
 
 function RemoveButton({ onClick }: { onClick: () => void }) {
+  const skin = useContext(ProfileFormSkin);
+  if (skin === "applicant")
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex h-9 items-center rounded-lg bg-[#F2F4F6] px-3 text-sm font-medium text-[#4E5968]"
+      >
+        삭제
+      </button>
+    );
   return (
     <button
       type="button"
@@ -124,6 +163,11 @@ function RemoveButton({ onClick }: { onClick: () => void }) {
 }
 
 function EmptyHint({ text }: { text: string }) {
+  const skin = useContext(ProfileFormSkin);
+  if (skin === "applicant")
+    return (
+      <p className="rounded-[20px] bg-[#F9FAFB] px-4 py-8 text-center text-[15px] text-[#6B7684]">{text}</p>
+    );
   return (
     <p className="rounded-md border border-dashed border-line bg-surface px-3 py-6 text-center text-xs text-ink-hint">
       {text}
@@ -145,6 +189,19 @@ function ItemCard({
   onRemove: () => void;
   children: React.ReactNode;
 }) {
+  const skin = useContext(ProfileFormSkin);
+  if (skin === "applicant")
+    return (
+      <li className="rounded-[20px] bg-[#F9FAFB] p-5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[15px] font-bold text-[#191F28]">
+            {label} {index + 1}
+          </span>
+          {!readOnly && <RemoveButton onClick={onRemove} />}
+        </div>
+        <div className="mt-4 grid grid-cols-1 gap-4">{children}</div>
+      </li>
+    );
   return (
     <li className="rounded-lg border border-line bg-hr-bg p-3 shadow-sm">
       <div className="flex items-center justify-between gap-2">
@@ -183,7 +240,8 @@ export function EducationTab({
   onChange: (next: EmployeeEducation[]) => void;
   readOnly: boolean;
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   function update(idx: number, patch: Partial<EmployeeEducation>) {
     onChange(education.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   }
@@ -215,7 +273,7 @@ export function EducationTab({
               onRemove={() => onChange(education.filter((_, i) => i !== idx))}
             >
               <div>
-                <label className={subLabelCls}>학교명</label>
+                <label className={subLabelClsOf(skin)}>학교명</label>
                 <input
                   type="text"
                   value={edu.school}
@@ -226,7 +284,7 @@ export function EducationTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>전공 (선택)</label>
+                <label className={subLabelClsOf(skin)}>전공 (선택)</label>
                 <input
                   type="text"
                   value={edu.major}
@@ -237,7 +295,7 @@ export function EducationTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>구분</label>
+                <label className={subLabelClsOf(skin)}>구분</label>
                 <select
                   value={edu.degree}
                   onChange={(e) =>
@@ -257,7 +315,7 @@ export function EducationTab({
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className={subLabelCls}>입학</label>
+                  <label className={subLabelClsOf(skin)}>입학</label>
                   <input
                     type="month"
                     value={edu.enter_date}
@@ -269,7 +327,7 @@ export function EducationTab({
                   />
                 </div>
                 <div>
-                  <label className={subLabelCls}>졸업</label>
+                  <label className={subLabelClsOf(skin)}>졸업</label>
                   <input
                     type="month"
                     value={edu.graduate_date}
@@ -282,7 +340,7 @@ export function EducationTab({
                 </div>
               </div>
               <div className="sm:col-span-2">
-                <label className={subLabelCls}>비고 (선택)</label>
+                <label className={subLabelClsOf(skin)}>비고 (선택)</label>
                 <input
                   type="text"
                   value={edu.note}
@@ -323,7 +381,8 @@ export function FamilyTab({
   onChange: (next: EmployeeFamily[]) => void;
   readOnly: boolean;
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   function update(idx: number, patch: Partial<EmployeeFamily>) {
     onChange(family.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   }
@@ -355,7 +414,7 @@ export function FamilyTab({
               onRemove={() => onChange(family.filter((_, i) => i !== idx))}
             >
               <div>
-                <label className={subLabelCls}>관계</label>
+                <label className={subLabelClsOf(skin)}>관계</label>
                 <select
                   value={fam.relation}
                   onChange={(e) =>
@@ -374,7 +433,7 @@ export function FamilyTab({
                 </select>
               </div>
               <div>
-                <label className={subLabelCls}>이름</label>
+                <label className={subLabelClsOf(skin)}>이름</label>
                 <input
                   type="text"
                   value={fam.name}
@@ -385,7 +444,7 @@ export function FamilyTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>생년월일</label>
+                <label className={subLabelClsOf(skin)}>생년월일</label>
                 <input
                   type="date"
                   value={fam.birth_date}
@@ -395,7 +454,7 @@ export function FamilyTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>직업 (선택)</label>
+                <label className={subLabelClsOf(skin)}>직업 (선택)</label>
                 <input
                   type="text"
                   value={fam.occupation}
@@ -418,7 +477,7 @@ export function FamilyTab({
                 </label>
               </div>
               <div className="sm:col-span-2">
-                <label className={subLabelCls}>비고 (선택)</label>
+                <label className={subLabelClsOf(skin)}>비고 (선택)</label>
                 <input
                   type="text"
                   value={fam.note}
@@ -457,7 +516,8 @@ export function LicenseTab({
   onChange: (next: EmployeeLicense[]) => void;
   readOnly: boolean;
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   function update(idx: number, patch: Partial<EmployeeLicense>) {
     onChange(licenses.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   }
@@ -489,7 +549,7 @@ export function LicenseTab({
               onRemove={() => onChange(licenses.filter((_, i) => i !== idx))}
             >
               <div>
-                <label className={subLabelCls}>자격증명</label>
+                <label className={subLabelClsOf(skin)}>자격증명</label>
                 <input
                   type="text"
                   value={lic.name}
@@ -500,7 +560,7 @@ export function LicenseTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>발급기관</label>
+                <label className={subLabelClsOf(skin)}>발급기관</label>
                 <input
                   type="text"
                   value={lic.issuer}
@@ -511,7 +571,7 @@ export function LicenseTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>취득일</label>
+                <label className={subLabelClsOf(skin)}>취득일</label>
                 <input
                   type="date"
                   value={lic.acquired_date}
@@ -523,7 +583,7 @@ export function LicenseTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>등록번호 (선택)</label>
+                <label className={subLabelClsOf(skin)}>등록번호 (선택)</label>
                 <input
                   type="text"
                   value={lic.registration_number}
@@ -535,7 +595,7 @@ export function LicenseTab({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className={subLabelCls}>비고 (선택)</label>
+                <label className={subLabelClsOf(skin)}>비고 (선택)</label>
                 <input
                   type="text"
                   value={lic.note}
@@ -576,7 +636,8 @@ export function CareerTab({
   onChange: (next: EmployeeCareer[]) => void;
   readOnly: boolean;
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   function update(idx: number, patch: Partial<EmployeeCareer>) {
     onChange(careers.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   }
@@ -608,7 +669,7 @@ export function CareerTab({
               onRemove={() => onChange(careers.filter((_, i) => i !== idx))}
             >
               <div>
-                <label className={subLabelCls}>회사명</label>
+                <label className={subLabelClsOf(skin)}>회사명</label>
                 <input
                   type="text"
                   value={car.company}
@@ -619,7 +680,7 @@ export function CareerTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>부서 / 직위</label>
+                <label className={subLabelClsOf(skin)}>부서 / 직위</label>
                 <input
                   type="text"
                   value={car.department}
@@ -630,7 +691,7 @@ export function CareerTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>시작일</label>
+                <label className={subLabelClsOf(skin)}>시작일</label>
                 <input
                   type="date"
                   value={car.start_date}
@@ -640,7 +701,7 @@ export function CareerTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>종료일</label>
+                <label className={subLabelClsOf(skin)}>종료일</label>
                 <label className="mt-0.5 flex items-center gap-1.5 text-sm text-ink-body">
                   <input
                     type="checkbox"
@@ -670,7 +731,7 @@ export function CareerTab({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className={subLabelCls}>담당업무</label>
+                <label className={subLabelClsOf(skin)}>담당업무</label>
                 <textarea
                   value={car.duties}
                   onChange={(e) => update(idx, { duties: e.target.value })}
@@ -680,7 +741,7 @@ export function CareerTab({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className={subLabelCls}>비고 (선택)</label>
+                <label className={subLabelClsOf(skin)}>비고 (선택)</label>
                 <input
                   type="text"
                   value={car.note}
@@ -713,7 +774,8 @@ export function AwardTab({
   onChange: (next: EmployeeAward[]) => void;
   readOnly: boolean;
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   function update(idx: number, patch: Partial<EmployeeAward>) {
     onChange(awards.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   }
@@ -745,7 +807,7 @@ export function AwardTab({
               onRemove={() => onChange(awards.filter((_, i) => i !== idx))}
             >
               <div>
-                <label className={subLabelCls}>상명</label>
+                <label className={subLabelClsOf(skin)}>상명</label>
                 <input
                   type="text"
                   value={awd.name}
@@ -756,7 +818,7 @@ export function AwardTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>시상기관</label>
+                <label className={subLabelClsOf(skin)}>시상기관</label>
                 <input
                   type="text"
                   value={awd.issuer}
@@ -767,7 +829,7 @@ export function AwardTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>수상일</label>
+                <label className={subLabelClsOf(skin)}>수상일</label>
                 <input
                   type="date"
                   value={awd.date}
@@ -777,7 +839,7 @@ export function AwardTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>비고 (선택)</label>
+                <label className={subLabelClsOf(skin)}>비고 (선택)</label>
                 <input
                   type="text"
                   value={awd.note}
@@ -787,7 +849,7 @@ export function AwardTab({
                 />
               </div>
               <div className="sm:col-span-2">
-                <label className={subLabelCls}>수상 이유 (선택)</label>
+                <label className={subLabelClsOf(skin)}>수상 이유 (선택)</label>
                 <textarea
                   value={awd.reason}
                   onChange={(e) => update(idx, { reason: e.target.value })}
@@ -827,7 +889,8 @@ export function TrainingTab({
   onChange: (next: EmployeeTraining[]) => void;
   readOnly: boolean;
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   function update(idx: number, patch: Partial<EmployeeTraining>) {
     onChange(trainings.map((e, i) => (i === idx ? { ...e, ...patch } : e)));
   }
@@ -859,7 +922,7 @@ export function TrainingTab({
               onRemove={() => onChange(trainings.filter((_, i) => i !== idx))}
             >
               <div>
-                <label className={subLabelCls}>교육명</label>
+                <label className={subLabelClsOf(skin)}>교육명</label>
                 <input
                   type="text"
                   value={trn.name}
@@ -870,7 +933,7 @@ export function TrainingTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>기관</label>
+                <label className={subLabelClsOf(skin)}>기관</label>
                 <input
                   type="text"
                   value={trn.institution}
@@ -883,7 +946,7 @@ export function TrainingTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>시작일</label>
+                <label className={subLabelClsOf(skin)}>시작일</label>
                 <input
                   type="date"
                   value={trn.start_date}
@@ -893,7 +956,7 @@ export function TrainingTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>종료일</label>
+                <label className={subLabelClsOf(skin)}>종료일</label>
                 <input
                   type="date"
                   value={trn.end_date}
@@ -903,7 +966,7 @@ export function TrainingTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>이수 시간</label>
+                <label className={subLabelClsOf(skin)}>이수 시간</label>
                 <input
                   type="text"
                   value={trn.hours}
@@ -914,7 +977,7 @@ export function TrainingTab({
                 />
               </div>
               <div>
-                <label className={subLabelCls}>비고 (선택)</label>
+                <label className={subLabelClsOf(skin)}>비고 (선택)</label>
                 <input
                   type="text"
                   value={trn.note}
@@ -1029,7 +1092,8 @@ export function AppointmentFields({
   readOnly: boolean;
   deptOptions: string[];
 }) {
-  const fieldCls = fieldClsOf(readOnly);
+  const skin = useContext(ProfileFormSkin);
+  const fieldCls = fieldClsOf(readOnly, skin);
   // "직접 입력"을 눌렀지만 아직 값을 안 적은 상태(값이 비어 있어도 입력칸 유지).
   const [customOn, setCustomOn] = useState(false);
   const v = apt.department.trim();
@@ -1039,7 +1103,7 @@ export function AppointmentFields({
   return (
     <>
       <div>
-        <label className={subLabelCls}>발령 유형</label>
+        <label className={subLabelClsOf(skin)}>발령 유형</label>
         <select
           value={apt.type}
           onChange={(e) =>
@@ -1056,7 +1120,7 @@ export function AppointmentFields({
         </select>
       </div>
       <div>
-        <label className={subLabelCls}>직위 / 직책</label>
+        <label className={subLabelClsOf(skin)}>직위 / 직책</label>
         <input
           type="text"
           value={apt.title}
@@ -1067,7 +1131,7 @@ export function AppointmentFields({
         />
       </div>
       <div>
-        <label className={subLabelCls}>담당업무 (선택)</label>
+        <label className={subLabelClsOf(skin)}>담당업무 (선택)</label>
         <input
           type="text"
           value={apt.duty}
@@ -1082,7 +1146,7 @@ export function AppointmentFields({
       </div>
       {/* DP-1. 부서 — 선택식 + 직접 입력 병행(오타·표기 흔들림 방지). */}
       <div>
-        <label className={subLabelCls}>부서</label>
+        <label className={subLabelClsOf(skin)}>부서</label>
         {isCustom ? (
           <div className="mt-0.5 flex gap-1">
             <input
@@ -1137,7 +1201,7 @@ export function AppointmentFields({
         </p>
       </div>
       <div>
-        <label className={subLabelCls}>발령일</label>
+        <label className={subLabelClsOf(skin)}>발령일</label>
         <input
           type="date"
           value={apt.effective_date}
@@ -1147,7 +1211,7 @@ export function AppointmentFields({
         />
       </div>
       <div className="sm:col-span-2">
-        <label className={subLabelCls}>비고 (선택)</label>
+        <label className={subLabelClsOf(skin)}>비고 (선택)</label>
         <textarea
           value={apt.note}
           onChange={(e) => onPatch({ note: e.target.value })}

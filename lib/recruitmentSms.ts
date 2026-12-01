@@ -142,17 +142,25 @@ export function kstShortDateTime(iso: string): string {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${hh}:${mm}`;
 }
 
-// 지원서 처음 제출 때 자동 접수 안내.
+// "12월 16일 15시" — 분이 있으면 "15시 30분". KST.
+export function kstMonthDayHour(iso: string): string {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t + 9 * 3600 * 1000);
+  const m = d.getUTCMinutes();
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${d.getUTCHours()}시${m ? ` ${m}분` : ""}`;
+}
+
+// 지원서 처음 제출 때 자동 접수 안내(2026-12 문구).
 export function receiptSmsText(input: {
   name: string;
   last4: string;
   applicationEnd: string;
-  applyUrl: string;
+  myUrl: string; // 내 지원서 주소
 }): string {
   return (
-    `${HEAD} ${input.name.trim() || "지원자"}님 지원서가 접수되었습니다. ` +
-    `접수번호 끝 4자리 ${input.last4}. ` +
-    `마감(${kstShortDateTime(input.applicationEnd)}) 전까지 수정 가능: ${input.applyUrl}`
+    `${HEAD} ${input.name.trim() || "지원자"}님 지원서가 접수되었습니다(접수번호 끝 ${input.last4}). ` +
+    `${kstMonthDayHour(input.applicationEnd)}까지 수정할 수 있어요: ${input.myUrl}`
   );
 }
 

@@ -1,0 +1,264 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+// =====================================================================
+// 지원자 화면 공용 부품 (2026-12 리디자인) — 공고 상세·본인 확인·지원서 작성·내 지원서.
+//   · 휴대폰 우선(390px), PC 에서는 가운데 최대 폭 480px 로 같은 모양.
+//   · 흰 바탕 + 회색 면(#F2F4F6 / 카드 #F9FAFB, 모서리 20px)으로만 구역 구분.
+//     테두리 선·그라데이션 띠·왼쪽 색 막대 없음.
+//   · 글자 #191F28 / #4E5968 / #6B7684, 강조 #1B64DA(연한 #E8F1FF), 완료 #12A150(#E7F7EE).
+//   · 버튼은 화면 아래 고정, 높이 56px·모서리 16px. 아이콘은 선 아이콘(Lucide 모양), 이모지 없음.
+//   서버·클라이언트 양쪽에서 쓰는 순수 표시 부품(상태 없음).
+// =====================================================================
+
+export const C = {
+  ink: "text-[#191F28]",
+  sub: "text-[#4E5968]",
+  desc: "text-[#6B7684]",
+};
+
+// 주 버튼 / 보조 버튼 / 카카오 버튼 — 높이 56, 모서리 16.
+export const btnMain =
+  "inline-flex h-14 items-center justify-center gap-2 rounded-2xl bg-[#1B64DA] px-5 text-[17px] font-bold text-white transition active:scale-[0.99] disabled:bg-[#B0C9F2] disabled:cursor-not-allowed";
+export const btnSub =
+  "inline-flex h-14 items-center justify-center gap-2 rounded-2xl bg-[#F2F4F6] px-5 text-base font-bold text-[#333D4B] transition active:scale-[0.99] disabled:text-[#B0B8C1] disabled:cursor-not-allowed";
+export const btnKakao =
+  "inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FEE500] text-[17px] font-bold text-[#191919]";
+
+// 입력칸 — 높이 56, 모서리 14, 회색 면, 선택 시 파란 2px 테두리(테두리 자리는 미리 투명으로).
+export const fieldCls =
+  "block h-14 w-full rounded-[14px] border-2 border-transparent bg-[#F2F4F6] px-4 text-[17px] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white read-only:focus:border-transparent read-only:focus:bg-[#F2F4F6] disabled:opacity-100";
+export const fieldLabelCls = "mb-2 block text-sm font-medium text-[#4E5968]";
+
+// 화면 틀 — 가운데 480px, 아래 고정 버튼 자리만큼 여백.
+export function Screen({ children, bottomSpace = true }: { children: ReactNode; bottomSpace?: boolean }) {
+  return (
+    <div className="min-h-dvh w-full bg-white text-[#191F28]">
+      <div
+        className={`mx-auto w-full max-w-[480px] ${
+          bottomSpace ? "pb-[calc(112px+env(safe-area-inset-bottom))]" : "pb-8"
+        }`}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+// 작은 상단바 — 뒤로(링크) · 가운데 글 · 오른쪽 칸.
+export function TopBar({
+  backHref,
+  backLabel = "뒤로",
+  center,
+  right,
+}: {
+  backHref?: string;
+  backLabel?: string;
+  center?: ReactNode;
+  right?: ReactNode;
+}) {
+  return (
+    <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-white/95 px-3 backdrop-blur">
+      <div className="flex w-[88px] items-center">
+        {backHref ? (
+          <Link
+            href={backHref}
+            aria-label={backLabel}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[#191F28] active:bg-[#F2F4F6]"
+          >
+            <Icon name="chevronLeft" size={24} />
+          </Link>
+        ) : null}
+      </div>
+      <div className="min-w-0 flex-1 truncate text-center text-[15px] font-medium text-[#4E5968]">{center}</div>
+      <div className="flex w-[88px] items-center justify-end">{right}</div>
+    </div>
+  );
+}
+
+// 화면 아래 고정 버튼 줄.
+export function BottomBar({ children, above }: { children: ReactNode; above?: ReactNode }) {
+  return (
+    <div className="fixed inset-x-0 bottom-0 z-30 bg-white/95 backdrop-blur">
+      <div className="mx-auto w-full max-w-[480px] px-5 pb-[max(20px,env(safe-area-inset-bottom))] pt-3">
+        {above}
+        <div className="flex gap-2">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+export function Badge({ tone = "gray", children }: { tone?: "blue" | "gray" | "green" | "red" | "orange"; children: ReactNode }) {
+  const cls =
+    tone === "blue"
+      ? "bg-[#E8F1FF] text-[#1B64DA]"
+      : tone === "green"
+        ? "bg-[#E7F7EE] text-[#12A150]"
+        : tone === "red"
+          ? "bg-[#FFEEEE] text-[#D22030]"
+          : tone === "orange"
+            ? "bg-[#FFF3E0] text-[#C25E00]"
+            : "bg-[#F2F4F6] text-[#4E5968]";
+  return <span className={`inline-flex items-center rounded-lg px-2.5 py-[5px] text-[13px] font-bold ${cls}`}>{children}</span>;
+}
+
+// 회색 카드(#F9FAFB, 모서리 20).
+export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <div className={`rounded-[20px] bg-[#F9FAFB] p-5 ${className}`}>{children}</div>;
+}
+
+// 카드 안 한 줄(왼쪽 설명 · 오른쪽 값).
+export function InfoRow({ label, children, strong = false }: { label: string; children: ReactNode; strong?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-4 text-[15px]">
+      <span className="shrink-0 text-[#6B7684]">{label}</span>
+      <span className={`min-w-0 break-keep text-right ${strong ? "font-bold" : "font-medium"}`}>{children}</span>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------
+// 선 아이콘 — Lucide(ISC) 모양, 24 격자·선 2. 색은 currentColor.
+// ---------------------------------------------------------------------
+const ICON_PATHS = {
+  chevronLeft: ["M15 18l-6-6 6-6"],
+  chevronRight: ["M9 18l6-6-6-6"],
+  chevronDown: ["M6 9l6 6 6-6"],
+  share: ["M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7", "M16 6l-4-4-4 4", "M12 2v13"],
+  check: ["M20 6L9 17l-5-5"],
+  save: ["M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z", "M17 21v-8H7v8", "M7 3v5h8"],
+  pencil: ["M12 20h9", "M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"],
+  fileDown: ["M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z", "M14 2v6h6", "M12 18v-6", "M9 15l3 3 3-3"],
+  download: ["M12 3v12", "M7 10l5 5 5-5", "M5 21h14"],
+  alert: ["M12 9v4", "M12 17h.01", "M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"],
+  clock: ["M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z", "M12 6v6l4 2"],
+  user: ["M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2", "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z"],
+  upload: ["M12 15V3", "M7 8l5-5 5 5", "M5 21h14"],
+  x: ["M18 6L6 18", "M6 6l12 12"],
+  fileText: ["M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z", "M14 2v4a2 2 0 0 0 2 2h4", "M16 13H8", "M16 17H8"],
+  copy: ["M8 8h12v12H8z", "M16 8V4H4v12h4"],
+} as const;
+
+export type IconName = keyof typeof ICON_PATHS;
+
+export function Icon({ name, size = 20, className = "", strokeWidth = 2 }: { name: IconName; size?: number; className?: string; strokeWidth?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {ICON_PATHS[name].map((d) => (
+        <path key={d} d={d} />
+      ))}
+    </svg>
+  );
+}
+
+export function KakaoMark() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#191919"
+        d="M12 4C7 4 3 7.1 3 11c0 2.5 1.7 4.7 4.2 5.9l-.9 3.3c-.1.3.2.5.5.4l3.9-2.6c.4 0 .9.1 1.3.1 5 0 9-3.1 9-7s-4-7.1-9-7.1z"
+      />
+    </svg>
+  );
+}
+
+// 본인 확인(카카오 로그인 전) 화면 — 지원서 쓰기·내 지원서 공용.
+//   next: 로그인 뒤 돌아갈 곳(apply = 지원서 작성, my = 내 지원서).
+export function KakaoGate({
+  slug,
+  next,
+  deadline,
+  backHref,
+  title = "지원서를 쓰려면\n본인 확인이 필요해요",
+  lead = "카카오 계정 하나로 지원서를 이어서 쓰고, 낸 뒤에도 다시 볼 수 있어요.",
+}: {
+  slug: string;
+  next: "apply" | "my";
+  deadline: string; // "12월 16일 15시" 같은 표기
+  backHref: string;
+  title?: string;
+  lead?: string;
+}) {
+  const href = `/api/auth/kakao?slug=${encodeURIComponent(slug)}${next === "my" ? "&next=my" : ""}`;
+  const items: { icon: IconName; title: string; desc: string }[] = [
+    { icon: "save", title: "쓰는 동안 자동으로 저장돼요", desc: "창을 닫았다가 다시 와도 이어서 쓸 수 있어요." },
+    { icon: "pencil", title: "마감 전까지 고칠 수 있어요", desc: `낸 뒤에도 ${deadline} 전이면 수정해서 다시 낼 수 있어요.` },
+    { icon: "fileDown", title: "낸 지원서를 PDF로 받을 수 있어요", desc: "면접 준비할 때 내가 쓴 내용을 다시 확인하세요." },
+  ];
+  return (
+    <Screen>
+      <TopBar backHref={backHref} />
+      <div className="flex flex-col gap-9 px-6 pt-4">
+        <div className="flex flex-col gap-3">
+          <h1 className="whitespace-pre-line text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px]">{title}</h1>
+          <p className="text-[15px] leading-[1.6] text-[#4E5968]">{lead}</p>
+        </div>
+        <ul className="flex flex-col gap-[22px]">
+          {items.map((it) => (
+            <li key={it.icon} className="flex items-start gap-3.5">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E8F1FF] text-[#1B64DA]">
+                <Icon name={it.icon} size={20} />
+              </span>
+              <span className="flex flex-col gap-[3px]">
+                <span className="text-base font-bold">{it.title}</span>
+                <span className="text-sm leading-[1.5] text-[#6B7684]">{it.desc}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <BottomBar above={<p className="mb-3 text-center text-xs text-[#6B7684]">카카오 계정 정보는 본인 확인에만 쓰여요.</p>}>
+        <a href={href} className={btnKakao}>
+          <KakaoMark />
+          카카오로 계속하기
+        </a>
+      </BottomBar>
+    </Screen>
+  );
+}
+
+// 간단 안내 화면(접수 전·마감·지원서 없음 등).
+export function MessageScreen({
+  backHref,
+  title,
+  lead,
+  icon = "clock",
+  tone = "blue",
+  actions,
+}: {
+  backHref: string;
+  title: string;
+  lead?: ReactNode;
+  icon?: IconName;
+  tone?: "blue" | "gray";
+  actions?: ReactNode;
+}) {
+  return (
+    <Screen>
+      <TopBar backHref={backHref} />
+      <div className="flex flex-col gap-3.5 px-6 pt-3">
+        <span
+          className={`flex h-14 w-14 items-center justify-center rounded-full ${
+            tone === "blue" ? "bg-[#E8F1FF] text-[#1B64DA]" : "bg-[#F2F4F6] text-[#6B7684]"
+          }`}
+        >
+          <Icon name={icon} size={28} strokeWidth={2.5} />
+        </span>
+        <h1 className="whitespace-pre-line text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px]">{title}</h1>
+        {lead && <div className="text-[15px] leading-[1.6] text-[#4E5968]">{lead}</div>}
+      </div>
+      {actions && <BottomBar>{actions}</BottomBar>}
+    </Screen>
+  );
+}

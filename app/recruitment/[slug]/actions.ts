@@ -28,6 +28,14 @@ export type RecruitmentPosting = {
   screening_criteria: string | null;
   interview_criteria: string | null;
   notice: string | null;
+  // 채용 일정(자유 입력 글자 그대로) — 공고 상세 타임라인(2026-12).
+  interview_candidate_announce_date: string | null;
+  interview_datetime: string | null;
+  interview_location: string | null;
+  final_result_announce_date: string | null;
+  appointment_date: string | null;
+  // 제출서류 — 이름·필수 여부만.
+  required_documents: { label: string; required: boolean }[];
 };
 
 function normalizeRecruitmentPosting(
@@ -53,6 +61,17 @@ function normalizeRecruitmentPosting(
     screening_criteria: (raw.screening_criteria as string | null) ?? null,
     interview_criteria: (raw.interview_criteria as string | null) ?? null,
     notice: (raw.notice as string | null) ?? null,
+    interview_candidate_announce_date:
+      (raw.interview_candidate_announce_date as string | null) ?? null,
+    interview_datetime: (raw.interview_datetime as string | null) ?? null,
+    interview_location: (raw.interview_location as string | null) ?? null,
+    final_result_announce_date: (raw.final_result_announce_date as string | null) ?? null,
+    appointment_date: (raw.appointment_date as string | null) ?? null,
+    required_documents: Array.isArray(raw.required_documents)
+      ? (raw.required_documents as Record<string, unknown>[])
+          .map((d) => ({ label: String(d?.label ?? "").trim(), required: d?.required === true }))
+          .filter((d) => d.label)
+      : [],
   };
 }
 

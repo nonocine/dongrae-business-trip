@@ -23,7 +23,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { verifyPayload } from "@/lib/signedCookie";
 import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import { sendPlainMail, isMailerConfigured } from "@/lib/mailer";
-import { recruitmentApplyUrl } from "@/lib/siteUrl";
+import { recruitmentMyUrl } from "@/lib/siteUrl";
 import { receiptSmsText, smsPhoneProblem } from "@/lib/recruitmentSms";
 import { sendRecruitmentSms } from "@/lib/recruitmentSmsServer";
 import {
@@ -573,7 +573,7 @@ async function sendApplicationReceiptMail(input: {
   if (!to || !isMailerConfigured()) return;
 
   const last4 = applicantNumberLast4(input.applicantNumber);
-  const applyUrl = recruitmentApplyUrl(input.slug);
+  const applyUrl = recruitmentMyUrl(input.slug);
 
   // null = 값이 없어 생략할 줄, "" = 의도한 빈 줄.
   const lines: (string | null)[] = [
@@ -851,7 +851,7 @@ export async function submitApplication(
             name,
             last4: applicantNumberLast4(person.applicant_number),
             applicationEnd: posting.application_end,
-            applyUrl: recruitmentApplyUrl(slug),
+            myUrl: recruitmentMyUrl(slug),
           }),
           template: "receipt",
           applicationId,

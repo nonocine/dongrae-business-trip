@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState, useTransition } from "react";
 import {
   EducationTab,
@@ -7,7 +8,19 @@ import {
   CareerTab,
   AwardTab,
   TrainingTab,
+  ProfileFormSkin,
 } from "@/app/(app)/hr/ProfileFormParts";
+import AutoGrowTextarea from "@/app/components/AutoGrowTextarea";
+import {
+  BottomBar,
+  Icon,
+  Screen,
+  TopBar,
+  btnMain,
+  btnSub,
+  fieldCls,
+  fieldLabelCls,
+} from "../ApplicantUi";
 import {
   normalizeEducationList,
   normalizeLicenseList,
@@ -20,17 +33,7 @@ import {
   type EmployeeAward,
   type EmployeeTraining,
 } from "@/lib/supabase";
-import {
-  btnSecondary,
-  badgeSuccess,
-  badgeNeutral,
-  noticeError,
-  noticeSuccess,
-  noticeWarning,
-} from "@/lib/ui";
 import SignaturePad from "@/app/components/SignaturePad";
-// 접수번호 뒷4자리 — 대외 공고 빌더와 동일한 로직을 공유합니다.
-import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import {
   saveApplicationDraft,
   submitApplication,
@@ -39,7 +42,6 @@ import {
   uploadApplicantDocument,
   deleteApplicantDocument,
   signApplicantStoragePath,
-  startEditApplication,
   cancelEditApplication,
   loadPreviousApplication,
   type ApplyPosting,
@@ -47,27 +49,6 @@ import {
   type RecruitmentApplication,
   type RequiredDoc,
 } from "./actions";
-
-// 양식 톤 — 인사기록카드와 같은 굵은 테두리 + #FAFAFA 배경.
-// 채용 지원 폼은 센터 로고의 파란색 계열로 강조합니다.
-const formCardCls =
-  "rounded-xl border-2 border-brand-blue bg-hr-bg p-4 shadow-sm sm:p-6 lg:p-8";
-const baseInputCls =
-  "mt-1 block w-full rounded-md border border-line bg-card px-3 py-2 text-sm text-ink-body shadow-sm placeholder:text-ink-hint focus:border-brand-blue focus:outline-none focus:ring-1 focus:ring-brand-blue";
-const labelCls = "block text-xs font-bold text-brand-blue sm:text-sm";
-
-// 채용 지원 폼 전용 버튼 / 탭 — 로고 파랑 사용.
-const applyBtnPrimary =
-  "inline-flex h-[40px] items-center justify-center gap-1.5 rounded-lg bg-brand-blue px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-blue-strong disabled:opacity-60";
-
-// 탭 — 알약형 배너. 기본은 회색, 활성은 로고 파랑 배경 + 흰색 텍스트 + 약간 크게.
-function applyTabItemCls(active: boolean): string {
-  const base =
-    "whitespace-nowrap rounded-lg px-3.5 py-2 text-sm font-semibold transition-all duration-200 ease-out";
-  return active
-    ? `${base} bg-brand-blue text-white shadow-md scale-[1.06]`
-    : `${base} bg-surface text-ink-muted hover:bg-brand-blue-soft hover:text-brand-blue`;
-}
 
 type ApplyTabKey =
   | "basic"
@@ -93,6 +74,19 @@ const APPLY_TABS: { key: ApplyTabKey; label: string }[] = [
 ];
 
 const TAB_ORDER: ApplyTabKey[] = APPLY_TABS.map((t) => t.key);
+
+// 단계마다 화면 제목(2026-12 리디자인 — 한 화면에 한 단계).
+const STEP_META: Record<ApplyTabKey, { label: string; title: string; desc?: string }> = {
+  basic: { label: "인적사항", title: "연락받을 정보를\n알려 주세요" },
+  education: { label: "학력", title: "학력을 알려 주세요" },
+  license: { label: "자격", title: "가진 자격증을\n알려 주세요", desc: "없으면 비워 두고 다음으로 넘어가세요." },
+  career: { label: "경력", title: "일했던 곳을\n알려 주세요", desc: "없으면 비워 두고 다음으로 넘어가세요." },
+  award: { label: "수상", title: "받은 상이 있나요?", desc: "없으면 비워 두고 다음으로 넘어가세요." },
+  training: { label: "교육이수", title: "들은 교육이 있나요?", desc: "없으면 비워 두고 다음으로 넘어가세요." },
+  statement: { label: "자기소개서", title: "자기소개서를\n써 주세요", desc: "항목마다 1,500자까지 쓸 수 있어요. 쓰는 동안 자동으로 저장돼요." },
+  documents: { label: "첨부서류", title: "서류를 올려 주세요" },
+  agree: { label: "동의·제출", title: "확인하고\n제출해 주세요" },
+};
 
 const STATEMENT_MAX = 1500;
 
@@ -182,9 +176,6 @@ export default function ApplyForm({
     !!initialApplication && initialApplication.status !== "draft";
   // 제출 후 수정 — 마감 전 + 아직 심사 전(접수완료)일 때만. 수정 중이면 폼을 다시 엽니다.
   const editing = alreadySubmitted && !viewOnly && initialApplication?.editing === true;
-  const canEdit =
-    alreadySubmitted && !viewOnly && initialApplication?.status === "submitted";
-  const revisionCount = initialApplication?.revision_count ?? 0;
 
   const [tab, setTab] = useState<ApplyTabKey>("basic");
   const [pending, startTransition] = useTransition();
@@ -194,9 +185,6 @@ export default function ApplyForm({
   // 식별자 — 첫 임시저장 이후 확보됨.
   const [applicantId, setApplicantId] = useState<string | null>(
     initialApplicant?.id ?? null
-  );
-  const [applicantNumber, setApplicantNumber] = useState<string>(
-    initialApplicant?.applicant_number ?? ""
   );
 
   // 기본정보 — 신규 지원자는 카카오 닉네임을 이름 기본값으로 사용.
@@ -391,7 +379,6 @@ export default function ApplyForm({
         const res = await saveApplicationDraft(posting.slug, buildFormData());
         if (res.ok) {
           setApplicantId(res.applicantId);
-          if (res.applicantNumber) setApplicantNumber(res.applicantNumber);
           setSavedKey(key);
           const t = Date.now();
           setLastSavedAt(t);
@@ -441,10 +428,10 @@ export default function ApplyForm({
         if (!res.ok) submittingRef.current = false;
         if (res.ok) {
           setApplicantId(res.applicantId);
-          if (res.applicantNumber) setApplicantNumber(res.applicantNumber);
-          // 페이지를 새로 불러와 제출 완료 상태로 전환.
+          // 제출 완료 → 내 지원서 화면으로.
           allowLeaveRef.current = true;
-          if (typeof window !== "undefined") window.location.reload();
+          if (typeof window !== "undefined")
+            window.location.href = `/recruitment/${posting.slug}/my`;
         } else {
           setError(res.message);
         }
@@ -621,7 +608,6 @@ export default function ApplyForm({
       const res = await saveApplicationDraft(posting.slug, buildFormData());
       if (res.ok) {
         setApplicantId(res.applicantId);
-        if (res.applicantNumber) setApplicantNumber(res.applicantNumber);
         setSavedKey(key);
         const t = Date.now();
         setLastSavedAt(t);
@@ -649,6 +635,7 @@ export default function ApplyForm({
 
   function changeTab(next: ApplyTabKey) {
     setTab(next);
+    if (typeof window !== "undefined") window.scrollTo({ top: 0 });
     void autoSaveRef.current();
   }
 
@@ -721,7 +708,8 @@ export default function ApplyForm({
   // [수정하기] / [수정 취소] / [이전 지원서 불러오기] — 서버에서 상태를 바꾼 뒤 새로 불러옵니다.
   function runAndReload(
     action: () => Promise<{ ok: true } | { ok: false; message: string }>,
-    confirmMsg?: string
+    confirmMsg?: string,
+    goTo?: string
   ) {
     if (confirmMsg && !confirm(confirmMsg)) return;
     setError(null);
@@ -731,7 +719,8 @@ export default function ApplyForm({
         const res = await action();
         if (res.ok) {
           allowLeaveRef.current = true;
-          window.location.reload();
+          if (goTo) window.location.href = goTo;
+          else window.location.reload();
         }
         else setError(res.message);
       } catch (e) {
@@ -755,593 +744,401 @@ export default function ApplyForm({
     (d) => d.required && !docPaths[d.key]
   );
 
+  // 단계 위치·화면 위 링크.
+  const stepIndex = TAB_ORDER.indexOf(tab);
+  const isLast = stepIndex === TAB_ORDER.length - 1;
+  const meta = STEP_META[tab];
+  const myHref = `/recruitment/${posting.slug}/my`;
+  // 읽기 전용(제출본 보기)이면 '내 지원서'로, 쓰는 중이면 공고로.
+  const backHref = readOnly ? myHref : `/recruitment/${posting.slug}`;
+  const submitDisabled =
+    pending ||
+    !agreedPrivacy ||
+    !agreedCriminal ||
+    !agreedTruth ||
+    !noDisqOk ||
+    !signatureValid ||
+    missingRequiredDocs.length > 0;
+
+  // 오른쪽 위 저장 상태.
+  const saveStatus = readOnly ? null : autoError ? (
+    <span className="flex items-center gap-1 text-[13px] font-semibold text-[#D22030]" role="alert">
+      <Icon name="alert" size={14} /> 저장 실패
+    </span>
+  ) : autoSaving ? (
+    <span className="text-[13px] text-[#6B7684]">저장 중…</span>
+  ) : dirty ? (
+    <span className="text-[13px] text-[#6B7684]">저장 전</span>
+  ) : savedAgo ? (
+    <span className="flex items-center gap-1.5 text-[13px] text-[#6B7684]">
+      <Icon name="check" size={14} strokeWidth={2.5} className="text-[#12A150]" />
+      자동 저장됨 · {savedAgo}
+    </span>
+  ) : null;
+
   return (
-    <div className="space-y-4">
-      {!alreadySubmitted && hasPrevious && (
-        <section className="rounded-xl border border-line border-l-4 border-l-brand-blue bg-card p-4 shadow-sm">
-          <p className="text-sm font-bold text-ink">이전에 낸 지원서가 있습니다</p>
-          <p className="mt-1 text-xs text-ink-muted sm:text-sm">
-            다른 공고에 냈던 지원서 내용(인적사항·이력·자기소개·첨부파일)을 이 지원서로
-            복사해 채웁니다. 이전 지원서는 바뀌지 않으며, 동의·서명은 새로 해야 합니다.
-          </p>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() =>
-              runAndReload(
-                () => loadPreviousApplication(posting.slug),
-                "지금 작성 중인 내용이 이전 지원서 내용으로 바뀝니다. 불러올까요?"
-              )
-            }
-            className={`${btnSecondary} mt-3`}
-          >
-            {pending ? "불러오는 중…" : "이전 지원서 불러오기"}
-          </button>
-        </section>
-      )}
-
-      {alreadySubmitted && (
-        <div className="space-y-3">
-          <div className={editing ? noticeWarning : noticeSuccess}>
-            {viewOnly
-              ? "접수가 마감되었습니다. 아래는 제출하신 지원서 사본이며 수정할 수 없습니다."
-              : editing
-                ? "제출한 지원서를 수정하고 있습니다. 마지막 탭에서 [다시 제출]을 눌러야 반영되며, 그 전까지 심사는 이전 제출본으로 진행됩니다."
-                : canEdit
-                  ? "접수 완료된 지원서입니다. 접수 마감 전까지는 [수정하기]로 고쳐 다시 제출할 수 있습니다."
-                  : "이미 접수 완료된 지원서입니다. 심사가 시작되어 수정할 수 없습니다."}
-            {revisionCount > 0 && (
-              <span className="ml-1 text-xs">({revisionCount}회 수정 제출)</span>
-            )}
-          </div>
-          {canEdit && (
-            <div className="flex flex-wrap gap-2">
-              {editing ? (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() =>
-                    runAndReload(
-                      () => cancelEditApplication(posting.slug),
-                      "수정한 내용을 버리고 제출한 지원서로 되돌릴까요?"
-                    )
-                  }
-                  className={btnSecondary}
-                >
-                  수정 취소
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={pending}
-                  onClick={() => runAndReload(() => startEditApplication(posting.slug))}
-                  className={applyBtnPrimary}
-                >
-                  {pending ? "준비 중…" : "수정하기"}
-                </button>
-              )}
-            </div>
-          )}
-          {error && !editing && <p className={noticeError}>{error}</p>}
-
-          {/* 접수번호 안내 — 공고에는 뒷 4자리만 공개되므로 그 부분을 크게 강조. */}
-          {applicantNumber && (
-            <section className="rounded-xl border-2 border-brand-blue bg-card p-4 shadow-sm sm:p-5">
-              <p className="text-xs font-bold text-brand-blue sm:text-sm">
-                내 접수번호 뒷 4자리
-              </p>
-              <p className="mt-1 font-mono text-4xl font-black tracking-[0.2em] text-brand-blue sm:text-5xl">
-                {applicantNumberLast4(applicantNumber)}
-              </p>
-              <p className="mt-2 text-xs text-ink-body sm:text-sm">
-                면접 대상자·합격자 공고에서 접수번호 뒷 4자리{" "}
-                <span className="font-mono font-bold text-ink">
-                  {applicantNumberLast4(applicantNumber)}
-                </span>
-                로 본인을 확인하세요.
-              </p>
-              <p className="mt-1.5 text-xs text-ink-muted">
-                전체 접수번호{" "}
-                <span className="font-mono">{applicantNumber}</span>
-              </p>
-              <p className="mt-1.5 text-xs text-ink-muted">
-                접수 마감 후에도 채용 절차가 끝나기 전까지는 카카오 로그인으로 이
-                화면에서 지원서를 다시 확인할 수 있습니다.
-              </p>
-            </section>
-          )}
-        </div>
-      )}
-
-      <section className={formCardCls}>
-        {/* 양식 배너 */}
-        <div className="flex items-end justify-between border-b-2 border-brand-blue pb-3">
-          <h3 className="text-base font-bold tracking-[0.35em] text-brand-blue sm:text-lg lg:text-xl">
-            채용지원서
-          </h3>
-          <span className="shrink-0 pb-0.5 text-xs text-ink-muted">
-            {applicantNumber ? (
-              <span className="font-mono">접수번호 {applicantNumber}</span>
-            ) : (
-              "신규 작성"
-            )}
-          </span>
+    <ProfileFormSkin.Provider value="applicant">
+      <Screen>
+        <TopBar backHref={backHref} backLabel={readOnly ? "내 지원서" : "공고로"} right={saveStatus} />
+        {/* 진행 막대 */}
+        <div className="mx-6 h-1 rounded-full bg-[#F2F4F6]" aria-hidden="true">
+          <div
+            className="h-1 rounded-full bg-[#1B64DA] transition-[width] duration-300"
+            style={{ width: `${((stepIndex + 1) / TAB_ORDER.length) * 100}%` }}
+          />
         </div>
 
-        {/* 자동 저장 상태 · PDF 내려받기 */}
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-          {!readOnly ? (
-            autoError ? (
-              <span className="font-semibold text-stamp" role="alert">
-                ⚠ 자동 저장 실패 — {autoError} ([임시저장]을 눌러 주세요)
-              </span>
-            ) : autoSaving ? (
-              <span className="text-ink-muted">저장 중…</span>
-            ) : dirty ? (
-              <span className="text-warning">저장 안 된 변경 있음 · 곧 자동 저장됩니다</span>
-            ) : savedAgo ? (
-              <span className="text-brand-green">✓ 자동 저장됨 · {savedAgo}</span>
-            ) : (
-              <span className="text-ink-hint">입력하면 30초마다 자동 저장됩니다</span>
-            )
-          ) : (
-            <span />
-          )}
-          {alreadySubmitted ? (
-            <a
-              href={`/recruitment/${posting.slug}/apply/pdf`}
-              className="inline-flex items-center gap-1 rounded-lg border border-navy bg-card px-3 py-1.5 font-semibold text-navy hover:bg-navy-soft"
+        {/* 수정 중 띠 */}
+        {editing && (
+          <div className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF3E0] px-4 py-3">
+            <span className="text-sm font-bold text-[#8A4B00]">제출한 지원서를 수정하는 중</span>
+            <button
+              type="button"
+              disabled={pending}
+              onClick={() =>
+                runAndReload(
+                  () => cancelEditApplication(posting.slug),
+                  "고친 내용을 버리고 처음 낸 지원서로 되돌릴까요?",
+                  myHref
+                )
+              }
+              className="h-9 shrink-0 rounded-lg bg-white px-3 text-sm font-bold text-[#8A4B00]"
             >
-              📄 PDF 내려받기{editing ? "(마지막 제출본)" : ""}
-            </a>
-          ) : (
-            <span className="rounded-lg border border-line bg-surface px-3 py-1.5 text-ink-hint">
-              📄 PDF는 제출 후 받을 수 있습니다
+              수정 취소
+            </button>
+          </div>
+        )}
+        {readOnly && (
+          <div className="mx-6 mt-4 rounded-2xl bg-[#F2F4F6] px-4 py-3 text-sm text-[#4E5968]">
+            {viewOnly ? "접수가 마감되어 볼 수만 있어요." : "제출한 지원서예요. 고치려면 내 지원서에서 [수정해서 다시 내기]를 눌러 주세요."}
+          </div>
+        )}
+        {autoError && !readOnly && (
+          <p className="mx-6 mt-4 rounded-2xl bg-[#FFF2F2] px-4 py-3 text-sm font-medium text-[#D22030]" role="alert">
+            자동 저장에 실패했어요 — {autoError}. 마지막 단계의 [임시저장]을 눌러 주세요.
+          </p>
+        )}
+
+        <div className="flex flex-col gap-7 px-6 pt-7">
+          <div className="flex flex-col gap-2">
+            <span className="text-sm font-bold text-[#1B64DA]">
+              {stepIndex + 1} / {TAB_ORDER.length} · {meta.label}
             </span>
-          )}
-        </div>
+            <h1 className="whitespace-pre-line text-2xl font-extrabold leading-[1.4] tracking-[-0.5px]">
+              {tab === "agree" && editing ? "확인하고\n다시 내 주세요" : meta.title}
+            </h1>
+            {meta.desc && <p className="text-[15px] leading-[1.6] text-[#6B7684]">{meta.desc}</p>}
+          </div>
 
-        {/* 공고 제목 + 상태 */}
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <h4 className="text-sm font-bold text-ink sm:text-base">
-            {posting.title}
-          </h4>
-          <span className={alreadySubmitted && !editing ? badgeSuccess : badgeNeutral}>
-            {editing ? "제출 완료(수정 중)" : alreadySubmitted ? "접수 완료" : "작성 중"}
-          </span>
-        </div>
-
-        {/* 진행바 — 9개 탭 중 현재 위치, 로고 그린(가장 밝은 톤)으로 표시 */}
-        <ProgressBar current={TAB_ORDER.indexOf(tab)} total={TAB_ORDER.length} />
-
-        {/* 탭 네비 — 알약형 배너. 활성 탭은 로고 파랑 + 약간 확대 */}
-        <div className="mt-4 overflow-x-auto pb-1">
-          <nav className="flex min-w-max items-center gap-2 py-1">
-            {APPLY_TABS.map((t) => (
-              <button
-                key={t.key}
-                type="button"
-                onClick={() => changeTab(t.key)}
-                className={applyTabItemCls(t.key === tab)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-        </div>
-
-        <div className="mt-4 space-y-3">
-          {/* 1) 기본정보 */}
-          <div className={tab === "basic" ? "" : "hidden"}>
-            <div className="mb-4 flex items-start gap-4">
-              <div className="h-32 w-24 shrink-0 overflow-hidden rounded-md border border-line bg-card">
-                {photoUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={photoUrl}
-                    alt="증명사진"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-3xl text-ink-hint">
-                    👤
-                  </div>
-                )}
-              </div>
-              {!readOnly && (
-                <div className="flex flex-col items-start gap-1.5">
-                  <label
-                    className={`cursor-pointer rounded-lg border border-brand-blue bg-card px-3 py-1.5 text-xs font-semibold text-brand-blue hover:bg-brand-blue-soft ${
-                      photoBusy || !applicantId
-                        ? "pointer-events-none opacity-60"
-                        : ""
-                    }`}
-                  >
-                    {photoBusy ? "처리 중…" : "사진 변경"}
-                    <input
-                      type="file"
-                      accept="image/jpeg,image/png,image/webp"
-                      className="sr-only"
-                      disabled={photoBusy || !applicantId}
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        e.target.value = "";
-                        if (f) handlePhotoUpload(f);
-                      }}
-                    />
-                  </label>
-                  {photoUrl && (
-                    <button
-                      type="button"
-                      onClick={handlePhotoDelete}
-                      disabled={photoBusy}
-                      className="rounded-lg border border-stamp bg-card px-3 py-1.5 text-xs font-medium text-stamp hover:bg-stamp-soft disabled:opacity-60"
-                    >
-                      삭제
-                    </button>
-                  )}
-                  <p className="text-[11px] text-ink-hint">
-                    JPG · PNG · WEBP, 8MB 이하
+          {/* 1) 인적사항 */}
+          {tab === "basic" && (
+            <div className="flex flex-col gap-5">
+              {!alreadySubmitted && hasPrevious && (
+                <div className="rounded-[20px] bg-[#E8F1FF] p-5">
+                  <p className="text-base font-bold text-[#191F28]">전에 낸 지원서가 있어요</p>
+                  <p className="mt-1 text-sm leading-[1.6] text-[#4E5968]">
+                    다른 공고에 냈던 인적사항·이력·자기소개·첨부파일을 이 지원서로 복사해요. 전에 낸 지원서는
+                    바뀌지 않고, 동의·서명은 새로 해야 해요.
                   </p>
-                  {!applicantId && (
-                    <p className="text-[11px] text-ink-hint">
-                      ※ 임시저장 이후 업로드 가능
-                    </p>
-                  )}
-                  {photoError && (
-                    <p className="text-xs text-stamp">{photoError}</p>
-                  )}
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() =>
+                      runAndReload(
+                        () => loadPreviousApplication(posting.slug),
+                        "지금 쓰던 내용이 전에 낸 지원서 내용으로 바뀌어요. 불러올까요?"
+                      )
+                    }
+                    className="mt-3 inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:opacity-60"
+                  >
+                    {pending ? "불러오는 중…" : "이전 지원서 불러오기"}
+                  </button>
                 </div>
               )}
-            </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
-              <div className="sm:col-span-2 lg:col-span-2">
-                <label className={labelCls}>이메일 *</label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  readOnly={readOnly}
-                  placeholder="name@example.com"
-                  className={baseInputCls}
-                />
-                <p className="mt-1 text-[11px] text-ink-hint">
-                  본인 식별과 결과 통보에 사용됩니다.
-                </p>
-              </div>
-              <div className="lg:col-span-2">
-                <label className={labelCls}>연락처 *</label>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  readOnly={readOnly}
-                  placeholder="010-0000-0000"
-                  className={baseInputCls}
-                />
-              </div>
-              <div className="lg:col-span-2">
-                <label className={labelCls}>이름 *</label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  readOnly={readOnly}
-                  placeholder="홍길동"
-                  className={baseInputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>생년월일 *</label>
-                <input
-                  type="date"
-                  value={birthDate}
-                  onChange={(e) => setBirthDate(e.target.value)}
-                  readOnly={readOnly}
-                  className={baseInputCls}
-                />
-              </div>
-              <div>
-                <label className={labelCls}>성별</label>
-                <select
-                  value={gender}
-                  onChange={(e) =>
-                    setGender(e.target.value as "M" | "F" | "")
-                  }
-                  disabled={readOnly}
-                  className={baseInputCls}
-                >
-                  <option value="">선택</option>
-                  <option value="M">남자</option>
-                  <option value="F">여자</option>
-                </select>
-              </div>
-              <div className="sm:col-span-2 lg:col-span-4">
-                <label className={labelCls}>주소</label>
-                <input
-                  type="text"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  readOnly={readOnly}
-                  placeholder="부산광역시 동래구 …"
-                  className={baseInputCls}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* 2) 학력 */}
-          <div className={tab === "education" ? "" : "hidden"}>
-            <EducationTab
-              education={education}
-              onChange={setEducation}
-              readOnly={readOnly}
-            />
-          </div>
-
-          {/* 3) 자격사항 */}
-          <div className={tab === "license" ? "" : "hidden"}>
-            <LicenseTab
-              licenses={licenses}
-              onChange={setLicenses}
-              readOnly={readOnly}
-            />
-          </div>
-
-          {/* 4) 경력사항 */}
-          <div className={tab === "career" ? "" : "hidden"}>
-            <CareerTab
-              careers={careers}
-              onChange={setCareers}
-              readOnly={readOnly}
-            />
-          </div>
-
-          {/* 5) 수상경력 */}
-          <div className={tab === "award" ? "" : "hidden"}>
-            <AwardTab
-              awards={awards}
-              onChange={setAwards}
-              readOnly={readOnly}
-            />
-          </div>
-
-          {/* 6) 교육이수 */}
-          <div className={tab === "training" ? "" : "hidden"}>
-            <TrainingTab
-              trainings={trainings}
-              onChange={setTrainings}
-              readOnly={readOnly}
-            />
-          </div>
-
-          {/* 7) 자기소개서 */}
-          <div className={tab === "statement" ? "" : "hidden"}>
-            <p className="mb-2 text-xs text-ink-muted">
-              각 항목은 1500자 이내로 작성해주세요.
-            </p>
-            <StatementField
-              label="지원 동기 및 입사 후 포부"
-              value={motivation}
-              onChange={setMotivation}
-              readOnly={readOnly}
-            />
-            <StatementField
-              label="자기개발 계획"
-              value={selfDev}
-              onChange={setSelfDev}
-              readOnly={readOnly}
-            />
-            <StatementField
-              label="직무관련 경력 및 활동 결과"
-              value={careerSummary}
-              onChange={setCareerSummary}
-              readOnly={readOnly}
-            />
-            <StatementField
-              label="청소년관 · 직업관 · 삶의 철학"
-              value={philosophy}
-              onChange={setPhilosophy}
-              readOnly={readOnly}
-            />
-          </div>
-
-          {/* 8) 첨부서류 */}
-          <div className={tab === "documents" ? "" : "hidden"}>
-            {/* 파일 1개 병합 안내 — 모바일에서도 잘 보이도록 눈에 띄는 info 박스 */}
-            <div className="mb-3 rounded-lg border border-brand-blue/40 bg-brand-yellow/20 p-3 text-xs leading-relaxed text-ink-body sm:text-sm">
-              📌 각 서류는 <b className="text-brand-blue">파일 1개</b>만 첨부할 수
-              있습니다. 여러 장(예: 자격증 여러 개, 양면 등)인 경우 하나의 파일(PDF
-              또는 이미지)로 스캔·병합하여 올려주세요.
-            </div>
-            <p className="text-xs text-ink-muted">
-              PDF, JPG, PNG, WEBP — 파일당 16MB 이하.
-            </p>
-            {!applicantId && !readOnly && (
-              <p className={`${noticeWarning} mt-2`}>
-                먼저 기본정보를 입력하고 “임시저장”을 눌러주세요. 임시저장
-                이후에 서류를 업로드할 수 있습니다.
-              </p>
-            )}
-            <ul className="mt-3 space-y-2">
-              {posting.required_documents.map((d) => (
-                <DocumentRow
-                  key={d.key}
-                  doc={d}
-                  uploaded={!!docPaths[d.key]}
-                  busy={docBusyKey === d.key}
-                  disabled={!applicantId || readOnly}
-                  onPick={(file) => handleDocUpload(d.key, file)}
-                  onDelete={() => handleDocDelete(d.key)}
-                />
-              ))}
-            </ul>
-            {docError && <p className={`${noticeError} mt-2`}>{docError}</p>}
-          </div>
-
-          {/* 9) 동의 및 제출 */}
-          <div className={tab === "agree" ? "" : "hidden"}>
-            <p className="mb-2 text-xs text-ink-muted">
-              아래 {hasDisqualifications ? 4 : 3}개 항목은 모두 필수입니다. 각
-              항목의 전문을 확인한 뒤 체크해주세요.
-            </p>
-            <ul className="space-y-2">
-              {CONSENT_ITEMS.map((item) => (
-                <ConsentBox
-                  key={item.key}
-                  item={item}
-                  checked={consentChecks[item.key].checked}
-                  onChange={consentChecks[item.key].onChange}
-                  readOnly={readOnly}
-                />
-              ))}
-              {hasDisqualifications && (
-                <ConsentBox
-                  item={disqualificationItem}
-                  checked={agreedNoDisq}
-                  onChange={setAgreedNoDisq}
-                  readOnly={readOnly}
-                />
-              )}
-            </ul>
-
-            {/* 서명 — 직접 서명 / 이름 입력 자유 선택 */}
-            <div className="mt-3 rounded-lg border border-line bg-card p-3 shadow-sm">
-              <p className="text-sm font-semibold text-ink">서명 *</p>
-              <p className="mt-1 text-xs text-ink-muted">
-                위 동의 내용을 확인하였으며, 본인이 직접 서명합니다.
-              </p>
-
-              <div className="mt-2 inline-flex rounded-lg border border-line bg-surface p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setSignatureType("drawn")}
-                  disabled={readOnly}
-                  className={signatureModeCls(signatureType === "drawn")}
-                >
-                  직접 서명
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSignatureType("typed")}
-                  disabled={readOnly}
-                  className={signatureModeCls(signatureType === "typed")}
-                >
-                  이름 입력
-                </button>
+              {/* 증명사진 */}
+              <div className="flex items-center gap-4 rounded-[20px] bg-[#F9FAFB] p-4">
+                <div className="flex h-24 w-[72px] shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#E5E8EB] text-[#8B95A1]">
+                  {photoUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={photoUrl} alt="증명사진" className="h-full w-full object-cover" />
+                  ) : (
+                    <Icon name="user" size={32} />
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-col gap-2">
+                  <span className="text-[15px] font-bold">증명사진</span>
+                  {!readOnly ? (
+                    <div className="flex flex-wrap gap-2">
+                      <label
+                        className={`inline-flex h-10 cursor-pointer items-center rounded-xl bg-[#E8F1FF] px-3.5 text-sm font-bold text-[#1B64DA] ${
+                          photoBusy || !applicantId ? "pointer-events-none opacity-60" : ""
+                        }`}
+                      >
+                        {photoBusy ? "올리는 중…" : photoUrl ? "바꾸기" : "올리기"}
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="sr-only"
+                          disabled={photoBusy || !applicantId}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (f) handlePhotoUpload(f);
+                          }}
+                        />
+                      </label>
+                      {photoUrl && (
+                        <button
+                          type="button"
+                          onClick={handlePhotoDelete}
+                          disabled={photoBusy}
+                          className="inline-flex h-10 items-center rounded-xl bg-[#F2F4F6] px-3.5 text-sm font-medium text-[#4E5968] disabled:opacity-60"
+                        >
+                          지우기
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+                  <span className="text-xs text-[#6B7684]">
+                    {!applicantId && !readOnly ? "지원서를 준비하는 중이에요…" : "JPG · PNG · WEBP, 8MB 이하"}
+                  </span>
+                  {photoError && <span className="text-xs font-medium text-[#D22030]">{photoError}</span>}
+                </div>
               </div>
 
-              {signatureType === "drawn" ? (
-                // 손글씨 패드는 탭이 보일 때만 마운트해야 캔버스 폭이 0이
-                // 되지 않습니다(숨김 div 의 clientWidth=0 회피).
-                tab === "agree" ? (
-                  <SignatureField
-                    value={drawnSig}
-                    onChange={setDrawnSig}
-                    readOnly={readOnly}
-                  />
-                ) : null
-              ) : (
-                <input
-                  type="text"
-                  value={typedSig}
-                  onChange={(e) => setTypedSig(e.target.value)}
-                  readOnly={readOnly}
-                  placeholder="이름을 입력하세요"
-                  className={`${baseInputCls} mt-2`}
-                />
-              )}
-
-              <p
-                className={`mt-1.5 text-[11px] ${
-                  signatureValid ? "text-brand-green" : "text-ink-hint"
-                }`}
-              >
-                {signatureValid
-                  ? "✓ 서명 완료"
-                  : "서명 또는 이름을 입력해주세요"}
-              </p>
-            </div>
-
-            {/* 하단 안내(작게) */}
-            <div className="mt-3 space-y-0.5 text-[11px] leading-relaxed text-ink-hint">
-              <p>· 동의한 목적 외로 활용되지 않으며, 변경 시 사전 고지합니다.</p>
-              <p>
-                · 개인정보 열람·정정·삭제 문의: 동래구청소년센터
-                (051-988-0924)
-              </p>
-            </div>
-
-            {missingRequiredDocs.length > 0 && (
-              <p className={`${noticeWarning} mt-3`}>
-                필수 첨부서류가 누락되었습니다 —{" "}
-                {missingRequiredDocs.map((d) => d.label).join(", ")}
-              </p>
-            )}
-
-            {!readOnly && (
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={
-                  pending ||
-                  !agreedPrivacy ||
-                  !agreedCriminal ||
-                  !agreedTruth ||
-                  !noDisqOk ||
-                  !signatureValid ||
-                  missingRequiredDocs.length > 0
-                }
-                className={`${applyBtnPrimary} mt-4 w-full sm:w-auto sm:px-10`}
-              >
-                {pending ? "제출 중…" : editing ? "다시 제출" : "최종 제출"}
-              </button>
-            )}
-          </div>
-
-          {error && <p className={noticeError}>{error}</p>}
-          {ok && <p className={noticeSuccess}>{ok}</p>}
-
-          {/* 탭 네비게이션 + 임시저장 — 동의 탭에서는 제출 버튼이 별도. */}
-          {!readOnly && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-3">
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={goPrevTab}
-                  disabled={TAB_ORDER.indexOf(tab) === 0}
-                  className={btnSecondary}
-                >
-                  이전
-                </button>
-                <button
-                  type="button"
-                  onClick={goNextTab}
-                  disabled={TAB_ORDER.indexOf(tab) === TAB_ORDER.length - 1}
-                  className={btnSecondary}
-                >
-                  다음
-                </button>
-              </div>
-              <button
-                type="button"
-                onClick={handleSaveDraft}
-                disabled={pending}
-                className={applyBtnPrimary}
-              >
-                {pending ? "저장 중…" : "임시저장"}
-              </button>
+              <Field label="이름" required>
+                <input type="text" value={name} onChange={(e) => setName(e.target.value)} readOnly={readOnly} placeholder="홍길동" autoComplete="name" className={fieldCls} />
+              </Field>
+              <Field label="휴대폰 번호" required hint="서류 결과와 면접 안내를 문자로 보내드려요.">
+                <input type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} readOnly={readOnly} placeholder="010-0000-0000" autoComplete="tel" className={fieldCls} />
+              </Field>
+              <Field label="이메일" required hint="접수 확인 메일을 보내드려요.">
+                <input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} readOnly={readOnly} placeholder="example@email.com" autoComplete="email" className={fieldCls} />
+              </Field>
+              <Field label="생년월일" required>
+                <input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} readOnly={readOnly} className={fieldCls} />
+              </Field>
+              <fieldset>
+                <legend className={fieldLabelCls}>성별</legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["M", "남자"],
+                      ["F", "여자"],
+                    ] as const
+                  ).map(([v, l]) => (
+                    <button
+                      key={v}
+                      type="button"
+                      disabled={readOnly}
+                      aria-pressed={gender === v}
+                      onClick={() => setGender(gender === v ? "" : v)}
+                      className={`h-14 rounded-[14px] text-[17px] font-medium transition ${
+                        gender === v ? "bg-[#E8F1FF] font-bold text-[#1B64DA] ring-2 ring-[#1B64DA]" : "bg-[#F2F4F6] text-[#4E5968]"
+                      } disabled:cursor-default`}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+              <Field label="주소">
+                <input type="text" value={address} onChange={(e) => setAddress(e.target.value)} readOnly={readOnly} placeholder="부산광역시 동래구 …" autoComplete="street-address" className={fieldCls} />
+              </Field>
             </div>
           )}
+
+          {/* 2~6) 학력·자격·경력·수상·교육이수 — 인사기록카드와 같은 입력 부품(지원자 모양) */}
+          {tab === "education" && <EducationTab education={education} onChange={setEducation} readOnly={readOnly} />}
+          {tab === "license" && <LicenseTab licenses={licenses} onChange={setLicenses} readOnly={readOnly} />}
+          {tab === "career" && <CareerTab careers={careers} onChange={setCareers} readOnly={readOnly} />}
+          {tab === "award" && <AwardTab awards={awards} onChange={setAwards} readOnly={readOnly} />}
+          {tab === "training" && <TrainingTab trainings={trainings} onChange={setTrainings} readOnly={readOnly} />}
+
+          {/* 7) 자기소개서 */}
+          {tab === "statement" && (
+            <div className="flex flex-col gap-6">
+              <StatementField label="지원 동기와 입사 후 포부" value={motivation} onChange={setMotivation} readOnly={readOnly} />
+              <StatementField label="자기개발 계획" value={selfDev} onChange={setSelfDev} readOnly={readOnly} />
+              <StatementField label="직무 관련 경력과 활동 결과" value={careerSummary} onChange={setCareerSummary} readOnly={readOnly} />
+              <StatementField label="청소년관 · 직업관 · 삶의 철학" value={philosophy} onChange={setPhilosophy} readOnly={readOnly} />
+            </div>
+          )}
+
+          {/* 8) 첨부서류 */}
+          {tab === "documents" && (
+            <div className="flex flex-col gap-3">
+              <p className="rounded-[20px] bg-[#F9FAFB] px-5 py-4 text-sm leading-[1.6] text-[#4E5968]">
+                서류마다 <b className="text-[#191F28]">파일 1개</b>만 올릴 수 있어요. 여러 장이면 PDF 하나로 합치거나 한 장으로
+                찍어 올려 주세요. PDF · JPG · PNG · WEBP, 파일당 16MB까지.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {posting.required_documents.map((d) => (
+                  <DocumentRow
+                    key={d.key}
+                    doc={d}
+                    uploaded={!!docPaths[d.key]}
+                    busy={docBusyKey === d.key}
+                    disabled={!applicantId || readOnly}
+                    readOnly={readOnly}
+                    onPick={(file) => handleDocUpload(d.key, file)}
+                    onDelete={() => handleDocDelete(d.key)}
+                  />
+                ))}
+              </ul>
+              {docError && <p className="text-sm font-medium text-[#D22030]">{docError}</p>}
+            </div>
+          )}
+
+          {/* 9) 동의·제출 */}
+          {tab === "agree" && (
+            <div className="flex flex-col gap-5">
+              <p className="text-sm text-[#6B7684]">
+                아래 {hasDisqualifications ? 4 : 3}개 항목은 모두 필수예요. 내용을 펼쳐 확인한 뒤 체크해 주세요.
+              </p>
+              <ul className="flex flex-col gap-2">
+                {CONSENT_ITEMS.map((item) => (
+                  <ConsentBox
+                    key={item.key}
+                    item={item}
+                    checked={consentChecks[item.key].checked}
+                    onChange={consentChecks[item.key].onChange}
+                    readOnly={readOnly}
+                  />
+                ))}
+                {hasDisqualifications && (
+                  <ConsentBox item={disqualificationItem} checked={agreedNoDisq} onChange={setAgreedNoDisq} readOnly={readOnly} />
+                )}
+              </ul>
+
+              {/* 서명 — 직접 서명 / 이름 입력 */}
+              <div className="rounded-[20px] bg-[#F9FAFB] p-5">
+                <p className="text-base font-bold">서명</p>
+                <p className="mt-1 text-sm text-[#6B7684]">위 내용을 확인했고, 본인이 직접 서명해요.</p>
+                <div className="mt-3 grid grid-cols-2 gap-1 rounded-[14px] bg-[#F2F4F6] p-1">
+                  {(
+                    [
+                      ["drawn", "직접 서명"],
+                      ["typed", "이름 입력"],
+                    ] as const
+                  ).map(([v, l]) => (
+                    <button
+                      key={v}
+                      type="button"
+                      disabled={readOnly}
+                      aria-pressed={signatureType === v}
+                      onClick={() => setSignatureType(v)}
+                      className={`h-11 rounded-[10px] text-[15px] font-bold ${
+                        signatureType === v ? "bg-white text-[#191F28] shadow-sm" : "text-[#6B7684]"
+                      }`}
+                    >
+                      {l}
+                    </button>
+                  ))}
+                </div>
+                {signatureType === "drawn" ? (
+                  <SignatureField value={drawnSig} onChange={setDrawnSig} readOnly={readOnly} />
+                ) : (
+                  <input
+                    type="text"
+                    value={typedSig}
+                    onChange={(e) => setTypedSig(e.target.value)}
+                    readOnly={readOnly}
+                    placeholder="이름을 입력하세요"
+                    aria-label="서명할 이름"
+                    className={`${fieldCls} mt-3`}
+                  />
+                )}
+                <p className={`mt-2 flex items-center gap-1 text-[13px] ${signatureValid ? "text-[#12A150]" : "text-[#6B7684]"}`}>
+                  {signatureValid && <Icon name="check" size={14} strokeWidth={2.5} />}
+                  {signatureValid ? "서명했어요" : "서명하거나 이름을 입력해 주세요"}
+                </p>
+              </div>
+
+              {missingRequiredDocs.length > 0 && (
+                <p className="rounded-[20px] bg-[#FFF2F2] px-5 py-4 text-sm font-medium text-[#D22030]">
+                  필수 서류를 아직 올리지 않았어요 — {missingRequiredDocs.map((d) => d.label).join(", ")}
+                </p>
+              )}
+
+              <div className="text-xs leading-[1.7] text-[#8B95A1]">
+                <p>동의한 목적 외에는 쓰지 않으며, 바뀌면 미리 알려 드려요.</p>
+                <p>개인정보 열람·정정·삭제 문의: 동래구청소년센터 051-988-0924</p>
+              </div>
+
+              {!readOnly && (
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  disabled={pending}
+                  className="self-center text-sm font-medium text-[#6B7684] underline underline-offset-4 disabled:opacity-60"
+                >
+                  {pending ? "저장 중…" : "임시저장"}
+                </button>
+              )}
+            </div>
+          )}
+
+          {error && (
+            <p className="rounded-[20px] bg-[#FFF2F2] px-5 py-4 text-sm font-medium text-[#D22030]" role="alert">
+              {error}
+            </p>
+          )}
+          {ok && <p className="rounded-[20px] bg-[#E7F7EE] px-5 py-4 text-sm font-medium text-[#12A150]">{ok}</p>}
         </div>
-      </section>
-    </div>
+
+        <BottomBar>
+          <button type="button" onClick={goPrevTab} disabled={stepIndex === 0} className={`${btnSub} shrink-0`}>
+            이전
+          </button>
+          {!isLast ? (
+            <button type="button" onClick={goNextTab} className={`${btnMain} flex-1`}>
+              다음
+            </button>
+          ) : readOnly ? (
+            <Link href={myHref} className={`${btnMain} flex-1`}>
+              내 지원서로
+            </Link>
+          ) : (
+            <button type="button" onClick={handleSubmit} disabled={submitDisabled} className={`${btnMain} flex-1`}>
+              {pending ? "제출하는 중…" : editing ? "다시 제출하기" : "제출하기"}
+            </button>
+          )}
+        </BottomBar>
+      </Screen>
+    </ProfileFormSkin.Provider>
   );
 }
 
 // =====================================================================
-// 자기소개서 한 문항
+// 한 칸(라벨 + 입력 + 도움말)
+// =====================================================================
+function Field({
+  label,
+  required = false,
+  hint,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <label className="block">
+      <span className={fieldLabelCls}>
+        {label}
+        {required && <span className="ml-0.5 text-[#1B64DA]">*</span>}
+      </span>
+      {children}
+      {hint && <span className="mt-2 block text-[13px] text-[#6B7684]">{hint}</span>}
+    </label>
+  );
+}
+
+// =====================================================================
+// 자기소개서 한 문항 — 내용 길이에 맞춰 늘어나는 칸.
 // =====================================================================
 function StatementField({
   label,
@@ -1357,26 +1154,22 @@ function StatementField({
   const count = len(value);
   const over = count > STATEMENT_MAX;
   return (
-    <div className="mb-4">
-      <div className="flex items-end justify-between">
-        <label className={labelCls}>{label}</label>
-        <span
-          className={`text-[11px] ${
-            over ? "text-stamp" : "text-ink-hint"
-          }`}
-        >
+    <label className="block">
+      <span className="mb-2 flex items-end justify-between">
+        <span className="text-[15px] font-bold text-[#191F28]">{label}</span>
+        <span className={`text-xs ${over ? "text-[#D22030]" : "text-[#8B95A1]"}`}>
           {count} / {STATEMENT_MAX}
         </span>
-      </div>
-      <textarea
+      </span>
+      <AutoGrowTextarea
         value={value}
         onChange={(e) => onChange(e.target.value)}
         readOnly={readOnly}
-        rows={6}
+        minRows={6}
         maxLength={STATEMENT_MAX}
-        className={`${baseInputCls} resize-y`}
+        className="block w-full rounded-[14px] border-2 border-transparent bg-[#F2F4F6] px-4 py-3.5 text-base leading-[1.6] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white read-only:focus:border-transparent read-only:focus:bg-[#F2F4F6]"
       />
-    </div>
+    </label>
   );
 }
 
@@ -1388,6 +1181,7 @@ function DocumentRow({
   uploaded,
   busy,
   disabled,
+  readOnly,
   onPick,
   onDelete,
 }: {
@@ -1395,39 +1189,36 @@ function DocumentRow({
   uploaded: boolean;
   busy: boolean;
   disabled: boolean;
+  readOnly: boolean;
   onPick: (file: File) => void;
   onDelete: () => void;
 }) {
   return (
-    <li className="rounded-lg border border-line bg-card p-3 shadow-sm">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5">
-            <span className="text-sm font-semibold text-ink">{doc.label}</span>
-            {doc.required ? (
-              <span className="rounded-full bg-stamp-soft px-1.5 py-0.5 text-[10px] font-semibold text-stamp">
-                필수
-              </span>
-            ) : (
-              <span className="rounded-full bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
-                선택
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 text-[11px] text-ink-hint">
-            {uploaded ? "업로드됨" : "파일을 선택해주세요"}
-          </p>
-          <p className="mt-0.5 text-[11px] text-ink-hint">
-            여러 장이면 1개 파일로 합쳐 첨부
-          </p>
-        </div>
+    <li className="flex items-center justify-between gap-3 rounded-[20px] bg-[#F9FAFB] px-5 py-4">
+      <div className="min-w-0">
+        <p className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold">
+          {doc.label}
+          <span
+            className={`rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+              doc.required ? "bg-[#E8F1FF] text-[#1B64DA]" : "bg-[#F2F4F6] text-[#6B7684]"
+            }`}
+          >
+            {doc.required ? "필수" : "선택"}
+          </span>
+        </p>
+        <p className={`mt-1 flex items-center gap-1 text-[13px] ${uploaded ? "text-[#12A150]" : "text-[#6B7684]"}`}>
+          {uploaded && <Icon name="check" size={14} strokeWidth={2.5} />}
+          {uploaded ? "올렸어요" : "아직 안 올렸어요"}
+        </p>
+      </div>
+      {!readOnly && (
         <div className="flex shrink-0 items-center gap-1.5">
           <label
-            className={`cursor-pointer rounded-lg border border-brand-blue bg-card px-3 py-1.5 text-xs font-semibold text-brand-blue hover:bg-brand-blue-soft ${
+            className={`inline-flex h-10 cursor-pointer items-center gap-1 rounded-xl bg-[#E8F1FF] px-3.5 text-sm font-bold text-[#1B64DA] ${
               disabled || busy ? "pointer-events-none opacity-60" : ""
             }`}
           >
-            {busy ? "업로드 중…" : uploaded ? "교체" : "업로드"}
+            {busy ? "올리는 중…" : uploaded ? "바꾸기" : "올리기"}
             <input
               type="file"
               accept="application/pdf,image/jpeg,image/png,image/webp"
@@ -1445,45 +1236,20 @@ function DocumentRow({
               type="button"
               onClick={onDelete}
               disabled={disabled || busy}
-              className="rounded-lg border border-stamp bg-card px-2.5 py-1.5 text-xs font-medium text-stamp hover:bg-stamp-soft disabled:opacity-60"
+              aria-label={`${doc.label} 지우기`}
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-[#F2F4F6] text-[#6B7684] disabled:opacity-60"
             >
-              삭제
+              <Icon name="x" size={18} />
             </button>
           )}
         </div>
-      </div>
+      )}
     </li>
   );
 }
 
 // =====================================================================
-// 진행바 — 로고 색상 중 가장 선명한 그린으로 채웁니다.
-// =====================================================================
-function ProgressBar({ current, total }: { current: number; total: number }) {
-  const safeTotal = total > 0 ? total : 1;
-  const pct = Math.max(0, Math.min(100, ((current + 1) / safeTotal) * 100));
-  return (
-    <div className="mt-3">
-      <div className="relative h-2.5 w-full overflow-hidden rounded-full bg-line">
-        <div
-          className="h-full rounded-full bg-brand-green shadow-[0_0_8px_rgba(95,173,67,0.5)] transition-[width] duration-300 ease-out"
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-muted">
-        <span>
-          단계 {current + 1} / {safeTotal}
-        </span>
-        <span className="font-semibold text-brand-green">
-          {Math.round(pct)}%
-        </span>
-      </div>
-    </div>
-  );
-}
-
-// =====================================================================
-// 동의 박스 — 체크박스 + "전문 펼쳐보기" 토글. 전부 필수.
+// 동의 한 항목 — 체크 + 내용 펼치기. 전부 필수.
 // =====================================================================
 function ConsentBox({
   item,
@@ -1499,37 +1265,33 @@ function ConsentBox({
   const [open, setOpen] = useState(false);
   const checkboxId = `consent-${item.key}`;
   return (
-    <li className="rounded-lg border border-line bg-card shadow-sm">
-      <div className="flex items-start gap-2 p-3">
+    <li className="rounded-[20px] bg-[#F9FAFB]">
+      <div className="flex items-start gap-3 px-5 py-4">
         <input
           id={checkboxId}
           type="checkbox"
           checked={checked}
           onChange={(e) => onChange(e.target.checked)}
           disabled={readOnly}
-          className="mt-0.5 h-4 w-4 rounded border-line text-brand-blue focus:ring-brand-blue"
+          className="mt-0.5 h-6 w-6 shrink-0 cursor-pointer rounded-md accent-[#1B64DA]"
         />
         <div className="min-w-0 flex-1">
-          <label
-            htmlFor={checkboxId}
-            className="block cursor-pointer text-sm font-semibold text-ink"
-          >
+          <label htmlFor={checkboxId} className="block cursor-pointer text-[15px] font-bold leading-[1.5] text-[#191F28]">
             {item.title}
           </label>
           <button
             type="button"
             onClick={() => setOpen((o) => !o)}
-            className="mt-1 text-xs font-medium text-brand-blue hover:underline"
+            aria-expanded={open}
+            className="mt-1 inline-flex items-center gap-0.5 text-[13px] font-medium text-[#1B64DA]"
           >
-            {open ? "전문 접기 ▲" : "전문 펼쳐보기 ▼"}
+            {open ? "내용 접기" : "내용 보기"}
+            <Icon name="chevronDown" size={14} className={open ? "rotate-180" : ""} />
           </button>
           {open && (
-            <ul className="mt-2 space-y-1.5 border-t border-line pt-2">
+            <ul className="mt-2 flex flex-col gap-1.5">
               {item.bullets.map((b, i) => (
-                <li
-                  key={i}
-                  className="text-xs leading-relaxed text-ink-muted"
-                >
+                <li key={i} className="text-[13px] leading-[1.6] text-[#4E5968]">
                   · {b}
                 </li>
               ))}
@@ -1539,15 +1301,6 @@ function ConsentBox({
       </div>
     </li>
   );
-}
-
-// 서명 방식 토글 버튼 스타일.
-function signatureModeCls(active: boolean): string {
-  const base =
-    "rounded-md px-3 py-1.5 text-xs font-semibold transition disabled:opacity-60";
-  return active
-    ? `${base} bg-brand-blue text-white shadow-sm`
-    : `${base} text-ink-muted hover:text-brand-blue`;
 }
 
 // =====================================================================
@@ -1568,33 +1321,25 @@ function SignatureField({
   if (readOnly) {
     return value ? (
       // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={value}
-        alt="서명"
-        className="mt-2 h-[120px] w-full rounded-xl border-2 border-line bg-white object-contain"
-      />
+      <img src={value} alt="서명" className="mt-3 h-[120px] w-full rounded-[14px] bg-white object-contain" />
     ) : (
-      <p className="mt-2 text-xs text-ink-hint">서명 없음</p>
+      <p className="mt-3 text-sm text-[#8B95A1]">서명 없음</p>
     );
   }
 
   // 저장된 서명이 있고 다시 그리기 전이면 미리보기 + 재서명 버튼.
   if (value && !redraw) {
     return (
-      <div className="mt-2">
+      <div className="mt-3">
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={value}
-          alt="서명"
-          className="h-[120px] w-full rounded-xl border-2 border-line bg-white object-contain"
-        />
+        <img src={value} alt="서명" className="h-[120px] w-full rounded-[14px] bg-white object-contain" />
         <button
           type="button"
           onClick={() => {
             setRedraw(true);
             onChange(null);
           }}
-          className="mt-1.5 rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-semibold text-ink-muted hover:bg-surface"
+          className="mt-2 inline-flex h-10 items-center rounded-xl bg-[#F2F4F6] px-3.5 text-sm font-medium text-[#4E5968]"
         >
           다시 서명
         </button>
@@ -1602,5 +1347,9 @@ function SignatureField({
     );
   }
 
-  return <SignaturePad value={value} onChange={onChange} />;
+  return (
+    <div className="mt-3">
+      <SignaturePad value={value} onChange={onChange} />
+    </div>
+  );
 }

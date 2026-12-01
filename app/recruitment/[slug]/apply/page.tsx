@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   getApplyPosting,
@@ -5,31 +6,22 @@ import {
   getApplicationDraft,
 } from "./actions";
 import ApplyForm from "./ApplyForm";
-import { RecruitmentHeader } from "@/app/recruitment/[slug]/PublicUi";
-import {
-  noticeWarning,
-  splitRecruitmentFields,
-  fieldBadgeCls,
-} from "@/lib/ui";
 import { recruitmentTiming } from "@/lib/recruitmentStatus";
+import { kstDeadlineLong, kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
+import { KakaoGate, MessageScreen, btnMain } from "../ApplicantUi";
 
 // 임시저장 후 페이지 재방문 시 최신 상태가 반영되도록 동적 렌더.
 export const dynamic = "force-dynamic";
 
-function fmtKST(iso: string): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "-";
-  return d.toLocaleString("ko-KR", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
+// =====================================================================
+// 지원서 작성·보기 — /recruitment/[slug]/apply (2026-12 리디자인)
+//   · 접수 전: 안내 화면.
+//   · 카카오 로그인 전: 본인 확인 화면(마감 후면 '내 지원서 보기'로 돌아옴).
+//   · 접수 중: 한 화면에 한 단계(ApplyForm). 제출한 뒤면 읽기 전용으로 보기,
+//     [수정해서 다시 내기]를 눌렀으면 수정 중 내용.
+//   · 마감 후: 제출한 지원서는 읽기 전용, 아니면 마감 안내.
+//   공개(published) 공고만 — 비공개·마감 처리·보관이면 404.
+// =====================================================================
 export default async function RecruitmentApplyPage({
   params,
 }: {
@@ -37,149 +29,85 @@ export default async function RecruitmentApplyPage({
 }) {
   const { slug } = await params;
   const posting = await getApplyPosting(slug);
-  // published 가 아니거나 존재하지 않는 공고는 404.
   if (!posting) notFound();
 
   // 서버 컴포넌트(force-dynamic)는 요청마다 1회 렌더되므로 Date.now() 가 안전.
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
-  const timing = recruitmentTiming(
-    posting.application_start,
-    posting.application_end,
-    now
-  );
-  const upcoming = timing === "upcoming";
-  const closed = timing === "closed";
-  const endTime = new Date(posting.application_end).getTime();
-  // D-Day — KST 달력일 기준. 접수중일 때만 노출.
-  const kstDay = (ms: number) => Math.floor((ms + 9 * 3600 * 1000) / 86400000);
-  const daysLeft = kstDay(endTime) - kstDay(now);
-  const ddayLabel =
-    timing !== "open" ? null : daysLeft <= 0 ? "오늘 마감" : `D-${daysLeft}`;
+  const timing = recruitmentTiming(posting.application_start, posting.application_end, now);
+  const postingHref = `/recruitment/${slug}`;
 
-  // 접수 시작 전이면 본인 인증/지원서 조회 없이 안내만 노출.
-  const session = upcoming ? null : await getKakaoSession();
-  // 로그인 된 경우에만 기존 지원서를 미리 불러옵니다.
-  //   * getApplicationDraft 는 접수 기간 제한이 없으므로(조회 전용) 마감 후에도
-  //     본인 지원서를 그대로 읽어옵니다. 마감 후에는 수정 중 내용(editApplicant)이
-  //     있어도 쓰지 않고 마지막 제출본(applicant)만 보여 줍니다.
-  const draft = session ? await getApplicationDraft(slug) : null;
+  if (timing === "upcoming") {
+    return (
+      <MessageScreen
+        backHref={postingHref}
+        title={"아직 접수 기간이\n아니에요"}
+        lead={`${kstDeadlineLong(posting.application_start)}부터 지원할 수 있어요.`}
+      />
+    );
+  }
 
-  // 제출 완료(= draft 아님) 여부. 마감 후 열람 허용 대상은 이 경우뿐입니다.
-  //   * 임시저장만 하고 제출하지 않은 건은 열람시키지 않습니다(접수 안 된 상태라
-  //     "접수됐다"는 오해를 줄 수 있음).
-  const submitted =
-    !!draft?.application && draft.application.status !== "draft";
+  const session = await getKakaoSession();
+  if (!session) {
+    return timing === "closed" ? (
+      <KakaoGate
+        slug={slug}
+        next="my"
+        deadline={kstSlashDateTime(posting.application_end)}
+        backHref={postingHref}
+        title={"내 지원서를 보려면\n본인 확인이 필요해요"}
+        lead="접수는 마감되었어요. 지원할 때 쓴 카카오 계정으로 로그인하면 낸 지원서를 다시 볼 수 있어요."
+      />
+    ) : (
+      <KakaoGate
+        slug={slug}
+        next="apply"
+        deadline={kstSlashDateTime(posting.application_end)}
+        backHref={postingHref}
+      />
+    );
+  }
 
-  return (
-    <main className="mx-auto w-full max-w-4xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 lg:py-10">
-      <RecruitmentHeader title={posting.title} backHref={`/recruitment/${slug}`}>
-        {splitRecruitmentFields(posting.field).map((f, i) => (
-          <span key={`${f}-${i}`} className={fieldBadgeCls(i)}>
-            {f}
-          </span>
-        ))}
-        <span className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium text-white/90">
-          마감 {fmtKST(posting.application_end)}
-        </span>
-        {ddayLabel && (
-          <span className="rounded-full bg-stamp px-2.5 py-0.5 text-xs font-bold text-white shadow-sm">
-            {ddayLabel}
-          </span>
-        )}
-      </RecruitmentHeader>
+  // 로그인 된 경우 기존 지원서(없으면 빈 폼). 조회 전용이라 기간 제한 없음.
+  const draft = await getApplicationDraft(slug);
+  const submitted = !!draft?.application && draft.application.status !== "draft";
 
-      {upcoming ? (
-        <section className="rounded-xl border border-line border-l-4 border-l-brand-blue bg-card p-5 shadow-sm">
-          <p className="text-base font-bold text-ink">
-            아직 접수 기간이 아닙니다.
-          </p>
-          <p className="mt-2 text-xs text-ink-muted sm:text-sm">
-            {fmtKST(posting.application_start)} 접수 시작 예정입니다. 접수 시작
-            후에 지원서를 작성할 수 있습니다.
-          </p>
-        </section>
-      ) : closed && submitted ? (
-        // 마감 후 본인 열람 — 제출 완료된 지원서를 읽기전용으로 보여줍니다.
-        //   * 공고가 종결(status ≠ published)되면 위 getApplyPosting 이 null 을
-        //     반환해 이미 notFound() 로 빠지므로, 여기까지 오지 않습니다.
-        <ApplyForm
-          posting={posting}
-          initialApplicant={draft?.applicant ?? null}
-          initialApplication={draft?.application ?? null}
-          kakaoNickname={session?.nickname ?? ""}
-          viewOnly
+  if (timing === "closed") {
+    if (!submitted) {
+      return (
+        <MessageScreen
+          backHref={postingHref}
+          tone="gray"
+          title="접수가 마감됐어요"
+          lead="마감 시각이 지나 새 지원서를 내거나 쓰던 지원서를 제출할 수 없어요."
+          actions={
+            <Link href={postingHref} className={`${btnMain} flex-1`}>
+              공고로 돌아가기
+            </Link>
+          }
         />
-      ) : closed ? (
-        <section className="rounded-xl border border-line border-l-4 border-l-stamp bg-card p-5 shadow-sm">
-          <p className={noticeWarning}>접수가 마감되었습니다.</p>
-          <p className="mt-3 text-xs text-ink-muted sm:text-sm">
-            마감 시각 이후에는 새 지원서를 접수할 수 없습니다. 이미 임시저장된
-            지원서가 있더라도 제출은 불가합니다.
-          </p>
-          {!session && (
-            <div className="mt-5 border-t border-line pt-5">
-              <p className="text-sm font-bold text-ink">
-                이미 지원하셨나요?
-              </p>
-              <p className="mt-1.5 text-xs text-ink-muted sm:text-sm">
-                지원 당시 사용한 카카오 계정으로 로그인하면 제출하신 지원서와
-                접수번호를 다시 확인할 수 있습니다.
-              </p>
-              <KakaoLoginButton slug={slug} className="mt-4" />
-            </div>
-          )}
-        </section>
-      ) : !session ? (
-        <KakaoLoginGate slug={slug} />
-      ) : (
-        <ApplyForm
-          posting={posting}
-          // 제출 후 수정 중이면 수정 내용을, 아니면 이 공고 지원서(작성 중·제출본)를 보여 줍니다.
-          initialApplicant={draft?.editApplicant ?? draft?.applicant ?? null}
-          initialApplication={draft?.application ?? null}
-          kakaoNickname={session.nickname}
-          hasPrevious={draft?.hasPrevious ?? false}
-        />
-      )}
-    </main>
-  );
-}
+      );
+    }
+    // 마감 후 본인 열람 — 마지막 제출본(수정 중 내용은 쓰지 않음)을 읽기 전용으로.
+    return (
+      <ApplyForm
+        posting={posting}
+        initialApplicant={draft?.applicant ?? null}
+        initialApplication={draft?.application ?? null}
+        kakaoNickname={session.nickname}
+        viewOnly
+      />
+    );
+  }
 
-// =====================================================================
-// 카카오 로그인 게이트 — 비로그인 상태에서 노출되는 안내 + 시작 버튼
-// =====================================================================
-function KakaoLoginGate({ slug }: { slug: string }) {
   return (
-    <section className="rounded-xl border border-line border-l-4 border-l-brand-blue bg-card p-5 shadow-sm sm:p-6">
-      <h2 className="text-base font-bold text-ink sm:text-lg">
-        지원하려면 본인 확인이 필요합니다
-      </h2>
-      <p className="mt-2 text-xs text-ink-muted sm:text-sm">
-        카카오 계정으로 본인을 인증하면 지원서 작성을 시작할 수 있습니다.
-        작성하신 내용은 카카오 계정에 연결되어 임시저장 · 이어 작성이 가능합니다.
-      </p>
-      <KakaoLoginButton slug={slug} className="mt-5" />
-    </section>
-  );
-}
-
-// 카카오 로그인 버튼 — 접수 중 게이트와 마감 후 열람 안내가 공유합니다.
-function KakaoLoginButton({
-  slug,
-  className = "",
-}: {
-  slug: string;
-  className?: string;
-}) {
-  const href = `/api/auth/kakao?slug=${encodeURIComponent(slug)}`;
-  return (
-    <a
-      href={href}
-      className={`inline-flex h-[44px] items-center justify-center gap-2 rounded-lg bg-[#FEE500] px-5 text-sm font-semibold text-[#191919] shadow-sm transition hover:brightness-95 ${className}`}
-    >
-      <span aria-hidden="true" className="text-base">💬</span>
-      카카오로 시작하기
-    </a>
+    <ApplyForm
+      posting={posting}
+      // 제출 후 수정 중이면 수정 내용을, 아니면 이 공고 지원서(작성 중·제출본)를 보여 줍니다.
+      initialApplicant={draft?.editApplicant ?? draft?.applicant ?? null}
+      initialApplication={draft?.application ?? null}
+      kakaoNickname={session.nickname}
+      hasPrevious={draft?.hasPrevious ?? false}
+    />
   );
 }

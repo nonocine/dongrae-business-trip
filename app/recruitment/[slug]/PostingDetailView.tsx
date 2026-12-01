@@ -1,0 +1,225 @@
+import Link from "next/link";
+import type { RecruitmentPosting } from "./actions";
+import { splitRecruitmentFields } from "@/lib/ui";
+import {
+  heroTitle,
+  kstDateTimeDow,
+  kstDeadlineLong,
+} from "@/lib/recruitmentPublicFormat";
+import { recruitmentPostingUrl } from "@/lib/siteUrl";
+import {
+  Badge,
+  BottomBar,
+  Card,
+  Icon,
+  InfoRow,
+  Screen,
+  TopBar,
+  btnMain,
+  btnSub,
+} from "./ApplicantUi";
+import ShareButton from "./ShareButton";
+
+// =====================================================================
+// 공고 상세(/recruitment/[slug]) 화면 — 2026-12 리디자인. 순수 표시(데이터는 page.tsx).
+//   위: 작은 상단바(뒤로·센터명·공유) → 배지(마감까지 n일 / n명 채용) → 큰 제목
+//   → 핵심 조건 카드 → 채용 일정 타임라인 → 상세 내용(접히는 목록) → 아래 고정 버튼.
+// =====================================================================
+
+export type MyApplicationState = "draft" | "submitted" | "editing";
+
+export default function PostingDetailView({
+  posting,
+  timing,
+  daysLeft,
+  mine,
+}: {
+  posting: RecruitmentPosting;
+  timing: "upcoming" | "open" | "closed";
+  daysLeft: number;
+  mine: { state: MyApplicationState } | null;
+}) {
+  const fields = splitRecruitmentFields(posting.field);
+  const hero = heroTitle(posting.title, fields[0] ?? null);
+  const deadlineBadge =
+    timing === "upcoming"
+      ? { tone: "gray" as const, text: "접수 예정" }
+      : timing === "closed"
+        ? { tone: "gray" as const, text: "접수 마감" }
+        : daysLeft <= 0
+          ? { tone: "red" as const, text: "오늘 마감" }
+          : { tone: "blue" as const, text: `마감까지 ${daysLeft}일` };
+
+  const conditions = [
+    { label: "접수 마감", value: kstDeadlineLong(posting.application_end), strong: true },
+    { label: "근무 기간", value: posting.work_contract_period },
+    { label: "근무 시간", value: posting.work_hours },
+    { label: "근무지", value: posting.work_location },
+  ].filter((c) => (c.value ?? "").trim());
+
+  const schedule = [
+    { label: "서류 접수", value: `~ ${kstDateTimeDow(posting.application_end)}` },
+    { label: "면접 대상자 발표", value: posting.interview_candidate_announce_date },
+    {
+      label: "면접",
+      value: [posting.interview_datetime, posting.interview_location]
+        .map((v) => (v ?? "").trim())
+        .filter(Boolean)
+        .join(" · "),
+    },
+    { label: "최종 발표", value: posting.final_result_announce_date },
+  ].filter((s) => (s.value ?? "").trim());
+
+  // 상세 내용 — 값 있는 것만. 자격요건·지원 불가는 펼친 채로.
+  const sections: { key: string; title: string; body: string | null; open?: boolean; danger?: boolean }[] = [
+    { key: "qual", title: "자격요건", body: posting.qualifications, open: true },
+    { key: "disq", title: "지원 불가", body: posting.disqualifications, open: true, danger: true },
+    { key: "pref", title: "우대사항", body: posting.preferred },
+    { key: "salary", title: "임금", body: posting.salary_info },
+    { key: "duties", title: "주요업무", body: posting.work_duties },
+    {
+      key: "docs",
+      title: "제출서류",
+      body: posting.required_documents.length
+        ? posting.required_documents.map((d) => `${d.label}${d.required ? " (필수)" : " (선택)"}`).join("\n")
+        : null,
+    },
+    { key: "process", title: "채용절차", body: posting.process_info },
+    { key: "screening", title: "서류전형 심사항목", body: posting.screening_criteria },
+    { key: "interview", title: "면접전형 심사항목", body: posting.interview_criteria },
+    { key: "notice", title: "유의사항", body: posting.notice },
+  ].filter((s) => (s.body ?? "").trim());
+
+  const applyHref = `/recruitment/${posting.slug}/apply`;
+  const myHref = `/recruitment/${posting.slug}/my`;
+
+  return (
+    <Screen>
+      <TopBar
+        backHref="/recruitment"
+        backLabel="공고 목록"
+        center="동래구청소년센터"
+        right={<ShareButton url={recruitmentPostingUrl(posting.slug)} title={posting.title} />}
+      />
+
+      <div className="flex flex-col gap-7 px-6 pt-2">
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-1.5">
+            <Badge tone={deadlineBadge.tone}>{deadlineBadge.text}</Badge>
+            <Badge>{posting.recruit_count}명 채용</Badge>
+            {mine && (
+              <Badge tone={mine.state === "submitted" ? "green" : mine.state === "editing" ? "orange" : "gray"}>
+                내 지원서 · {mine.state === "submitted" ? "제출 완료" : mine.state === "editing" ? "수정 중" : "작성 중"}
+              </Badge>
+            )}
+          </div>
+          <h1 className="break-keep text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px]">{hero.big}</h1>
+          {hero.sub && <p className="break-keep text-[15px] leading-[1.6] text-[#4E5968]">{hero.sub}</p>}
+          {!hero.sub && fields.length > 0 && (
+            <p className="text-[15px] leading-[1.6] text-[#4E5968]">{fields.join(" · ")}</p>
+          )}
+        </div>
+
+        <Card className="flex flex-col gap-4">
+          {conditions.map((c) => (
+            <InfoRow key={c.label} label={c.label} strong={c.strong}>
+              {c.value}
+            </InfoRow>
+          ))}
+        </Card>
+
+        {schedule.length > 0 && (
+          <section className="flex flex-col gap-3.5" aria-labelledby="schedule-h">
+            <h2 id="schedule-h" className="text-[19px] font-bold">
+              채용 일정
+            </h2>
+            <ol className="flex flex-col">
+              {schedule.map((s, i) => {
+                const current = i === 0 && timing === "open";
+                const last = i === schedule.length - 1;
+                return (
+                  <li key={s.label} className="flex items-start gap-3.5">
+                    <span className="flex flex-col items-center" aria-hidden="true">
+                      <span
+                        className={`mt-1.5 h-2.5 w-2.5 rounded-full ${current ? "bg-[#1B64DA]" : "bg-[#D1D6DB]"}`}
+                      />
+                      {!last && <span className="h-[34px] w-0.5 bg-[#E5E8EB]" />}
+                    </span>
+                    <span className="flex min-w-0 flex-col gap-0.5 pb-1">
+                      <span className={`text-[15px] ${current ? "font-bold" : "font-medium"}`}>{s.label}</span>
+                      <span className="break-keep text-[13px] text-[#6B7684]">{s.value}</span>
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+        )}
+
+        {sections.length > 0 && (
+          <section className="flex flex-col gap-2" aria-labelledby="detail-h">
+            <h2 id="detail-h" className="mb-1.5 text-[19px] font-bold">
+              자세한 내용
+            </h2>
+            {sections.map((s) => (
+              <details
+                key={s.key}
+                open={s.open}
+                className={`group rounded-[20px] ${s.danger ? "bg-[#FFF2F2]" : "bg-[#F9FAFB]"}`}
+              >
+                <summary
+                  className={`flex min-h-14 cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 text-base font-bold [&::-webkit-details-marker]:hidden ${
+                    s.danger ? "text-[#D22030]" : ""
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {s.danger && <Icon name="alert" size={18} />}
+                    {s.title}
+                  </span>
+                  <Icon name="chevronDown" size={20} className="shrink-0 text-[#8B95A1] transition group-open:rotate-180" />
+                </summary>
+                <div className="px-5 pb-5">
+                  {s.danger && (
+                    <p className="mb-2 text-sm text-[#D22030]">
+                      아래에 해당하면 지원할 수 없어요. 확인되면 합격·임용이 취소될 수 있어요.
+                    </p>
+                  )}
+                  <p className="whitespace-pre-wrap break-keep text-[15px] leading-[1.6] text-[#333D4B]">{s.body}</p>
+                </div>
+              </details>
+            ))}
+          </section>
+        )}
+
+        {timing === "upcoming" && (
+          <p className="text-[15px] text-[#4E5968]">
+            {kstDeadlineLong(posting.application_start)}부터 지원할 수 있어요.
+          </p>
+        )}
+      </div>
+
+      <BottomBar>
+        {timing === "closed" ? (
+          <Link href={myHref} className={`${btnMain} flex-1`}>
+            내 지원서
+          </Link>
+        ) : (
+          <>
+            <Link href={myHref} className={`${btnSub} shrink-0`}>
+              내 지원서
+            </Link>
+            {timing === "open" ? (
+              <Link href={applyHref} className={`${btnMain} flex-1`}>
+                지원하기
+              </Link>
+            ) : (
+              <button type="button" disabled className={`${btnMain} flex-1`}>
+                접수 예정
+              </button>
+            )}
+          </>
+        )}
+      </BottomBar>
+    </Screen>
+  );
+}
