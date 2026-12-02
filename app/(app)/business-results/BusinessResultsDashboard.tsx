@@ -39,6 +39,7 @@ import ProgramResultForm, { type CarryOver } from "./ProgramResultForm";
 import { fmtKstDateTime } from "@/lib/datetime";
 import Tabs, { type TabItem } from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
+import Pager, { useUrlPageSlice } from "@/app/components/Pager";
 
 type Tab =
   | "overview"
@@ -289,6 +290,11 @@ export default function BusinessResultsDashboard({
     [aggregatedResults],
   );
   // 수정 중인 실적의 세부 행 프리필.
+  // 목록 페이지 넘김(2026-12) — 실적 현황·보고서 집계에 기간 전체가 필요해 서버가 한 번에
+  //   내려보내므로, 목록 표시만 ?page·?size 로 나눕니다. 탭(?tab·?sub)·기간을 바꾸면 1페이지.
+  const resultsPage = useUrlPageSlice(data.results);
+  const promoPage = useUrlPageSlice(data.promotions);
+
   const editingDetails = useMemo(
     () =>
       editing ? data.details.filter((d) => d.result_id === editing.id) : [],
@@ -347,6 +353,7 @@ export default function BusinessResultsDashboard({
     q.set("year", String(nextYear));
     q.set("period", nextPeriod);
     q.set("month", String(nextMonth));
+    q.delete("page"); // 기간이 바뀌면 다른 목록 — 1페이지로.
     router.push(`/business-results?${q.toString()}`);
   }
   // 관리자이거나 본인이 작성한 건만 수정할 수 있습니다.
@@ -1108,7 +1115,7 @@ export default function BusinessResultsDashboard({
               </p>
             )}
             <div className="mt-3 space-y-2">
-              {data.results.map((r) => (
+              {resultsPage.rows.map((r) => (
                 <div
                   key={r.id}
                   className="rounded-lg border border-line p-3 text-sm"
@@ -1191,6 +1198,7 @@ export default function BusinessResultsDashboard({
                 </div>
               ))}
             </div>
+            <Pager total={resultsPage.total} page={resultsPage.page} size={resultsPage.size} ariaLabel="청소년 활동 실적 목록 페이지" />
           </section>
         </div>
       )}
@@ -1441,7 +1449,7 @@ export default function BusinessResultsDashboard({
             </button>
           </form>
           <div className="mt-6 space-y-2">
-            {data.promotions.map((r) => (
+            {promoPage.rows.map((r) => (
               <div
                 key={r.id}
                 className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-line p-3 text-sm"
@@ -1485,6 +1493,7 @@ export default function BusinessResultsDashboard({
               </div>
             ))}
           </div>
+          <Pager total={promoPage.total} page={promoPage.page} size={promoPage.size} ariaLabel="홍보·대외협력 목록 페이지" />
         </section>
       )}
       {tab === "coinpay" && (

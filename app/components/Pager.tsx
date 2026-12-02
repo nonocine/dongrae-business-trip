@@ -29,6 +29,7 @@ import {
   lastPageOf,
   pageHref,
   pageItems,
+  parsePageParams,
   shownRange,
   type PageSize,
 } from "@/lib/paging";
@@ -180,4 +181,22 @@ export function useListFilter() {
     [pathname, sp, router]
   );
   return { set, pending, params: sp };
+}
+
+// 이미 받아 둔 목록을 주소의 ?page·?size 로 나눌 때(2026-12) — 집계·보고서에 어차피 전체가
+//   필요해 서버가 한 번에 내려보내는 화면(사업실적 등)이나, DB 조건으로 못 옮기는 화면 필터가
+//   있는 목록용. 범위 밖 page 는 마지막 페이지로. 함께 <Pager total page size /> 를 그립니다.
+//   offset: 이 페이지 첫 줄의 전체 순번(0부터) — "연번" 표시용.
+export function useUrlPageSlice<T>(rows: readonly T[]): {
+  rows: T[];
+  total: number;
+  page: number;
+  size: number;
+  offset: number;
+} {
+  const sp = useSearchParams();
+  const { page: asked, size } = parsePageParams(sp);
+  const page = Math.min(asked, lastPageOf(rows.length, size));
+  const offset = (page - 1) * size;
+  return { rows: rows.slice(offset, offset + size), total: rows.length, page, size, offset };
 }

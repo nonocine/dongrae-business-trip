@@ -2,6 +2,7 @@
 
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Pager, { useUrlPageSlice } from "@/app/components/Pager";
 import {
   badgeNavy,
   badgeNeutral,
@@ -85,6 +86,8 @@ export default function StaffTrainingTab({
       ),
     [rows],
   );
+  // 목록 페이지 넘김(2026-12) — 집계에 기간 전체가 필요해 한 번에 받은 목록을 ?page·?size 로 나눔.
+  const trainPage = useUrlPageSlice(sorted);
 
   if (!configured)
     return (
@@ -209,13 +212,13 @@ export default function StaffTrainingTab({
               </tr>
             </thead>
             <tbody>
-              {sorted.map((row, index) => (
+              {trainPage.rows.map((row, index) => (
                 <tr
                   key={row.id}
                   className={index % 2 ? "bg-surface/70" : "bg-white"}
                 >
                   <td className="border-r border-t border-line px-3 py-2.5 text-center text-ink-muted">
-                    {index + 1}
+                    {trainPage.offset + index + 1}
                   </td>
                   {/* 하루면 날짜 하나, 여러 날이면 "시작 ~ 종료" (activities 규칙) */}
                   <td className="border-r border-t border-line px-3 py-2.5 text-center text-ink-body whitespace-nowrap">
@@ -285,6 +288,7 @@ export default function StaffTrainingTab({
             </tbody>
           </table>
         </div>
+        <Pager total={trainPage.total} page={trainPage.page} size={trainPage.size} ariaLabel="종사자 교육 목록 페이지" />
       </section>
 
       <section className={cardCls}>
