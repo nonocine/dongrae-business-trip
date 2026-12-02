@@ -24,7 +24,7 @@ export function recruitmentApplyUrl(slug: string): string {
   return `${publicSiteUrl()}/recruitment/${slug}/apply`;
 }
 
-// 내 지원서 — /recruitment/{slug}/my (제출 후 확인·수정·PDF)
+// 내 지원서 — /recruitment/{slug}/my (제출 후 확인·PDF)
 export function recruitmentMyUrl(slug: string): string {
   return `${publicSiteUrl()}/recruitment/${slug}/my`;
 }

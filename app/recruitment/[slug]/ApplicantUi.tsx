@@ -260,8 +260,8 @@ export function KakaoGate({
 }) {
   const href = `/api/auth/kakao?slug=${encodeURIComponent(slug)}${next === "my" ? "&next=my" : ""}`;
   const items: { icon: IconName; title: string; desc: string }[] = [
-    { icon: "save", title: "쓰는 동안 자동으로 저장돼요", desc: "창을 닫았다가 다시 와도 이어서 쓸 수 있어요." },
-    { icon: "pencil", title: "마감 전까지 고칠 수 있어요", desc: `낸 뒤에도 ${deadline} 전이면 수정해서 다시 낼 수 있어요.` },
+    { icon: "save", title: "제출 전까지 자동 저장·이어 쓰기", desc: `창을 닫았다가 다시 와도 ${deadline} 마감 전까지 이어서 쓸 수 있어요.` },
+    { icon: "check", title: "제출 전에 미리 보기로 확인해요", desc: "제출한 뒤에는 고칠 수 없어서, 내기 전에 PDF로 한 번 더 볼 수 있어요." },
     { icon: "fileDown", title: "낸 지원서를 PDF로 받을 수 있어요", desc: "면접 준비할 때 내가 쓴 내용을 다시 확인하세요." },
   ];
   return (

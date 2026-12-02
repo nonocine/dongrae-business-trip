@@ -105,8 +105,8 @@ export default async function RecruitmentApplyPage({
   return (
     <ApplyForm
       posting={posting}
-      // 제출 후 수정 중이면 수정 내용을, 아니면 이 공고 지원서(작성 중·제출본)를 보여 줍니다.
-      initialApplicant={draft?.editApplicant ?? draft?.applicant ?? null}
+      // 이 공고 지원서(작성 중이면 본문, 제출했으면 마지막 제출본 — 볼 수만 있음).
+      initialApplicant={draft?.applicant ?? null}
       initialApplication={draft?.application ?? null}
       kakaoNickname={session.nickname}
       hasPrevious={draft?.hasPrevious ?? false}

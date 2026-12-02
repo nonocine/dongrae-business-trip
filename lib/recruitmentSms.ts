@@ -1,7 +1,8 @@
 // =====================================================================
 // 채용 문자 (2026-12) — 문구 서식·대상 고르기 (순수 함수, 서버·화면·테스트 공용)
 //
-//   · 자동: 지원서 처음 제출 때 접수 안내(receipt). 수정 재제출 때는 보내지 않음.
+//   · 자동: 지원서 처음 제출 때 접수 안내(receipt). (2026-12 제출 후 지원자 수정 불가)
+//   · 관리자 예외: 심사 화면 [작성 중으로 되돌리기] 뒤 M0 가 확인하고 보내는 수정 열림 안내(reopen).
 //   · 수동 일괄(심사 화면 [문자 보내기]): 대상 × 서식.
 //       대상  screening_passed  서류 합격자(서류 합격 이후 단계 전부)
 //             screening_failed  서류 불합격자
@@ -21,15 +22,17 @@ export const RECRUITMENT_SMS_PROGRAM = "recruitment";
 
 export type RecruitmentSmsTemplate =
   | "receipt"
+  | "reopen"
   | "screening_result"
   | "interview_notice"
   | "final_result"
   | "judge_login";
 
-export type BulkSmsTemplate = Exclude<RecruitmentSmsTemplate, "receipt" | "judge_login">;
+export type BulkSmsTemplate = Exclude<RecruitmentSmsTemplate, "receipt" | "reopen" | "judge_login">;
 
 export const RECRUITMENT_SMS_TEMPLATE_LABEL: Record<RecruitmentSmsTemplate, string> = {
   receipt: "접수 안내(자동)",
+  reopen: "지원서 수정 열림 안내",
   screening_result: "서류 결과",
   interview_notice: "면접 안내",
   final_result: "최종 결과",
@@ -169,7 +172,20 @@ export function receiptSmsText(input: {
 }): string {
   return (
     `${smsHead("접수")}${input.name.trim() || "지원자"}님 지원서가 접수되었습니다. 접수번호 ${input.applicantNumber.trim()}. ` +
-    `${kstMonthDayHour(input.applicationEnd)}까지 수정할 수 있어요: ${input.myUrl}`
+    `내 지원서 확인: ${input.myUrl}`
+  );
+}
+
+// 관리자가 [작성 중으로 되돌리기] 한 뒤 보내는 안내(M0 확인 후 발송).
+//   머리는 "채용 수정 안내 — "(22자) — 이름이 앞 20자 안에 오지 않게(문자 이력 화면 규칙).
+export function reopenSmsText(input: {
+  name: string;
+  applicationEnd: string;
+  applyUrl: string; // 지원서 작성 주소
+}): string {
+  return (
+    `${smsHead("수정")}${input.name.trim() || "지원자"}님 요청하신 지원서 수정이 열렸어요. ` +
+    `${kstMonthDayHour(input.applicationEnd)}까지 다시 제출해 주세요: ${input.applyUrl}`
   );
 }
 

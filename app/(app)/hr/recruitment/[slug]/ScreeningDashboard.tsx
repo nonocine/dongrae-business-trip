@@ -41,6 +41,7 @@ import Tabs from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
 import { BulkSmsButton, SmsHistoryCard } from "./RecruitmentSms";
 import { DraftHistoryCard } from "./DraftHistory";
+import { ReopenCard } from "./ReopenCard";
 import type { RecruitmentSmsLogEntry } from "./smsActions";
 import {
   checkStatusChange,
@@ -666,6 +667,18 @@ function ApplicantDetailView({
           canManageAuth={canManageAuth}
           decision={decision}
         />
+        <ReopenCard
+          key={`reopen-${applicant.application_id}`}
+          slug={posting.slug}
+          applicationId={applicant.application_id}
+          applicantName={applicant.name}
+          status={applicant.status}
+          applicationEnd={posting.application_end}
+          screeningScoreCount={
+            scoresForApp.filter((s) => s.stage === "screening" && s.total_score != null).length
+          }
+          canManageAuth={canManageAuth}
+        />
         <StatusHistoryCard logs={logs} />
         <SmsHistoryCard logs={smsLogs} />
         <DraftHistoryCard
@@ -698,7 +711,7 @@ function ApplicantSummary({
         <div className="mb-3 rounded-lg border border-line bg-surface p-2.5 text-xs text-ink-body">
           {a.revision_count > 0 && (
             <p>
-              <span className="font-semibold">{a.revision_count}회 수정 제출</span>
+              <span className="font-semibold">이전 제출본 {a.revision_count}개 보관</span>
               {a.last_submitted_at && (
                 <span className="text-ink-muted">
                   {" "}· 마지막 제출 {fmtKstDateTime(a.last_submitted_at)}
@@ -717,15 +730,15 @@ function ApplicantSummary({
                   className="rounded border border-navy px-1.5 py-0.5 text-[11px] font-semibold text-navy hover:bg-navy-soft"
                   title={v.submitted_at ? `제출 ${fmtKstDateTime(v.submitted_at)}` : undefined}
                 >
-                  {v.version === 1 ? "처음 제출본" : `${v.version - 1}차 수정본`} 📄
+                  {v.version === 1 ? "처음 제출본" : `${v.version}번째 제출본`} 📄
                 </a>
               ))}
             </p>
           )}
           {a.editing && (
             <p className="mt-1 text-stamp">
-              지원자가 지금 지원서를 수정하고 있습니다(아직 다시 제출 전). 심사는 이
-              화면의 제출본 기준입니다.
+              예전 정책 때 지원자가 고치다 만 내용이 남아 있습니다(지원자에게는 보이지 않음).
+              심사는 이 화면의 제출본 기준입니다.
             </p>
           )}
         </div>

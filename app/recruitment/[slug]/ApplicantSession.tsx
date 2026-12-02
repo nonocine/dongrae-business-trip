@@ -201,50 +201,25 @@ export function FileActions({
 }
 
 // ---------------------------------------------------------------------
-// 내 지원서 화면 — "내가 올린 파일" 카드.
-//   수정 중이면 칸마다 '마지막 제출본'과 '수정 중'을 나눠 보여 줍니다(같은 파일이면 한 줄).
+// 내 지원서 화면 — "내가 올린 파일" 카드(제출본 파일).
 // ---------------------------------------------------------------------
-export function MyFilesCard({
-  slug,
-  files,
-  editing,
-}: {
-  slug: string;
-  files: MyApplicationFile[];
-  editing: boolean;
-}) {
-  if (files.length === 0) return null;
+export function MyFilesCard({ slug, files }: { slug: string; files: MyApplicationFile[] }) {
+  const shown = files.filter((f) => f.hasSubmitted);
+  if (shown.length === 0) return null;
   return (
     <section aria-label="내가 올린 파일" className="flex flex-col gap-3">
       <div>
         <h2 className="text-lg font-bold">내가 올린 파일</h2>
-        <p className="mt-1 text-[13px] text-[#6B7684]">
-          {editing
-            ? "수정 중에는 마지막으로 낸 파일과 지금 고치는 파일을 나눠 보여 드려요."
-            : "낸 사진·서류를 다시 보거나 내려받을 수 있어요."}
-        </p>
+        <p className="mt-1 text-[13px] text-[#6B7684]">낸 사진·서류를 다시 보거나 내려받을 수 있어요.</p>
       </div>
       <ul className="flex flex-col gap-2">
-        {files.map((f) => (
+        {shown.map((f) => (
           <li key={f.slot} className="rounded-[20px] bg-[#F9FAFB] px-5 py-4">
             <p className="text-[15px] font-bold">{f.label}</p>
             <div className="mt-2 flex flex-col gap-2">
-              {f.hasSubmitted && (
-                <FileLine
-                  tag={editing ? (f.same ? "제출본 · 수정 중에도 그대로" : "마지막 제출본") : "제출본"}
-                  tone="green"
-                >
-                  <FileActions slug={slug} slot={f.slot} version="submitted" label={`${f.label}(제출본)`} size="sm" />
-                </FileLine>
-              )}
-              {editing && f.hasCurrent && !f.same && (
-                <FileLine tag="수정 중 (아직 안 냄)" tone="orange">
-                  <FileActions slug={slug} slot={f.slot} version="current" label={`${f.label}(수정 중)`} size="sm" />
-                </FileLine>
-              )}
-              {editing && f.hasSubmitted && !f.hasCurrent && (
-                <p className="text-[13px] text-[#8A4B00]">수정 중 지원서에서는 지웠어요.</p>
-              )}
+              <FileLine tag="제출본" tone="green">
+                <FileActions slug={slug} slot={f.slot} version="submitted" label={`${f.label}(제출본)`} size="sm" />
+              </FileLine>
             </div>
           </li>
         ))}

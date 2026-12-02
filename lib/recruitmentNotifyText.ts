@@ -59,6 +59,11 @@ export function submitNotice(i: { title: string; text: string; total: number; ad
   return `📥 [${i.title}] ${i.text} (누적 ${i.total}명)\n${link(i.adminUrl)}`;
 }
 
+// ↩️ 관리자가 제출한 지원서를 작성 중으로 되돌림(2026-12 — 제출 후 지원자 수정 불가의 예외).
+export function reopenNotice(i: { title: string; name: string; by: string; reason: string; adminUrl: string }): string {
+  return `↩️ [${i.title}] ${i.name}님 지원서를 작성 중으로 되돌림 (${i.by}) — 사유: ${i.reason}\n${link(i.adminUrl)}`;
+}
+
 // ⏰ 마감 전 요약 — "내일 15:00 마감 · 제출 n명 · 작성 중(미제출) n명".
 export function deadlineEveNotice(i: {
   title: string;

@@ -27,7 +27,7 @@ import { AccountMenu } from "./ApplicantSession";
 //   → 핵심 조건 카드 → 채용 일정 타임라인 → 상세 내용(접히는 목록) → 아래 고정 버튼.
 // =====================================================================
 
-export type MyApplicationState = "draft" | "submitted" | "editing";
+export type MyApplicationState = "draft" | "submitted";
 
 export default function PostingDetailView({
   posting,
@@ -161,8 +161,8 @@ export default function PostingDetailView({
               <Badge tone={deadlineBadge.tone}>{deadlineBadge.text}</Badge>
               <Badge>{posting.recruit_count}명 채용</Badge>
               {mine && (
-                <Badge tone={mine.state === "submitted" ? "green" : mine.state === "editing" ? "orange" : "gray"}>
-                  내 지원서 · {mine.state === "submitted" ? "제출 완료" : mine.state === "editing" ? "수정 중" : "작성 중"}
+                <Badge tone={mine.state === "submitted" ? "green" : "gray"}>
+                  내 지원서 · {mine.state === "submitted" ? "제출 완료" : "작성 중"}
                 </Badge>
               )}
             </div>
@@ -175,13 +175,9 @@ export default function PostingDetailView({
             )}
           </div>
 
-          {/* 작성 중·수정 중 지원서 이어서 쓰기 */}
-          {mine && (mine.state === "draft" || mine.state === "editing") && timing === "open" && (
-            <InProgressCard
-              href={applyHref}
-              editing={mine.state === "editing"}
-              savedAgo={mine.savedAgo ?? ""}
-            />
+          {/* 작성 중 지원서 이어서 쓰기 */}
+          {mine && mine.state === "draft" && timing === "open" && (
+            <InProgressCard href={applyHref} savedAgo={mine.savedAgo ?? ""} />
           )}
 
           <div className="lg:hidden">{conditionsCard}</div>
@@ -297,16 +293,15 @@ const TONE: Record<SectionTone, { bg: string; title: string }> = {
 };
 
 // "작성 중인 지원서가 있어요 · 마지막 저장 n분 전 [이어서 쓰기]" — 공고 상세·내 지원서 공용.
-export function InProgressCard({ href, editing, savedAgo }: { href: string; editing: boolean; savedAgo: string }) {
+export function InProgressCard({ href, savedAgo }: { href: string; savedAgo: string }) {
   return (
     <div className="flex flex-col gap-3 rounded-[20px] bg-[#E8F1FF] p-5 sm:flex-row sm:items-center sm:justify-between">
       <div>
         <p className="text-base font-bold text-[#191F28]">
-          {editing ? "고치던 지원서가 있어요" : "작성 중인 지원서가 있어요"}
+          작성 중인 지원서가 있어요
         </p>
         <p className="mt-0.5 text-sm text-[#4E5968]">
           {savedAgo ? `마지막 저장 ${savedAgo}` : "저장되어 있어요"}
-          {editing ? " · 다시 제출해야 반영돼요" : ""}
         </p>
       </div>
       <Link

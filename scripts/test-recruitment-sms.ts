@@ -9,8 +9,10 @@ import {
   kstShortDateTime,
   kstMonthDayHour,
   receiptSmsText,
+  reopenSmsText,
   smsPhoneProblem,
 } from "../lib/recruitmentSms";
+import { reopenBlockReason } from "../lib/recruitmentReopen";
 
 let passed = 0;
 function assert(cond: unknown, message: string) {
@@ -54,8 +56,15 @@ assert(kstMonthDayHour("2026-12-16T06:00:00.000Z") === "12월 16일 15시", "마
 assert(kstMonthDayHour("2026-12-16T06:30:00.000Z") === "12월 16일 15시 30분", "분이 있으면 분까지");
 const rc = receiptSmsText({ name: "홍길동", applicantNumber: "20261234", applicationEnd: "2026-12-16T06:00:00.000Z", myUrl: "https://x/recruitment/t/my" });
 assert(
-  rc === "[동래구청소년센터] 채용 접수 안내 — 홍길동님 지원서가 접수되었습니다. 접수번호 20261234. 12월 16일 15시까지 수정할 수 있어요: https://x/recruitment/t/my",
-  "접수 안내 문구"
+  rc === "[동래구청소년센터] 채용 접수 안내 — 홍길동님 지원서가 접수되었습니다. 접수번호 20261234. 내 지원서 확인: https://x/recruitment/t/my",
+  "접수 안내 문구(2026-12 — 제출 후 수정 안내 없음)"
+);
+assert(!rc.includes("수정"), "접수 안내에 '수정' 언급 없음");
+// 관리자 [작성 중으로 되돌리기] 뒤 수정 열림 안내
+const ro = reopenSmsText({ name: "홍길동", applicationEnd: "2026-12-16T06:00:00.000Z", applyUrl: "https://x/recruitment/t/apply" });
+assert(
+  ro === "[동래구청소년센터] 채용 수정 안내 — 홍길동님 요청하신 지원서 수정이 열렸어요. 12월 16일 15시까지 다시 제출해 주세요: https://x/recruitment/t/apply",
+  "수정 열림 안내 문구"
 );
 assert(judgeLoginSmsText({ name: "김위원", title: "t", url: "https://x/recruitment/t/judge-login" }).includes("judge-login"), "위원 로그인 문구");
 
@@ -64,6 +73,7 @@ assert(judgeLoginSmsText({ name: "김위원", title: "t", url: "https://x/recrui
   const nm = "홍길동";
   const all = [
     rc,
+    ro,
     judgeLoginSmsText({ name: "김위원", title: "t", url: "u" }),
     bulkSmsText("screening_result", { name: nm, status: "screening_passed" }, posting),
     bulkSmsText("screening_result", { name: nm, status: "screening_failed" }, posting),
@@ -82,5 +92,19 @@ assert(judgeLoginSmsText({ name: "김위원", title: "t", url: "https://x/recrui
 assert(smsPhoneProblem("") === "no_phone" && smsPhoneProblem(null) === "no_phone", "번호 없음");
 assert(smsPhoneProblem("010-1234-5678") === null, "하이픈 번호 허용");
 assert(smsPhoneProblem("051-123-4567") === "invalid_phone" && smsPhoneProblem("0101234") === "invalid_phone", "형식 오류");
+
+// 관리자 [작성 중으로 되돌리기] 조건 — 관장·부장 · 마감 전 · 접수 완료 · 서류 점수 없음 · 사유 필수
+{
+  const now = Date.parse("2026-12-10T00:00:00.000Z");
+  const base = { isM0: true, status: "submitted", applicationEnd: "2026-12-16T06:00:00.000Z", screeningScoreCount: 0, now };
+  assert(reopenBlockReason(base) === null, "되돌리기 가능");
+  assert(reopenBlockReason({ ...base, reason: "지원자 요청" }) === null, "사유 있으면 가능");
+  assert(reopenBlockReason({ ...base, reason: "  " }) !== null, "사유 없으면 거부");
+  assert(reopenBlockReason({ ...base, isM0: false }) !== null, "M0 아니면 거부");
+  assert(reopenBlockReason({ ...base, status: "screening_passed" }) !== null, "서류 결과 나온 뒤 거부");
+  assert(reopenBlockReason({ ...base, status: "draft" }) !== null, "이미 작성 중이면 거부");
+  assert(reopenBlockReason({ ...base, screeningScoreCount: 1 }) !== null, "서류 점수 있으면 거부");
+  assert(reopenBlockReason({ ...base, now: Date.parse("2026-12-16T06:00:01.000Z") }) !== null, "마감 후 거부");
+}
 
 console.log(`✓ recruitment-sms: ${passed}개 확인 통과`);

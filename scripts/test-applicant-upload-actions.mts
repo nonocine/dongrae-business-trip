@@ -7,15 +7,15 @@
 //     · 지원자 B 의 세션으로 A 의 applicant_id 를 보내도 A 폴더에 쓰지 못한다
 //     · 업로드 경로는 항상 "세션 지원자" 폴더 — 폼 값으로 바꿀 수 없다
 //     · A 의 사진·서류를 B 가 지우거나 서명 URL 로 열 수 없다(직원 서류·직인도)
-//     · 로그인 없음·임시저장 전·제출 완료 후(수정하기 전)·기간 밖은 업로드 거부
+//     · 로그인 없음·임시저장 전·제출 완료 후·기간 밖은 업로드 거부
 //     · 위장 파일(MIME 과 내용 불일치)·서류 key 경로 조작 거부
 //   (2026-12 지원서 공고별 분리 · 이전 지원서 불러오기 · 제출 후 수정)
 //     · 다른 공고에 임시저장해도 이전 공고 지원서는 바뀌지 않는다
 //     · [이전 지원서 불러오기](2026-12 긴급 수정) — 제출된 적 있는 이전 지원서만 원본, 빈 칸만 채움,
 //       파일 삭제 없음, 불러오기 직전 스냅샷 → [되돌리기], 자동 저장 작성 이력 최근 10개
-//     · 제출 후 수정: 수정 중 업로드는 -r{n} 파일·edit_draft 에만, 제출본은 그대로
-//       다시 제출하면 직전 제출본이 이력(versions)에 남고 본문이 바뀐다
-//     · 마감된 공고는 수정 시작 거부
+//     · 2026-12 정책: 제출 후 지원자 수정 불가 — 수정 시작·업로드·임시저장·재제출 모두 거부,
+//       예전 edit_draft 는 그대로 두고 지원자에게는 마지막 제출본만
+//     · 관리자가 작성 중으로 되돌린 뒤: 보관본 파일은 지우지 않고 새 파일 -r{n}, 처음 제출 시각 유지
 //
 //   실행: npm run test:applicant-upload-actions
 //     (node --experimental-test-module-mocks — 모듈 교체에 필요)
@@ -646,24 +646,27 @@ loginAs(KAKAO_B);
 }
 
 // ---------------------------------------------------------------------
-// 7. 제출 후 수정 → 다시 제출
+// 7. 2026-12 정책: 제출 후 지원자 스스로 수정 불가 — 수정 시작·업로드·임시저장·재제출 모두 거부
 // ---------------------------------------------------------------------
 {
   loginAs(KAKAO_C);
   const e0 = await actions.startEditApplication(POSTING.slug);
-  assert(e0.ok && appRow("app-c").edit_draft != null, "[수정하기] → edit_draft 생성");
-  assert(appRow("app-c").status === "submitted", "수정 중에도 상태는 접수완료 그대로");
+  assert(!e0.ok && appRow("app-c").edit_draft == null, "[수정하기] 거부 — edit_draft 안 생김");
+  assert(appRow("app-c").status === "submitted", "상태 그대로 접수완료");
+  const x0 = await actions.cancelEditApplication(POSTING.slug);
+  assert(!x0.ok, "수정 취소도 거부(아무것도 안 바꿈)");
 
+  const beforeUp = uploads.length;
   const up = await actions.uploadApplicantDocument(
     form({ slug: POSTING.slug, doc_key: "resume" }, { field: "file", bytes: PDF, type: "application/pdf", name: "r.pdf" })
   );
-  assert(up.ok && uploads.at(-1) === `recruitment/${POSTING.id}/${C}/resume-r1.pdf`, "수정 중 업로드는 -r1 파일");
-  assert((appRow("app-c").documents as Row).resume === cResume, "제출본 첨부 경로 그대로");
-  assert(storage.has(cResume) && !removed.includes(cResume), "제출본 파일 지우지 않음");
+  assert(!up.ok && uploads.length === beforeUp, "제출 후 업로드 거부 — 업로드 0건");
+  const del = await actions.deleteApplicantDocument(POSTING.slug, C, "resume");
+  assert(!del.ok && (appRow("app-c").documents as Row).resume === cResume, "제출 후 서류 삭제 거부");
+  assert(storage.has(cResume) && !removed.includes(cResume), "제출본 파일 그대로");
 
   const sv = await actions.saveApplicationDraft(POSTING.slug, form({ name: "C 수정본", email: "c@example.com" }));
-  assert(sv.ok && appRow("app-c").name === "C 제출본", "수정 중 임시저장은 본문을 바꾸지 않음");
-  assert((appRow("app-c").edit_draft as Row).name === "C 수정본", "수정 내용은 edit_draft 에");
+  assert(!sv.ok && appRow("app-c").name === "C 제출본" && appRow("app-c").edit_draft == null, "제출 후 임시저장 거부");
 
   const sub = await actions.submitApplication(
     POSTING.slug,
@@ -677,28 +680,72 @@ loginAs(KAKAO_B);
       agreed_truth: "on",
     })
   );
-  assert(sub.ok, "다시 제출 성공");
-  const c = appRow("app-c");
-  assert(c.name === "C 수정본" && c.revision_count === 1 && c.edit_draft === null, "본문 교체·1회 수정·수정 내용 비움");
-  assert((c.documents as Row).resume === `recruitment/${POSTING.id}/${C}/resume-r1.pdf`, "새 첨부 반영");
-  const v = db.recruitment_application_versions.find((x) => x.application_id === "app-c");
-  assert(v && v.version === 1 && (v.data as Row).name === "C 제출본", "직전 제출본이 이력(version 1)에 보관");
-  assert(((v!.data as Row).documents as Row).resume === cResume, "이력에는 옛 첨부 경로");
-  assert(db.recruitment_status_logs.some((l) => l.application_id === "app-c" && String(l.note).includes("수정 재제출")), "수정 재제출 기록");
-  assert(smsSent.length === 0, "수정 재제출 때는 접수 문자를 보내지 않음");
-  assert(directorDms.some((t) => t.startsWith("📥") && t.includes("수정 재제출(1회)")), "수정 재제출 → 관장 DM");
+  assert(!sub.ok && appRow("app-c").name === "C 제출본", "다시 제출 거부 — 본문 그대로");
+  assert(db.recruitment_application_versions.length === 0, "이력(versions) 안 생김");
+  assert(smsSent.length === 0, "문자 없음");
 
-  // 심사가 시작되면 수정 거부.
-  c.status = "screening_passed";
-  const e1 = await actions.startEditApplication(POSTING.slug);
-  assert(!e1.ok, "심사 시작 후 수정 시작 거부");
-  const s2 = await actions.saveApplicationDraft(POSTING.slug, form({ name: "몰래" }));
-  assert(!s2.ok && c.name === "C 수정본", "심사 시작 후 임시저장 거부");
-  c.status = "submitted";
+  // 예전 정책 때 생긴 edit_draft 가 있어도 지원자에게는 마지막 제출본만.
+  appRow("app-c").edit_draft = { name: "C 옛 수정중", documents: { resume: `recruitment/${POSTING.id}/${C}/resume-r1.pdf` } };
+  const d = await actions.getApplicationDraft(POSTING.slug);
+  assert(d && d.applicant.name === "C 제출본" && !("editApplicant" in d), "옛 수정 중 내용은 안 보임");
+  const sum = await actions.getMyApplicationSummary(POSTING.slug);
+  assert(sum && sum.state === "submitted" && sum.name === "C 제출본", "요약 상태 '제출 완료'(수정 중 없음)");
+  const sv2 = await actions.saveApplicationDraft(POSTING.slug, form({ name: "몰래" }));
+  assert(!sv2.ok && (appRow("app-c").edit_draft as Row).name === "C 옛 수정중", "옛 edit_draft 도 바뀌지 않음");
+  delete appRow("app-c").edit_draft;
 }
 
 // ---------------------------------------------------------------------
-// 8. 마감 후 수정·재제출 거부
+// 7b. 관리자 [작성 중으로 되돌리기] 뒤 — 지원자가 다시 고쳐 제출
+//     (되돌리기 자체는 관리자 액션 reopenApplicationForAdmin. 여기서는 그 결과 상태를 만들어
+//      지원자 쪽 흐름만 확인: 보관본 파일은 지우지 않고 새 파일은 -r2, 처음 제출 시각 유지, 접수 문자 재발송 없음)
+// ---------------------------------------------------------------------
+{
+  const c = appRow("app-c");
+  const firstAt = String(c.submitted_at);
+  db.recruitment_application_versions.push({
+    id: "ver-c-1",
+    application_id: "app-c",
+    version: 1,
+    data: { name: "C 제출본", photo_url: null, documents: { resume: cResume } },
+    submitted_at: firstAt,
+  });
+  Object.assign(c, { status: "draft", revision_count: 1 });
+
+  loginAs(KAKAO_C);
+  const up = await actions.uploadApplicantDocument(
+    form({ slug: POSTING.slug, doc_key: "resume" }, { field: "file", bytes: PDF, type: "application/pdf", name: "r.pdf" })
+  );
+  assert(up.ok && uploads.at(-1) === `recruitment/${POSTING.id}/${C}/resume-r2.pdf`, "되돌린 뒤 업로드는 -r2 파일(보관본 파일을 덮지 않음)");
+  assert(storage.has(cResume) && !removed.includes(cResume), "보관된 제출본 파일은 지우지 않음");
+
+  const sv = await actions.saveApplicationDraft(POSTING.slug, form({ name: "C 다시", email: "c@example.com" }));
+  assert(sv.ok && appRow("app-c").name === "C 다시", "되돌린 뒤 임시저장은 본문에");
+
+  const smsBefore = smsSent.length;
+  const sub = await actions.submitApplication(
+    POSTING.slug,
+    form({
+      name: "C 다시",
+      email: "c@example.com",
+      birth_date: "2000-01-01",
+      phone: "01000000000",
+      agreed_privacy: "on",
+      agreed_criminal_check: "on",
+      agreed_truth: "on",
+    })
+  );
+  assert(sub.ok, "되돌린 지원서 다시 제출 성공");
+  const c2 = appRow("app-c");
+  assert(c2.status === "submitted" && c2.submitted_at === firstAt && c2.last_submitted_at !== firstAt, "처음 제출 시각 유지·마지막 제출 시각 갱신");
+  assert((c2.documents as Row).resume === `recruitment/${POSTING.id}/${C}/resume-r2.pdf`, "새 첨부 반영");
+  assert(smsSent.length === smsBefore, "다시 제출 때 접수 문자 재발송 없음");
+  assert(directorDms.some((t) => t.startsWith("📥") && t.includes("C 다시님 되돌린 지원서 다시 제출")), "다시 제출 → 채용 알림");
+  assert(db.recruitment_status_logs.some((l) => l.application_id === "app-c" && String(l.note).includes("되돌린 지원서 다시 제출")) || c2.status_note === "되돌린 지원서 다시 제출", "상태 기록 메모");
+}
+
+// ---------------------------------------------------------------------
+// 8. 마감 후 제출 거부
 // ---------------------------------------------------------------------
 {
   db.recruitment_applications.push({
@@ -752,7 +799,8 @@ loginAs(KAKAO_B);
   assert(smsSent[0].to === "01011112222", "지원서에 적은 번호로");
   assert(
     smsSent[0].text.includes("B님 지원서가 접수되었습니다. 접수번호 A-2.") &&
-      smsSent[0].text.includes("까지 수정할 수 있어요") &&
+      smsSent[0].text.includes("내 지원서 확인: ") &&
+      !smsSent[0].text.includes("수정") &&
       smsSent[0].text.includes(`/recruitment/${POSTING.slug}/my`),
     "접수 문자 문구"
   );
@@ -776,7 +824,7 @@ loginAs(KAKAO_B);
 
 // ---------------------------------------------------------------------
 // 11. 내가 올린 파일 다시 받기 — 카카오 본인 + 이 공고 본인 지원서에 기록된 파일만, 10분 링크
-//     수정 중이면 마지막 제출본·수정 중 파일을 나눠 줌. 다른 사람·다른 공고 파일은 거부.
+//     예전 수정 중 내용(edit_draft)의 파일은 지원자에게 안 보임. 다른 사람·다른 공고 파일은 거부.
 // ---------------------------------------------------------------------
 {
   const E = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
@@ -811,10 +859,9 @@ loginAs(KAKAO_B);
   loginAs(KAKAO_E);
   const list = await actions.listMyApplicationFiles(POSTING.slug);
   const bySlot = Object.fromEntries(list.map((f: Row) => [f.slot, f]));
-  assert(list.map((f: Row) => f.slot).join(",") === "photo,resume,cert", `목록 순서 사진→공고 서류: ${list.map((f: Row) => f.slot)}`);
-  assert(bySlot.photo.same === true && bySlot.photo.hasSubmitted && bySlot.photo.hasCurrent, "사진: 제출본=수정 중 같은 파일");
-  assert(bySlot.resume.same === false && bySlot.resume.hasSubmitted && bySlot.resume.hasCurrent, "이력서: 제출본·수정 중 다른 파일");
-  assert(!bySlot.cert.hasSubmitted && bySlot.cert.hasCurrent && bySlot.cert.currentKind === "image", "자격증: 수정 중에만");
+  assert(list.map((f: Row) => f.slot).join(",") === "photo,resume", `목록 순서 사진→공고 서류(옛 수정 중에만 있는 칸 없음): ${list.map((f: Row) => f.slot)}`);
+  assert(bySlot.photo.hasSubmitted && bySlot.photo.same, "사진: 제출본");
+  assert(bySlot.resume.hasSubmitted && bySlot.resume.same, "이력서: 제출본만(옛 수정 중 파일 안 보임)");
   assert(!JSON.stringify(list).includes("recruitment/"), "목록에 저장 경로를 내보내지 않음");
 
   const before = signedMeta.length;
@@ -823,9 +870,11 @@ loginAs(KAKAO_B);
   const m1 = signedMeta.at(-1)!;
   assert(m1.seconds === 600 && m1.download === "이력서.pdf", `10분 링크 + 내려받기 이름: ${JSON.stringify(m1)}`);
   const s2 = await actions.signMyApplicationFile(POSTING.slug, "resume", "current", "view");
-  assert(s2.ok && s2.url === `signed://${eResumeR1}` && signedMeta.at(-1)!.download === undefined, "수정 중 이력서 보기(내려받기 이름 없음)");
-  const s3 = await actions.signMyApplicationFile(POSTING.slug, "cert", "submitted", "view");
-  assert(!s3.ok, "제출본에 없는 칸 → 거부");
+  assert(s2.ok && s2.url === `signed://${eResume}` && signedMeta.at(-1)!.download === undefined, "current 를 요청해도 제출본 이력서(보기 — 내려받기 이름 없음)");
+  const s3 = await actions.signMyApplicationFile(POSTING.slug, "cert", "current", "view");
+  assert(!s3.ok, "옛 수정 중에만 있는 칸 → 거부");
+  assert(!signedMeta.slice(before).some((m) => m.path === eResumeR1 || m.path === eCertR1), "옛 수정 중 파일 서명 0건");
+  assert((await actions.signApplicantStoragePath(eResumeR1)) === null, "옛 수정 중 파일 미리보기 서명도 거부");
   // 다른 공고(마감 공고) 지원서에만 있는 칸은 이 공고 화면에서 못 받음.
   const s4 = await actions.signMyApplicationFile(POSTING.slug, "extra", "current", "download");
   assert(!s4.ok, "다른 공고 지원서에만 있는 파일 → 거부");

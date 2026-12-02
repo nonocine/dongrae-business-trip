@@ -22,6 +22,7 @@ import {
   fieldCls,
   fieldLabelCls,
   useConfirm,
+  useToast,
 } from "../ApplicantUi";
 import { kstDeadlineLong, kstMonthDay } from "@/lib/recruitmentPublicFormat";
 import { kstMonthDayHour } from "@/lib/recruitmentSms";
@@ -46,7 +47,6 @@ import {
   uploadApplicantDocument,
   deleteApplicantDocument,
   signApplicantStoragePath,
-  cancelEditApplication,
   loadPreviousApplication,
   undoLoadPreviousApplication,
   listMyApplicationFiles,
@@ -185,8 +185,6 @@ export default function ApplyForm({
   // 이미 제출 완료된 지원서면 폼 자체를 비활성화하고 안내만 노출.
   const alreadySubmitted =
     !!initialApplication && initialApplication.status !== "draft";
-  // 제출 후 수정 — 마감 전 + 아직 심사 전(접수완료)일 때만. 수정 중이면 폼을 다시 엽니다.
-  const editing = alreadySubmitted && !viewOnly && initialApplication?.editing === true;
 
   const [tab, setTab] = useState<ApplyTabKey>("basic");
   const [pending, startTransition] = useTransition();
@@ -194,6 +192,7 @@ export default function ApplyForm({
   const [ok, setOk] = useState<string | null>(null);
   // 확인 창(브라우저 기본 confirm 대신) — 화면 맨 아래에 {confirmDialog}.
   const [confirmDialog, ask] = useConfirm();
+  const [toast, showToast] = useToast();
 
   // 식별자 — 첫 임시저장 이후 확보됨.
   const [applicantId, setApplicantId] = useState<string | null>(
@@ -440,14 +439,7 @@ export default function ApplyForm({
       return;
     }
     const phoneLast4 = phone.replace(/\D/g, "").slice(-4);
-    const go = editing
-      ? await ask({
-          title: "고친 지원서로 다시 낼까요?",
-          body: "이전 제출본은 기록으로 남고, 심사는 다시 낸 지원서로 해요.",
-          confirmLabel: "다시 제출하기",
-          cancelLabel: "더 고칠게요",
-        })
-      : await ask({
+    const go = await ask({
           title: "지원서를 낼까요?",
           body: (
             <>
@@ -464,7 +456,16 @@ export default function ApplyForm({
                   </div>
                 ))}
               </dl>
-              <p className="mt-3">마감({kstMonthDayHour(posting.application_end)}) 전까지는 고쳐서 다시 낼 수 있어요.</p>
+              <p className="mt-3 font-bold text-[#191F28]">제출하면 고칠 수 없어요. 내용을 한 번 더 확인해 주세요.</p>
+              <button
+                type="button"
+                onClick={() => void openPreview()}
+                className="mt-3 inline-flex h-12 w-full items-center justify-center gap-1.5 rounded-2xl border border-[#D1D6DB] bg-white text-[15px] font-bold text-[#333D4B] disabled:opacity-60"
+              >
+                <Icon name="download" size={16} />
+                제출할 지원서 미리 보기
+              </button>
+              <p className="mt-1.5 text-center text-[13px] text-[#8B95A1]">지금 쓴 내용을 저장한 뒤 PDF로 새 창에 열어요.</p>
             </>
           ),
           confirmLabel: "제출하기",
@@ -486,7 +487,7 @@ export default function ApplyForm({
           // 제출 완료 → 내 지원서 화면으로.
           allowLeaveRef.current = true;
           if (typeof window !== "undefined")
-            window.location.href = `/recruitment/${posting.slug}/my?submitted=${editing ? "re" : "1"}`;
+            window.location.href = `/recruitment/${posting.slug}/my?submitted=1`;
         } else {
           setError(res.message);
         }
@@ -641,10 +642,11 @@ export default function ApplyForm({
     if (idx > 0) changeTab(TAB_ORDER[idx - 1]);
   }
 
-  const readOnly = alreadySubmitted && !editing;
+  // 제출한 지원서는 볼 수만 있음(2026-12 — 제출 후 지원자 수정 불가).
+  const readOnly = alreadySubmitted;
 
   // ===================================================================
-  // 중간 저장(2026-12) — 작성 중·수정 중 모두.
+  // 중간 저장(2026-12) — 작성 중(제출 전)일 때.
   //   · 입력 내용이 바뀌었으면 30초마다, 탭을 옮길 때, 화면을 내릴 때(휴대폰 홈 버튼 등) 자동 저장.
   //   · 저장 안 된 내용이 있으면 창 닫기·새로 고침·다른 주소로 가는 링크에서 경고.
   //   · 처음 들어오면(이 공고 지원서가 아직 없으면) 바로 한 번 저장해 사진·서류를 곧장 올릴 수 있게.
@@ -727,6 +729,37 @@ export default function ApplyForm({
     }
     allowLeaveRef.current = true;
     window.location.href = dest;
+  }
+
+  // [제출할 지원서 미리 보기] — 제출 확인 창 안. 지금 내용을 저장한 뒤 PDF(본인 지원서만)를 새 창으로.
+  //   창을 먼저 열어 두고 주소를 넣어 팝업 차단을 피합니다. 저장에 실패하면 창을 닫고 안내.
+  //   확인 창 본문은 열 때의 값으로 고정되므로, 두 번 누름 막기는 ref 로.
+  const previewBusyRef = useRef(false);
+  async function openPreview() {
+    if (previewBusyRef.current) return;
+    previewBusyRef.current = true;
+    const win = window.open("", "_blank");
+    try {
+      while (savingRef.current) await new Promise((r) => setTimeout(r, 100));
+      const saved = await autoSaveRef.current();
+      if (!saved) {
+        win?.close();
+        showToast("저장하지 못해 미리 보기를 열지 못했어요. 잠시 뒤 다시 눌러 주세요.", "error");
+        return;
+      }
+      const url = `/recruitment/${posting.slug}/apply/pdf?preview=1&t=${Date.now()}`;
+      if (win) {
+        win.opener = null;
+        win.location.href = url;
+      } else {
+        window.open(url, "_blank", "noopener");
+      }
+    } catch {
+      win?.close();
+      showToast("미리 보기를 열지 못했어요. 다시 눌러 주세요.", "error");
+    } finally {
+      previewBusyRef.current = false;
+    }
   }
 
   // [로그아웃] — 저장(바뀐 게 있으면)한 뒤에만. 실패하면 로그아웃하지 않음.
@@ -956,29 +989,6 @@ export default function ApplyForm({
       }
     });
   }
-  async function runAndReload(
-    action: () => Promise<{ ok: true } | { ok: false; message: string }>,
-    confirmOpts?: Parameters<typeof ask>[0],
-    goTo?: string
-  ) {
-    if (confirmOpts && !(await ask(confirmOpts))) return;
-    setError(null);
-    setOk(null);
-    startTransition(async () => {
-      try {
-        const res = await action();
-        if (res.ok) {
-          allowLeaveRef.current = true;
-          if (goTo) window.location.href = goTo;
-          else window.location.reload();
-        }
-        else setError(res.message);
-      } catch (e) {
-        setError(e instanceof Error ? e.message : "처리 중 오류가 발생했습니다.");
-      }
-    });
-  }
-
   // 동의 항목 key → 체크 상태/세터 바인딩(CONSENT_ITEMS 순서대로 렌더).
   const consentChecks: Record<
     ConsentKey,
@@ -1042,9 +1052,7 @@ export default function ApplyForm({
         <>
           <Icon name="check" size={14} strokeWidth={2.5} className="shrink-0 text-[#12A150]" />
           <span>
-            {editing
-              ? "자동 저장 중 · [다시 제출하기] 전까지 심사에는 이전 제출본이 쓰여요"
-              : "자동 저장 중 · 지금 나가도 그대로 남아요"}
+            자동 저장 중 · 지금 나가도 그대로 남아요
           </span>
         </>
       )}
@@ -1114,7 +1122,7 @@ export default function ApplyForm({
         </Link>
       ) : (
         <button type="button" onClick={() => void handleSubmit()} disabled={submitDisabled} className={`${btnMain} flex-1`}>
-          {pending ? "제출하는 중…" : editing ? "다시 제출하기" : "제출하기"}
+          {pending ? "제출하는 중…" : "제출하기"}
         </button>
       )}
     </>
@@ -1208,6 +1216,7 @@ export default function ApplyForm({
               쓰는 내용은 <b>자동으로 저장돼요</b>. 언제든 나갔다가 같은 카카오 계정으로 들어오면 이어서 쓸 수 있어요.
             </p>
             <p className="mt-1 text-sm text-[#4E5968]">마감: {kstMonthDayHour(posting.application_end)}</p>
+            <p className="mt-1 text-sm text-[#4E5968]">제출한 뒤에는 고칠 수 없으니, 마지막 단계에서 미리 보기로 확인해 주세요.</p>
             <p className="mt-1 text-sm text-[#4E5968]">공용 컴퓨터에서는 다 쓴 뒤 로그아웃해 주세요.</p>
             <button
               type="button"
@@ -1245,35 +1254,9 @@ export default function ApplyForm({
             </span>
           </div>
         )}
-        {/* 수정 중 띠 */}
-        {editing && (
-          <div className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF3E0] px-4 py-3 lg:mx-0 lg:mt-0 lg:mb-6">
-            <span className="text-sm font-bold text-[#8A4B00]">제출한 지원서를 수정하는 중</span>
-            <button
-              type="button"
-              disabled={pending}
-              onClick={() =>
-                void runAndReload(
-                  () => cancelEditApplication(posting.slug),
-                  {
-                    title: "고치던 내용을 버릴까요?",
-                    body: "마지막으로 낸 지원서는 그대로예요.",
-                    confirmLabel: "버리기",
-                    cancelLabel: "계속 고치기",
-                    danger: true,
-                  },
-                  myHref
-                )
-              }
-              className="h-9 shrink-0 rounded-lg bg-white px-3 text-sm font-bold text-[#8A4B00]"
-            >
-              수정 취소
-            </button>
-          </div>
-        )}
         {readOnly && (
           <div className="mx-6 mt-4 rounded-2xl bg-[#F2F4F6] px-4 py-3 text-sm text-[#4E5968] lg:mx-0 lg:mt-0 lg:mb-6">
-            {viewOnly ? "접수가 마감되어 볼 수만 있어요." : "제출한 지원서예요. 고치려면 내 지원서에서 [수정해서 다시 내기]를 눌러 주세요."}
+            {viewOnly ? "접수가 마감되어 볼 수만 있어요." : "제출한 지원서예요. 제출한 뒤에는 고칠 수 없어요."}
           </div>
         )}
         {autoError && !readOnly && (
@@ -1288,7 +1271,7 @@ export default function ApplyForm({
               {stepIndex + 1} / {TAB_ORDER.length} · {meta.label}
             </span>
             <h1 className="whitespace-pre-line text-2xl font-extrabold leading-[1.4] tracking-[-0.5px]">
-              {tab === "agree" && editing ? "확인하고\n다시 내 주세요" : meta.title}
+              {meta.title}
             </h1>
             {meta.desc && <p className="text-[15px] leading-[1.6] text-[#6B7684]">{meta.desc}</p>}
           </div>
@@ -1447,7 +1430,7 @@ export default function ApplyForm({
                   <div className="rounded-[20px] bg-[#F9FAFB] px-5 py-4">
                     <p className="text-[15px] font-bold">증명사진</p>
                     <p className="mt-1 text-[13px] text-[#6B7684]">바꾸려면 1단계 인적사항에서 올려 주세요.</p>
-                    <MyFileVersions slug={posting.slug} file={f} editing={editing} />
+                    <MyFileVersions slug={posting.slug} file={f} />
                   </div>
                 );
               })()}
@@ -1464,7 +1447,7 @@ export default function ApplyForm({
                       readOnly={readOnly}
                       onPick={(file) => handleDocUpload(d.key, file)}
                       onDelete={() => void handleDocDelete(d.key)}
-                      files={f ? <MyFileVersions slug={posting.slug} file={f} editing={editing} /> : null}
+                      files={f ? <MyFileVersions slug={posting.slug} file={f} /> : null}
                     />
                   );
                 })}
@@ -1629,7 +1612,7 @@ export default function ApplyForm({
                     disabled={submitDisabled}
                     className="inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:bg-[#B0C9F2]"
                   >
-                    {editing ? "다시 제출하기" : "제출하기"}
+                    제출하기
                   </button>
                 )}
               </div>
@@ -1645,6 +1628,7 @@ export default function ApplyForm({
         <BottomBar desktop="hide">{navButtons}</BottomBar>
       </Screen>
       {confirmDialog}
+      {toast}
     </ProfileFormSkin.Provider>
   );
 }
@@ -1799,55 +1783,24 @@ function DocumentRow({
 }
 
 // 첨부 단계 — 한 칸(사진·서류)의 [보기]/[내려받기].
-//   수정 중이면 '마지막 제출본'과 '수정 중' 파일을 나눠서(같은 파일이면 한 줄).
-function MyFileVersions({
-  slug,
-  file,
-  editing,
-}: {
-  slug: string;
-  file: MyApplicationFile;
-  editing: boolean;
-}) {
-  const rows: { key: string; tag: string | null; tone: "green" | "orange" | "gray"; version: "submitted" | "current" }[] = [];
-  if (editing) {
-    if (file.hasCurrent && !file.same)
-      rows.push({ key: "cur", tag: "수정 중 파일 (아직 안 냄)", tone: "orange", version: "current" });
-    if (file.hasSubmitted)
-      rows.push({
-        key: "sub",
-        tag: file.same ? "마지막 제출본 · 수정 중에도 그대로" : "마지막 제출본",
-        tone: "green",
-        version: "submitted",
-      });
-  } else if (file.hasSubmitted) {
-    // 제출한 지원서(읽기 전용·마감 후 열람)는 마지막 제출본 파일.
-    rows.push({ key: "sub", tag: "제출본", tone: "green", version: "submitted" });
-  } else if (file.hasCurrent) {
-    rows.push({ key: "cur", tag: null, tone: "green", version: "current" });
-  }
-  if (rows.length === 0) return null;
+//   제출한 지원서면 제출본 파일, 작성 중이면 지금 올린 파일.
+function MyFileVersions({ slug, file }: { slug: string; file: MyApplicationFile }) {
+  const version: "submitted" | "current" | null = file.hasSubmitted
+    ? "submitted"
+    : file.hasCurrent
+      ? "current"
+      : null;
+  if (!version) return null;
   return (
     <div className="mt-3 flex flex-col gap-2 border-t border-[#EEF0F2] pt-3">
-      {rows.map((r) => (
-        <div key={r.key} className="flex flex-wrap items-center justify-between gap-2">
-          {r.tag ? (
-            <span
-              className={`rounded-md px-2 py-0.5 text-xs font-bold ${
-                r.tone === "orange" ? "bg-[#FFF3E0] text-[#C25E00]" : "bg-[#E7F7EE] text-[#12A150]"
-              }`}
-            >
-              {r.tag}
-            </span>
-          ) : (
-            <span className="text-[13px] text-[#6B7684]">올린 파일</span>
-          )}
-          <FileActions slug={slug} slot={file.slot} version={r.version} label={file.label} size="sm" />
-        </div>
-      ))}
-      {editing && file.hasSubmitted && !file.hasCurrent && (
-        <p className="text-[13px] text-[#8A4B00]">수정 중 지원서에서는 이 파일을 지웠어요.</p>
-      )}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {version === "submitted" ? (
+          <span className="rounded-md bg-[#E7F7EE] px-2 py-0.5 text-xs font-bold text-[#12A150]">제출본</span>
+        ) : (
+          <span className="text-[13px] text-[#6B7684]">올린 파일</span>
+        )}
+        <FileActions slug={slug} slot={file.slot} version={version} label={file.label} size="sm" />
+      </div>
     </div>
   );
 }

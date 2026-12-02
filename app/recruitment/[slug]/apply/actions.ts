@@ -69,9 +69,10 @@ import {
 //     카카오 계정 행(recruitment_applicants)은 '같은 사람' 확인과 접수번호만 씁니다.
 //     → 다른 공고에 지원해도 이전 공고 지원서는 바뀌지 않습니다.
 //     새 공고는 [이전 지원서 불러오기](loadPreviousApplication)로 복사해 채웁니다.
-//   * 제출 후 마감 전 수정 — [수정하기](startEditApplication) → 수정 내용은 edit_draft 에만
-//     저장(심사는 계속 마지막 제출본) → [다시 제출] 때 직전 제출본을
-//     recruitment_application_versions 에 보관하고 본문을 바꿉니다. 마감 후에는 모두 거부.
+//   * 2026-12 정책 변경 — 제출 후에는 지원자 스스로 고칠 수 없습니다(수정 시작·재제출·
+//     제출 후 저장·업로드 모두 거부). 예전에 만들어진 edit_draft 는 그대로 두되 지원자에게는
+//     마지막 제출본만 보입니다. 예외: 관장·부장이 심사 화면에서 [작성 중으로 되돌리기]
+//     (직전 제출본은 recruitment_application_versions 에 보관) → 지원자가 다시 작성·제출.
 //   * 첨부서류는 hr-documents Private 버킷의
 //     recruitment/{posting_id}/{applicant_id}/ 경로에 저장됩니다.
 // =====================================================================
@@ -197,9 +198,7 @@ export type RecruitmentApplication = {
   applicant_id: string;
   status: RecruitmentApplicationStatus;
   submitted_at: string | null;
-  // 제출 후 마감 전 수정 중(edit_draft 있음) — 다시 제출 전까지 심사는 마지막 제출본.
-  editing: boolean;
-  // 수정 재제출 횟수(0 = 처음 제출본 그대로).
+  // 제출본 보관 횟수(예전 수정 재제출·관리자 되돌리기). 0 = 처음 제출본 그대로.
   revision_count: number;
   last_submitted_at: string | null;
   // 마지막 저장(작성 중·수정 중 내용 포함) — '마지막 저장 n분 전' 표시용.
@@ -275,13 +274,6 @@ function formToApplicant(
   };
 }
 
-function editDraftOf(raw: Record<string, unknown>): Record<string, unknown> | null {
-  const d = raw.edit_draft;
-  return d != null && typeof d === "object" && !Array.isArray(d)
-    ? (d as Record<string, unknown>)
-    : null;
-}
-
 function normalizeApplication(
   raw: Record<string, unknown>
 ): RecruitmentApplication {
@@ -291,7 +283,6 @@ function normalizeApplication(
     applicant_id: String(raw.applicant_id ?? ""),
     status: (raw.status as RecruitmentApplicationStatus) ?? "draft",
     submitted_at: (raw.submitted_at as string | null) ?? null,
-    editing: editDraftOf(raw) != null,
     revision_count: Number(raw.revision_count ?? 0) || 0,
     last_submitted_at: (raw.last_submitted_at as string | null) ?? null,
     updated_at: (raw.updated_at as string | null) ?? null,
@@ -401,12 +392,11 @@ async function postingTitleOf(postingId: string): Promise<string> {
 // =====================================================================
 // 지원서 조회 — 카카오 세션의 본인 + 이 공고 지원서.
 //   * applicant  = 이 공고 지원서의 '마지막 제출본(또는 작성 중)' 입력값
-//   * editApplicant = 제출 후 수정 중이면 그 수정 내용(아니면 null)
+//     (예전 수정 중 내용 edit_draft 는 지원자에게 보이지 않음)
 //   * hasPrevious = 다른 공고에 낸 지원서가 있어 [이전 지원서 불러오기] 가능
 // =====================================================================
 export async function getApplicationDraft(slug: string): Promise<{
   applicant: RecruitmentApplicant;
-  editApplicant: RecruitmentApplicant | null;
   application: RecruitmentApplication | null;
   hasPrevious: boolean;
   // 불러오기 확인창 문구 — "○○ 공고에 낸 지원서(○월 ○일)".
@@ -423,11 +413,9 @@ export async function getApplicationDraft(slug: string): Promise<{
 
   const row = await findExistingApplication(posting.id, person.id);
   const prev = await findPreviousApplication(person.id, posting.id);
-  const draft = row ? editDraftOf(row) : null;
 
   return {
     applicant: formToApplicant(row, person),
-    editApplicant: draft ? formToApplicant(draft, person) : null,
     application: row ? normalizeApplication(row) : null,
     hasPrevious: prev != null,
     previous: prev
@@ -621,9 +609,8 @@ async function sendApplicationReceiptMail(input: {
     `접수번호를 비공개 처리합니다. 본인 여부는 위 접수번호 뒷 4자리(${last4})로`,
     "확인해 주시기 바랍니다.",
     "",
-    "접수 마감 전까지는 같은 카카오 계정으로 로그인해 제출한 지원서를 수정해",
-    "다시 제출할 수 있고, 마감 뒤에도 채용 절차가 끝나기 전까지는 제출한",
-    "지원서를 다시 확인하실 수 있습니다.",
+    "제출한 지원서는 같은 카카오 계정으로 로그인해 아래 주소에서 확인하실 수",
+    "있습니다(채용 절차가 끝나기 전까지).",
     applyUrl,
     "",
     "본 메일은 발신 전용입니다.",
@@ -676,8 +663,7 @@ async function notifyDraftStart(posting: ApplyPosting, slug: string, formName: u
 // =====================================================================
 // 임시저장 — 어느 탭에서든 호출 가능. 어떤 필드도 필수 아님.
 //   * 작성 중(draft): 이 공고 지원서 본문에 저장.
-//   * 제출 후 수정 중(submitted + 마감 전): edit_draft 에만 저장 — 심사는 마지막 제출본.
-//   * 그 외(심사 진행됨) 는 거부.
+//   * 제출한 뒤(submitted 이후)는 거부 — 2026-12 제출 후 지원자 수정 불가.
 // =====================================================================
 export async function saveApplicationDraft(
   slug: string,
@@ -692,31 +678,8 @@ export async function saveApplicationDraft(
     const formRow = buildApplicationFormRow(formData, kakaoId);
     const nowIso = new Date().toISOString();
 
-    if (existing && existing.status === "submitted") {
-      // 제출본 수정 중 — 사진·첨부는 지금 수정 내용(없으면 제출본)의 것을 그대로.
-      const base = editDraftOf(existing) ?? existing;
-      const draft = {
-        ...applicationSnapshot(base),
-        ...formRow,
-      };
-      const { error } = await supabaseAdmin
-        .from("recruitment_applications")
-        .update({ edit_draft: draft, updated_at: nowIso })
-        .eq("id", String(existing.id));
-      if (error) throw new Error(error.message);
-      revalidatePath(`/recruitment/${slug}/apply`);
-      return {
-        ok: true,
-        applicantId: person.id,
-        applicationId: String(existing.id),
-        applicantNumber: person.applicant_number,
-      };
-    }
     if (existing && existing.status !== "draft") {
-      return {
-        ok: false,
-        message: "심사가 시작된 지원서는 수정할 수 없습니다.",
-      };
+      return { ok: false, message: NO_EDIT_AFTER_SUBMIT };
     }
 
     // recruitment_applications upsert(draft) — 이 공고 지원서에만 저장.
@@ -768,7 +731,9 @@ export async function saveApplicationDraft(
 
 // =====================================================================
 // 제출 — 탭 9 동의 확인 후 호출.
-//   * 처음 제출(draft → submitted) 과 수정 재제출(submitted 그대로) 둘 다 여기로.
+//   * 작성 중(draft) → submitted 만. 이미 제출한 지원서는 거부(2026-12 수정 불가).
+//   * 관리자가 [작성 중으로 되돌리기] 한 지원서(submitted_at 있음)를 다시 내면 처음 제출 시각은
+//     그대로 두고 마지막 제출 시각만 바꾸며, 접수 안내 메일·문자는 다시 보내지 않습니다.
 //   * 필수 입력값(이름/생년월일/연락처/이메일) 및 필수 첨부서류 검증.
 //   * 동의 3종 모두 true 여야 통과. 마감 시각 지났으면 거부.
 // =====================================================================
@@ -834,12 +799,11 @@ export async function submitApplication(
       };
     }
 
-    if (existing && existing.status === "submitted") {
-      return await resubmit(posting, slug, person, existing, formRow);
-    }
     if (existing && existing.status !== "draft") {
-      return { ok: false, message: "이미 접수 완료된 지원서입니다." };
+      return { ok: false, message: NO_EDIT_AFTER_SUBMIT };
     }
+    const firstSubmittedAt = (existing?.submitted_at as string | null | undefined) ?? null;
+    const reopened = firstSubmittedAt != null;
 
     // 필수 첨부서류 검증 — 이 공고 지원서에 저장된 documents 확인.
     const documents = normalizeDocumentMap(existing?.documents);
@@ -862,11 +826,11 @@ export async function submitApplication(
           applicant_id: person.id,
           ...formRow,
           status: "submitted",
-          submitted_at: nowIso,
+          submitted_at: firstSubmittedAt ?? nowIso,
           last_submitted_at: nowIso,
           status_changed_by: APPLICANT_ACTOR,
           status_changed_at: nowIso,
-          status_note: "지원서 제출",
+          status_note: reopened ? "되돌린 지원서 다시 제출" : "지원서 제출",
           updated_at: nowIso,
         },
         { onConflict: "posting_id,applicant_id" }
@@ -877,6 +841,16 @@ export async function submitApplication(
     const applicationId = String((appRow as { id: unknown }).id);
 
     revalidatePath(`/recruitment/${slug}/apply`);
+
+    if (reopened) {
+      await notifyAdmins(posting, slug, `${name}님 되돌린 지원서 다시 제출`);
+      return {
+        ok: true,
+        applicantId: person.id,
+        applicationId,
+        applicantNumber: person.applicant_number,
+      };
+    }
 
     // 지원자 접수완료 메일(부가기능) — 슬랙 알림과 같은 원칙으로 완전 격리합니다.
     //   * 이 지점은 draft → submitted 전이에서만 도달합니다 → 중복 발송 없음.
@@ -896,7 +870,7 @@ export async function submitApplication(
       );
     }
 
-    // 접수 안내 문자(부가기능) — 처음 제출 때만(수정 재제출은 위 resubmit 으로 빠져 여기 안 옴).
+    // 접수 안내 문자(부가기능) — 처음 제출 때만(되돌린 뒤 다시 낸 경우는 위에서 끝남).
     //   번호가 없거나 형식이 틀리면 조용히 건너뜁니다. 실패해도 제출은 성공.
     try {
       if (!smsPhoneProblem(phone)) {
@@ -939,161 +913,25 @@ export async function submitApplication(
   }
 }
 
-// 수정 재제출 — 직전 제출본을 이력(recruitment_application_versions)에 보관하고 본문 교체.
-//   * 동시에 두 번 눌러도 이력 번호(unique)와 revision_count 조건으로 한 번만 반영.
-async function resubmit(
-  posting: ApplyPosting,
-  slug: string,
-  person: { id: string; applicant_number: string },
-  existing: Record<string, unknown>,
-  formRow: Record<string, unknown>
-): Promise<SaveOk | SaveErr> {
-  const applicationId = String(existing.id);
-  const source = editDraftOf(existing) ?? existing;
-  const documents = normalizeDocumentMap(source.documents);
-  const missingDocs = posting.required_documents
-    .filter((d) => d.required && !documents[d.key])
-    .map((d) => d.label);
-  if (missingDocs.length > 0) {
-    return {
-      ok: false,
-      message: `필수 첨부서류가 누락되었습니다: ${missingDocs.join(", ")}`,
-    };
-  }
-
-  const prevCount = Number(existing.revision_count ?? 0) || 0;
-  const version = prevCount + 1;
-  const { data: verRow, error: verErr } = await supabaseAdmin
-    .from("recruitment_application_versions")
-    .insert({
-      application_id: applicationId,
-      version,
-      data: applicationSnapshot(existing),
-      submitted_at:
-        (existing.last_submitted_at as string | null) ??
-        (existing.submitted_at as string | null) ??
-        null,
-    })
-    .select("id")
-    .single();
-  if (verErr) {
-    if (/duplicate|unique/i.test(verErr.message))
-      return { ok: false, message: "이미 다시 제출되었습니다. 새로 고침해 주세요." };
-    throw new Error(verErr.message);
-  }
-  const versionId = String((verRow as { id: unknown }).id);
-
-  const nowIso = new Date().toISOString();
-  const { data: updated, error: upErr } = await supabaseAdmin
-    .from("recruitment_applications")
-    .update({
-      ...formRow,
-      photo_url: (source.photo_url as string | null) ?? null,
-      documents,
-      edit_draft: null,
-      revision_count: version,
-      last_submitted_at: nowIso,
-      updated_at: nowIso,
-    })
-    .eq("id", applicationId)
-    .eq("status", "submitted")
-    .eq("revision_count", prevCount)
-    .select("id")
-    .maybeSingle();
-  if (upErr || !updated) {
-    await supabaseAdmin
-      .from("recruitment_application_versions")
-      .delete()
-      .eq("id", versionId);
-    if (upErr) throw new Error(upErr.message);
-    return { ok: false, message: "심사가 시작되었거나 이미 다시 제출되었습니다. 새로 고침해 주세요." };
-  }
-
-  // 상태는 그대로(submitted)라 트리거가 남기지 않으므로 직접 한 줄.
-  const { error: logErr } = await supabaseAdmin.from("recruitment_status_logs").insert({
-    application_id: applicationId,
-    from_status: "submitted",
-    to_status: "submitted",
-    changed_by: APPLICANT_ACTOR,
-    note: `수정 재제출 (${version}회)`,
-  });
-  if (logErr) console.warn("[recruitment] 수정 재제출 기록 실패:", logErr.message);
-
-  revalidatePath(`/recruitment/${slug}/apply`);
-  await notifyAdmins(
-    posting,
-    slug,
-    `${String(formRow.name ?? "")}님 지원서 수정 재제출(${version}회)`
-  );
-  return {
-    ok: true,
-    applicantId: person.id,
-    applicationId,
-    applicantNumber: person.applicant_number,
-  };
-}
-
 // =====================================================================
-// 제출 후 수정 시작 / 취소 — 마감 전, 상태가 '접수완료(submitted)' 일 때만.
+// 제출 후 수정 시작 / 취소 — 2026-12 정책 변경: 지원자 스스로 수정 불가. 언제나 거부합니다.
+//   (예전 화면·오래된 탭에서 불러도 아무것도 바꾸지 않음. 이미 있는 edit_draft 는 그대로 둠)
+//   수정이 꼭 필요하면 관장·부장이 심사 화면에서 [작성 중으로 되돌리기].
 // =====================================================================
+const NO_EDIT_AFTER_SUBMIT = "제출한 지원서는 고칠 수 없어요. 꼭 고쳐야 하면 센터(051-988-0924)로 연락해 주세요.";
+
 export async function startEditApplication(
   slug: string
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    const posting = await loadOpenPosting(slug);
-    const kakaoId = await requireKakaoId();
-    const person = await findPerson(kakaoId);
-    if (!person) return { ok: false, message: "지원서를 찾을 수 없습니다." };
-    const existing = await findExistingApplication(posting.id, person.id);
-    if (!existing || existing.status !== "submitted")
-      return { ok: false, message: "접수완료 상태의 지원서만 수정할 수 있습니다." };
-    if (!editDraftOf(existing)) {
-      const { error } = await supabaseAdmin
-        .from("recruitment_applications")
-        .update({
-          edit_draft: applicationSnapshot(existing),
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", String(existing.id));
-      if (error) throw new Error(error.message);
-    }
-    revalidatePath(`/recruitment/${slug}/apply`);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : "수정을 시작하지 못했습니다." };
-  }
+  void slug;
+  return { ok: false, message: NO_EDIT_AFTER_SUBMIT };
 }
 
 export async function cancelEditApplication(
   slug: string
 ): Promise<{ ok: true } | { ok: false; message: string }> {
-  try {
-    const posting = await getApplyPosting(slug);
-    if (!posting) return { ok: false, message: "공고를 찾을 수 없습니다." };
-    const kakaoId = await requireKakaoId();
-    const person = await findPerson(kakaoId);
-    if (!person) return { ok: false, message: "지원서를 찾을 수 없습니다." };
-    const existing = await findExistingApplication(posting.id, person.id);
-    if (!existing) return { ok: false, message: "지원서를 찾을 수 없습니다." };
-    const draft = editDraftOf(existing);
-    if (!draft) return { ok: true };
-
-    // 수정 중에 새로 올린 파일만 정리(제출본이 쓰는 파일은 그대로).
-    const keep = new Set(applicationFilePaths({ ...existing, edit_draft: null }));
-    const orphan = applicationFilePaths({ photo_url: draft.photo_url, documents: draft.documents })
-      .filter((p) => !keep.has(p) && isInPostingFolder(p, posting.id, person.id));
-
-    const { error } = await supabaseAdmin
-      .from("recruitment_applications")
-      .update({ edit_draft: null, updated_at: new Date().toISOString() })
-      .eq("id", String(existing.id));
-    if (error) throw new Error(error.message);
-    if (orphan.length > 0) await removeHrDocuments(orphan);
-    revalidatePath(`/recruitment/${slug}/apply`);
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, message: e instanceof Error ? e.message : "수정 취소 중 오류가 발생했습니다." };
-  }
+  void slug;
+  return { ok: false, message: NO_EDIT_AFTER_SUBMIT };
 }
 
 // =====================================================================
@@ -1248,8 +1086,7 @@ export async function undoLoadPreviousApplication(
 //       · 접수 기간 안의 게시된 공고
 //       · 카카오 세션(서명 쿠키) — 지원자 행은 세션의 kakao_id 로만 찾습니다
 //       · 폼의 applicant_id 는 세션 지원자와 같은지 대조만(다르면 거부)
-//       · 그 공고의 지원서가 '작성 중(draft)' 이거나 '제출 후 수정 중(edit_draft 있음)'
-//   * 수정 중에 올린 파일은 이름 뒤에 -r{n}(다음 제출 번호)을 붙여 제출본 파일을 덮지 않습니다.
+//       · 그 공고의 지원서가 '작성 중(draft)' 일 때만(제출 후에는 거부 — 2026-12 수정 불가)
 //   * 저장 경로는 서버가 만듭니다 — lib/applicantUpload applicantStoragePath.
 //   * 파일은 MIME 과 실제 바이트 시그니처가 모두 맞아야 합니다.
 // =====================================================================
@@ -1258,14 +1095,13 @@ type OwnEditable = {
   posting: ApplyPosting;
   applicantId: string;
   applicationId: string;
-  mode: "draft" | "edit";
-  // 이번 저장 대상(작성 중 본문 또는 수정 내용)의 사진·첨부.
+  // 작성 중 본문의 사진·첨부.
   photoPath: string | null;
   documents: Record<string, string>;
-  // 수정 중일 때 — 제출본이 쓰는 파일(지우면 안 됨)과 다음 제출 번호.
-  submittedPaths: Set<string>;
-  nextRevision: number;
-  draft: Record<string, unknown> | null;
+  // 관리자가 [작성 중으로 되돌리기] 한 지원서 — 보관된 제출본(versions)이 쓰는 파일은
+  //   지우지 않고, 새 파일은 -r{n} 을 붙여 보관본 파일을 덮지 않습니다.
+  archivedPaths: Set<string>;
+  revisionSuffix: string;
 };
 
 async function requireOwnEditable(
@@ -1283,67 +1119,55 @@ async function requireOwnEditable(
   const application = await findExistingApplication(posting.id, own.applicantId);
   if (!application)
     throw new Error("먼저 임시저장으로 이 공고의 지원서를 만들어주세요.");
+  if (application.status !== "draft") throw new Error(NO_EDIT_AFTER_SUBMIT);
 
-  if (application.status === "draft") {
-    return {
-      posting,
-      applicantId: own.applicantId,
-      applicationId: String(application.id),
-      mode: "draft",
-      photoPath: typeof application.photo_url === "string" ? application.photo_url : null,
-      documents: normalizeDocumentMap(application.documents),
-      submittedPaths: new Set(),
-      nextRevision: 0,
-      draft: null,
-    };
+  const revisions = Number(application.revision_count ?? 0) || 0;
+  const archivedPaths = new Set<string>();
+  if (revisions > 0) {
+    const { data, error } = await supabaseAdmin
+      .from("recruitment_application_versions")
+      .select("data")
+      .eq("application_id", String(application.id));
+    if (error) throw new Error(error.message);
+    for (const v of (data ?? []) as { data?: unknown }[]) {
+      const d = v.data;
+      if (d && typeof d === "object" && !Array.isArray(d))
+        for (const p of applicationFilePaths(d as Record<string, unknown>)) archivedPaths.add(p);
+    }
   }
-  const draft = editDraftOf(application);
-  if (application.status === "submitted" && draft) {
-    return {
-      posting,
-      applicantId: own.applicantId,
-      applicationId: String(application.id),
-      mode: "edit",
-      photoPath: typeof draft.photo_url === "string" ? draft.photo_url : null,
-      documents: normalizeDocumentMap(draft.documents),
-      submittedPaths: new Set(applicationFilePaths({ ...application, edit_draft: null })),
-      nextRevision: (Number(application.revision_count ?? 0) || 0) + 1,
-      draft,
-    };
-  }
-  throw new Error(
-    application.status === "submitted"
-      ? "먼저 [수정하기]를 눌러주세요."
-      : "이미 접수 완료된 지원서는 수정할 수 없습니다."
-  );
+  return {
+    posting,
+    applicantId: own.applicantId,
+    applicationId: String(application.id),
+    photoPath: typeof application.photo_url === "string" ? application.photo_url : null,
+    documents: normalizeDocumentMap(application.documents),
+    archivedPaths,
+    revisionSuffix: revisions > 0 ? `-r${revisions + 1}` : "",
+  };
 }
 
-// 수정 중이면 -r{n} 을 붙인 저장 칸 이름.
+// 저장 칸 이름 — 되돌린 지원서면 -r{n} 을 붙임.
 function slotFor(own: OwnEditable, slot: string): string {
-  return own.mode === "edit" ? `${slot}-r${own.nextRevision}` : slot;
+  return `${slot}${own.revisionSuffix}`;
 }
 
-// 이번 저장 대상에 사진·첨부 반영 — 작성 중이면 본문, 수정 중이면 edit_draft.
+// 작성 중 본문에 사진·첨부 반영.
 async function writeOwnFiles(
   own: OwnEditable,
   patch: { photo_url?: string | null; documents?: Record<string, string> }
 ): Promise<void> {
-  const nowIso = new Date().toISOString();
-  const update =
-    own.mode === "draft"
-      ? { ...patch, updated_at: nowIso }
-      : { edit_draft: { ...(own.draft ?? {}), ...patch }, updated_at: nowIso };
   const { error } = await supabaseAdmin
     .from("recruitment_applications")
-    .update(update)
-    .eq("id", own.applicationId);
+    .update({ ...patch, updated_at: new Date().toISOString() })
+    .eq("id", own.applicationId)
+    .eq("status", "draft");
   if (error) throw new Error(error.message);
 }
 
-// 옛 파일 정리 — 이 공고·본인 폴더 것이고, 제출본이 쓰지 않을 때만.
+// 옛 파일 정리 — 이 공고·본인 폴더 것이고, 보관된 제출본이 쓰지 않을 때만.
 async function removeIfOwnLoose(own: OwnEditable, path: string | null, keep?: string) {
   if (!path || path === keep) return;
-  if (own.submittedPaths.has(path)) return;
+  if (own.archivedPaths.has(path)) return;
   if (!isInPostingFolder(path, own.posting.id, own.applicantId)) return;
   await removeHrDocuments([path]);
 }
@@ -1514,10 +1338,11 @@ export async function signApplicantStoragePath(
   if (!person) return null;
   const { data } = await supabaseAdmin
     .from("recruitment_applications")
-    .select("photo_url, documents, edit_draft")
+    .select("photo_url, documents")
     .eq("applicant_id", person.id);
+  // 지원서 본문(작성 중·제출본)에 기록된 파일만 — 예전 수정 중 내용(edit_draft)은 빼고.
   const recorded = ((data ?? []) as Record<string, unknown>[]).flatMap((r) =>
-    applicationFilePaths(r)
+    applicationFilePaths({ ...r, edit_draft: null })
   );
   const own = {
     applicantId: person.id,
@@ -1541,8 +1366,8 @@ export type MyApplicationFile = {
   slot: string;
   label: string;
   hasSubmitted: boolean; // 마지막 제출본에 있음
-  hasCurrent: boolean; // 지금 쓰는(수정 중이면 수정 중) 지원서에 있음
-  same: boolean; // 제출본과 수정 중이 같은 파일
+  hasCurrent: boolean; // 작성 중 본문에 있음(지원자 화면은 예전 수정 중 내용을 보지 않음)
+  same: boolean; // 제출본과 같은 파일
   submittedKind: "image" | "pdf" | null;
   currentKind: "image" | "pdf" | null;
 };
@@ -1556,9 +1381,10 @@ async function myApplicationRow(
   if (!posting) return null;
   const person = await findPerson(session.kakaoId);
   if (!person) return null;
-  const row = await findExistingApplication(posting.id, person.id);
-  if (!row) return null;
-  return { posting, applicantId: person.id, row };
+  const found = await findExistingApplication(posting.id, person.id);
+  if (!found) return null;
+  // 지원자에게는 마지막 제출본(작성 중이면 본문)만 — 예전 수정 중 내용(edit_draft)은 빼고 봅니다.
+  return { posting, applicantId: person.id, row: { ...found, edit_draft: null } };
 }
 
 function fileKind(path: string | null): "image" | "pdf" | null {
@@ -1618,11 +1444,11 @@ export async function signMyApplicationFile(
 
 // =====================================================================
 // 내 지원서 요약 — 공고 상세 화면의 상태 배지용(카카오 로그인 상태에서만).
-//   작성 중 / 제출 완료 / 수정 중 + 마지막 제출 시각. 지원서가 없으면 null.
+//   작성 중 / 제출 완료 + 마지막 제출 시각. 지원서가 없으면 null.
 // =====================================================================
 export async function getMyApplicationSummary(slug: string): Promise<{
-  state: "draft" | "submitted" | "editing";
-  name: string; // 지원서에 적은 이름(수정 중이면 수정 중 이름) — 로그인 표시용
+  state: "draft" | "submitted";
+  name: string; // 지원서에 적은 이름 — 로그인 표시용
   
   lastSubmittedAt: string | null;
   updatedAt: string | null;
@@ -1637,8 +1463,8 @@ export async function getMyApplicationSummary(slug: string): Promise<{
   if (!row) return null;
   const app = normalizeApplication(row);
   return {
-    state: app.status === "draft" ? "draft" : app.editing ? "editing" : "submitted",
-    name: String((editDraftOf(row) ?? row).name ?? "").trim(),
+    state: app.status === "draft" ? "draft" : "submitted",
+    name: String(row.name ?? "").trim(),
     lastSubmittedAt: app.last_submitted_at ?? app.submitted_at,
     updatedAt: app.updated_at,
   };

@@ -44,7 +44,7 @@ export default async function MyApplicationPage({
   const open = recruitmentTiming(posting.application_start, posting.application_end, now) === "open";
   const [draft, files] = await Promise.all([getApplicationDraft(slug), listMyApplicationFiles(slug)]);
   const app = draft?.application ?? null;
-  const state = !app ? "none" : app.status === "draft" ? "draft" : app.editing ? "editing" : "submitted";
+  const state = !app ? "none" : app.status === "draft" ? "draft" : "submitted";
 
   return (
     <MyApplicationView
@@ -53,13 +53,11 @@ export default async function MyApplicationPage({
       applicationEnd={posting.application_end}
       open={open}
       state={state}
-      canEdit={open && app?.status === "submitted"}
       applicantNumber={draft?.applicant.applicant_number ?? ""}
       lastSubmittedAt={app?.last_submitted_at ?? app?.submitted_at ?? null}
-      revisionCount={app?.revision_count ?? 0}
       savedAgo={agoLabel(app?.updated_at, now)}
-      justSubmitted={submitted === "1" ? "first" : submitted === "re" ? "re" : null}
-      accountName={draft?.editApplicant?.name || draft?.applicant.name || session.nickname || ""}
+      justSubmitted={submitted === "1"}
+      accountName={draft?.applicant.name || session.nickname || ""}
       files={files}
     />
   );
