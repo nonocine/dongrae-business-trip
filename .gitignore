@@ -55,3 +55,6 @@ next-env.d.ts
 
 # 검증 스크립트 결과물 (스크린샷·캡처 PNG/PDF)
 /test-output/
+
+# 로컬 전용 스크립트(캡처 등) — 커밋하지 않음
+/scripts/local/
