@@ -304,8 +304,10 @@ export function MessageScreen({
   icon = "clock",
   tone = "blue",
   actions,
+  right,
 }: {
   backHref: string;
+  right?: ReactNode; // 상단바 오른쪽(로그인 표시 등)
   title: string;
   lead?: ReactNode;
   icon?: IconName;
@@ -314,7 +316,7 @@ export function MessageScreen({
 }) {
   return (
     <Screen layout="card480">
-      <TopBar backHref={backHref} />
+      <TopBar backHref={backHref} right={right} />
       <div className="flex flex-col gap-3.5 px-6 pt-3 lg:px-10 lg:pt-6">
         <span
           className={`flex h-14 w-14 items-center justify-center rounded-full ${

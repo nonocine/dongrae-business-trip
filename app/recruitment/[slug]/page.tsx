@@ -3,7 +3,7 @@ import { getRecruitmentPosting } from "./actions";
 import { recruitmentTiming } from "@/lib/recruitmentStatus";
 import { agoLabel, daysLeftKst } from "@/lib/recruitmentPublicFormat";
 import RecruitmentViewTracker from "@/app/recruitment/[slug]/RecruitmentViewTracker";
-import { getMyApplicationSummary } from "@/app/recruitment/[slug]/apply/actions";
+import { getKakaoSession, getMyApplicationSummary } from "@/app/recruitment/[slug]/apply/actions";
 import PostingDetailView from "./PostingDetailView";
 import SavedToast from "./SavedToast";
 
@@ -28,7 +28,7 @@ export default async function RecruitmentPostingPage({
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const timing = recruitmentTiming(posting.application_start, posting.application_end, now);
-  const mine = await getMyApplicationSummary(slug);
+  const [mine, session] = await Promise.all([getMyApplicationSummary(slug), getKakaoSession()]);
 
   return (
     <>
@@ -41,6 +41,8 @@ export default async function RecruitmentPostingPage({
         timing={timing}
         daysLeft={daysLeftKst(posting.application_end, now)}
         mine={mine ? { state: mine.state, savedAgo: agoLabel(mine.updatedAt, now) } : null}
+        // 카카오 로그인 상태면 "○○님으로 로그인됨 · [로그아웃]" — 이름은 지원서에 적은 이름, 없으면 카카오 닉네임.
+        accountName={session ? mine?.name || session.nickname || "" : null}
       />
     </>
   );

@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { getApplicationDraft, getApplyPosting, getKakaoSession } from "../apply/actions";
+import { getApplicationDraft, getApplyPosting, getKakaoSession, listMyApplicationFiles } from "../apply/actions";
 import { recruitmentTiming } from "@/lib/recruitmentStatus";
 import { agoLabel, kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
 import { KakaoGate } from "../ApplicantUi";
@@ -42,7 +42,7 @@ export default async function MyApplicationPage({
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now();
   const open = recruitmentTiming(posting.application_start, posting.application_end, now) === "open";
-  const draft = await getApplicationDraft(slug);
+  const [draft, files] = await Promise.all([getApplicationDraft(slug), listMyApplicationFiles(slug)]);
   const app = draft?.application ?? null;
   const state = !app ? "none" : app.status === "draft" ? "draft" : app.editing ? "editing" : "submitted";
 
@@ -59,6 +59,8 @@ export default async function MyApplicationPage({
       revisionCount={app?.revision_count ?? 0}
       savedAgo={agoLabel(app?.updated_at, now)}
       justSubmitted={submitted === "1" ? "first" : submitted === "re" ? "re" : null}
+      accountName={draft?.editApplicant?.name || draft?.applicant.name || session.nickname || ""}
+      files={files}
     />
   );
 }

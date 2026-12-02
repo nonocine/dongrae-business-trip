@@ -9,6 +9,7 @@ import ApplyForm from "./ApplyForm";
 import { recruitmentTiming } from "@/lib/recruitmentStatus";
 import { kstDeadlineLong, kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
 import { KakaoGate, MessageScreen, btnMain } from "../ApplicantUi";
+import { AccountMenu } from "../ApplicantSession";
 
 // 임시저장 후 페이지 재방문 시 최신 상태가 반영되도록 동적 렌더.
 export const dynamic = "force-dynamic";
@@ -78,6 +79,7 @@ export default async function RecruitmentApplyPage({
         <MessageScreen
           backHref={postingHref}
           tone="gray"
+          right={<AccountMenu slug={slug} name={draft?.applicant.name || session.nickname || ""} />}
           title="접수가 마감됐어요"
           lead="마감 시각이 지나 새 지원서를 내거나 쓰던 지원서를 제출할 수 없어요."
           actions={

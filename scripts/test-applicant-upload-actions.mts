@@ -150,6 +150,7 @@ storage.set("org/center_seal.png", 10);
 const uploads: string[] = [];
 const removed: string[] = [];
 const signed: string[] = [];
+const signedMeta: { path: string; seconds?: number; download?: string }[] = [];
 const copies: [string, string][] = [];
 
 let seq = 0;
@@ -266,8 +267,9 @@ const fakeClient = {
         storage.set(to, storage.get(from)!);
         return { error: null };
       },
-      createSignedUrl: async (p: string) => {
+      createSignedUrl: async (p: string, seconds?: number, opts?: { download?: string }) => {
         signed.push(p);
+        signedMeta.push({ path: p, seconds, download: opts?.download });
         return { data: { signedUrl: `signed://${p}` }, error: null };
       },
     }),
@@ -285,7 +287,9 @@ mock.module("next/headers", {
   namedExports: {
     cookies: async () => ({
       get: (k: string) => (k in cookieJar ? { value: cookieJar[k] } : undefined),
-      delete: () => {},
+      delete: (k: string) => {
+        delete cookieJar[k];
+      },
       set: () => {},
     }),
   },
@@ -621,11 +625,11 @@ loginAs(KAKAO_B);
   assert(snap.agreed.no_disqualification === true && snap.agreed.privacy === true, "스냅샷 agreed 에 확인 기록(기존 값 유지)");
   assert(String(snap.consent_texts.no_disqualification).includes("타 기관 재직 중인 자"), "스냅샷에 당시 지원 불가 문구");
   assert(directorDms.some((t) => t.startsWith("📥") && t.includes("B님 지원 완료") && t.includes("지원자 목록 보기")), "처음 제출 → 관장 DM(지원자 목록 링크)");
-  // 처음 제출 → 접수 안내 문자 1건(번호·접수번호 끝 4자리·마감·내 지원서 주소).
+  // 처음 제출 → 접수 안내 문자 1건(번호·접수번호 전체·마감·내 지원서 주소).
   assert(smsSent.length === 1 && smsSent[0].template === "receipt" && smsSent[0].applicationId === "app-b", "처음 제출 때 접수 문자 1건");
   assert(smsSent[0].to === "01011112222", "지원서에 적은 번호로");
   assert(
-    smsSent[0].text.includes("B님 지원서가 접수되었습니다(접수번호 끝 A-2)") &&
+    smsSent[0].text.includes("B님 지원서가 접수되었습니다. 접수번호 A-2.") &&
       smsSent[0].text.includes("까지 수정할 수 있어요") &&
       smsSent[0].text.includes(`/recruitment/${POSTING.slug}/my`),
     "접수 문자 문구"
@@ -646,6 +650,94 @@ loginAs(KAKAO_B);
   assert(starts.at(-1)!.includes("디닉님 지원서 작성 시작 (작성 중 1명 · 제출 2명)"), "이름 없으면 카카오 닉네임");
   const r2 = await actions.saveApplicationDraft(POSTING.slug, form({ name: "디" }));
   assert(r2.ok && directorDms.filter((t) => t.startsWith("✏️")).length === before + 1, "두 번째 저장 → 다시 안 보냄");
+}
+
+// ---------------------------------------------------------------------
+// 11. 내가 올린 파일 다시 받기 — 카카오 본인 + 이 공고 본인 지원서에 기록된 파일만, 10분 링크
+//     수정 중이면 마지막 제출본·수정 중 파일을 나눠 줌. 다른 사람·다른 공고 파일은 거부.
+// ---------------------------------------------------------------------
+{
+  const E = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+  const KAKAO_E = "kakao-e";
+  const ePhoto = `recruitment/${POSTING.id}/${E}/photo.jpg`;
+  const eResume = `recruitment/${POSTING.id}/${E}/resume.pdf`;
+  const eResumeR1 = `recruitment/${POSTING.id}/${E}/resume-r1.pdf`;
+  const eCertR1 = `recruitment/${POSTING.id}/${E}/cert-r1.png`;
+  const eClosed = `recruitment/${CLOSED.id}/${E}/extra.pdf`;
+  db.recruitment_applicants.push({ id: E, kakao_id: KAKAO_E, applicant_number: "A-9" });
+  db.recruitment_applications.push(
+    {
+      id: "app-e",
+      posting_id: POSTING.id,
+      applicant_id: E,
+      status: "submitted",
+      name: "E 제출본",
+      photo_url: ePhoto,
+      documents: { resume: eResume },
+      edit_draft: { name: "E 수정중", photo_url: ePhoto, documents: { resume: eResumeR1, cert: eCertR1 } },
+    },
+    {
+      id: "app-e-closed",
+      posting_id: CLOSED.id,
+      applicant_id: E,
+      status: "submitted",
+      photo_url: null,
+      documents: { resume: eClosed, extra: eClosed },
+    }
+  );
+
+  loginAs(KAKAO_E);
+  const list = await actions.listMyApplicationFiles(POSTING.slug);
+  const bySlot = Object.fromEntries(list.map((f: Row) => [f.slot, f]));
+  assert(list.map((f: Row) => f.slot).join(",") === "photo,resume,cert", `목록 순서 사진→공고 서류: ${list.map((f: Row) => f.slot)}`);
+  assert(bySlot.photo.same === true && bySlot.photo.hasSubmitted && bySlot.photo.hasCurrent, "사진: 제출본=수정 중 같은 파일");
+  assert(bySlot.resume.same === false && bySlot.resume.hasSubmitted && bySlot.resume.hasCurrent, "이력서: 제출본·수정 중 다른 파일");
+  assert(!bySlot.cert.hasSubmitted && bySlot.cert.hasCurrent && bySlot.cert.currentKind === "image", "자격증: 수정 중에만");
+  assert(!JSON.stringify(list).includes("recruitment/"), "목록에 저장 경로를 내보내지 않음");
+
+  const before = signedMeta.length;
+  const s1 = await actions.signMyApplicationFile(POSTING.slug, "resume", "submitted", "download");
+  assert(s1.ok && s1.url === `signed://${eResume}`, "제출본 이력서 서명");
+  const m1 = signedMeta.at(-1)!;
+  assert(m1.seconds === 600 && m1.download === "이력서.pdf", `10분 링크 + 내려받기 이름: ${JSON.stringify(m1)}`);
+  const s2 = await actions.signMyApplicationFile(POSTING.slug, "resume", "current", "view");
+  assert(s2.ok && s2.url === `signed://${eResumeR1}` && signedMeta.at(-1)!.download === undefined, "수정 중 이력서 보기(내려받기 이름 없음)");
+  const s3 = await actions.signMyApplicationFile(POSTING.slug, "cert", "submitted", "view");
+  assert(!s3.ok, "제출본에 없는 칸 → 거부");
+  // 다른 공고(마감 공고) 지원서에만 있는 칸은 이 공고 화면에서 못 받음.
+  const s4 = await actions.signMyApplicationFile(POSTING.slug, "extra", "current", "download");
+  assert(!s4.ok, "다른 공고 지원서에만 있는 파일 → 거부");
+  // 보관된 예전 공고(비공개) 주소로는 아무것도 못 받음.
+  loginAs(KAKAO_A);
+  const s5 = await actions.signMyApplicationFile(OLD.slug, "photo", "submitted", "view");
+  assert(!s5.ok, "공개되지 않은 공고 → 거부");
+  // 다른 사람 — 같은 칸을 요청해도 자기 파일만(E 폴더 서명 없음).
+  loginAs(KAKAO_B);
+  const s6 = await actions.signMyApplicationFile(POSTING.slug, "resume", "submitted", "view");
+  assert(!s6.ok || !String(s6.url).includes(E), "B 가 요청 → E 파일 서명 없음");
+  // 로그인 없음 · 경로 조작 slot.
+  loginAs(null);
+  assert(!(await actions.signMyApplicationFile(POSTING.slug, "resume", "submitted", "view")).ok, "로그인 없이 거부");
+  assert((await actions.listMyApplicationFiles(POSTING.slug)).length === 0, "로그인 없이 목록 빈 배열");
+  loginAs(KAKAO_E);
+  for (const bad of ["../resume", `../${A}/resume`, ""]) {
+    assert(!(await actions.signMyApplicationFile(POSTING.slug, bad, "submitted", "view")).ok, `slot 조작 거부: ${bad}`);
+  }
+  assert(!(await actions.signMyApplicationFile(POSTING.slug, "resume", "old" as never, "view")).ok, "version 조작 거부");
+  // 기록값이 남의 폴더를 가리키도록 오염돼도 서명하지 않음.
+  const eRow = appRow("app-e");
+  (eRow.documents as Row).resume = `recruitment/${POSTING.id}/${A}/resume.pdf`;
+  assert(!(await actions.signMyApplicationFile(POSTING.slug, "resume", "submitted", "download")).ok, "남의 폴더 경로 기록 → 거부");
+  assert(signedMeta.slice(before).every((m) => m.path.includes(`/${E}/`) || !m.path.includes(`/${A}/`)), "A 폴더 서명 0건");
+  (eRow.documents as Row).resume = eResume;
+
+  // 로그아웃 — 카카오 세션 쿠키 삭제, 공고 상세로.
+  cookieJar.kakao_nickname = "이닉";
+  const lo = await actions.logoutApplicant(POSTING.slug);
+  assert(lo.href === `/recruitment/${POSTING.slug}`, "로그아웃 후 공고 상세로");
+  assert(!("kakao_id" in cookieJar) && !("kakao_nickname" in cookieJar), "카카오 세션 쿠키 삭제");
+  assert((await actions.getKakaoSession()) === null, "로그아웃 뒤 미로그인");
+  assert((await actions.logoutApplicant("../x")).href === "/recruitment", "이상한 slug → 공고 목록");
 }
 
 console.log(`✓ applicant-upload-actions: ${passed}개 확인 통과`);

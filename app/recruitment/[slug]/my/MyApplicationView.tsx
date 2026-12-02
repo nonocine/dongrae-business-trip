@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useState, useTransition } from "react";
 import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import { kstMonthDayTime, kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
-import { startEditApplication } from "../apply/actions";
+import { startEditApplication, type MyApplicationFile } from "../apply/actions";
+import { AccountMenu, MyFilesCard } from "../ApplicantSession";
 import {
   Badge,
   BottomBar,
@@ -37,6 +38,8 @@ export type MyApplicationProps = {
   revisionCount: number;
   savedAgo: string; // 마지막 저장(작성 중·수정 중) "n분 전"
   justSubmitted: "first" | "re" | null; // 제출 직후(?submitted=…)
+  accountName: string; // "○○님으로 로그인됨" 표시용
+  files: MyApplicationFile[]; // 내가 올린 사진·첨부서류(제출본·수정 중)
 };
 
 export default function MyApplicationView(p: MyApplicationProps) {
@@ -45,11 +48,13 @@ export default function MyApplicationView(p: MyApplicationProps) {
   const postingHref = `/recruitment/${p.slug}`;
   const applyHref = `/recruitment/${p.slug}/apply`;
   const deadline = kstSlashDateTime(p.applicationEnd);
+  const account = <AccountMenu slug={p.slug} name={p.accountName} />;
 
   if (p.state === "none") {
     return (
       <MessageScreen
         backHref={postingHref}
+        right={account}
         icon="fileText"
         tone="gray"
         title="아직 지원서가 없어요"
@@ -69,6 +74,7 @@ export default function MyApplicationView(p: MyApplicationProps) {
     return (
       <MessageScreen
         backHref={postingHref}
+        right={account}
         icon="pencil"
         title={p.open ? "작성 중인\n지원서가 있어요" : "제출되지 않은\n지원서예요"}
         lead={
@@ -99,7 +105,7 @@ export default function MyApplicationView(p: MyApplicationProps) {
   const editing = p.state === "editing";
   return (
     <Screen layout="card560">
-      <TopBar backHref={postingHref} backLabel="공고로" />
+      <TopBar backHref={postingHref} backLabel="공고로" right={account} />
       <div className="flex flex-col gap-7 px-6 pt-3 lg:px-10 lg:pt-6">
         <div className="flex flex-col gap-3.5">
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#E8F1FF] text-[#1B64DA]">
@@ -195,6 +201,8 @@ export default function MyApplicationView(p: MyApplicationProps) {
             {error}
           </p>
         )}
+
+        <MyFilesCard slug={p.slug} files={p.files} editing={editing} />
       </div>
 
       <BottomBar>

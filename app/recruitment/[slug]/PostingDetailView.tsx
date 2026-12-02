@@ -19,6 +19,7 @@ import {
   btnSub,
 } from "./ApplicantUi";
 import ShareButton from "./ShareButton";
+import { AccountMenu } from "./ApplicantSession";
 
 // =====================================================================
 // 공고 상세(/recruitment/[slug]) 화면 — 2026-12 리디자인. 순수 표시(데이터는 page.tsx).
@@ -33,11 +34,14 @@ export default function PostingDetailView({
   timing,
   daysLeft,
   mine,
+  accountName = null,
 }: {
   posting: RecruitmentPosting;
   timing: "upcoming" | "open" | "closed";
   daysLeft: number;
   mine: { state: MyApplicationState; savedAgo?: string } | null;
+  // 카카오 로그인 상태면 표시할 이름(로그인 안 했으면 null).
+  accountName?: string | null;
 }) {
   const fields = splitRecruitmentFields(posting.field);
   // 큰 제목 — 공고 편집에서 적은 '지원자 화면 큰 제목'(headline), 없으면 공고 제목 그대로.
@@ -141,7 +145,12 @@ export default function PostingDetailView({
         backHref="/recruitment"
         backLabel="공고 목록"
         center="동래구청소년센터"
-        right={<ShareButton url={recruitmentPostingUrl(posting.slug)} title={posting.title} />}
+        right={
+          <div className="flex items-center gap-1 lg:gap-4">
+            {accountName != null && <AccountMenu slug={posting.slug} name={accountName} />}
+            <ShareButton url={recruitmentPostingUrl(posting.slug)} title={posting.title} />
+          </div>
+        }
       />
 
       {/* PC(1024px 이상): 왼쪽 넓게 + 오른쪽 360px 따라오는 카드 */}

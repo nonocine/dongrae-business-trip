@@ -46,9 +46,14 @@ import {
   type ApplicantFileKind,
 } from "@/lib/applicantUpload";
 import {
+  applicationDownloadName,
   applicationFilePaths,
+  applicationFileSlots,
+  applicationSlotPath,
   applicationSnapshot,
   normalizeDocumentMap,
+  APPLICATION_PHOTO_SLOT,
+  type ApplicationFileVersion,
 } from "@/lib/recruitmentApplicationData";
 
 // =====================================================================
@@ -102,6 +107,14 @@ export async function logoutKakao(): Promise<void> {
   const store = await cookies();
   store.delete(KAKAO_ID_COOKIE);
   store.delete(KAKAO_NICKNAME_COOKIE);
+}
+
+// 지원자 화면 [로그아웃] — 카카오 세션 쿠키를 지우고 공고 상세 주소를 돌려줍니다
+//   (저장은 화면이 먼저 끝낸 뒤 부릅니다). 공용 컴퓨터에서 다 쓴 뒤 쓰라고 안내.
+export async function logoutApplicant(slug: string): Promise<{ href: string }> {
+  await logoutKakao();
+  const safe = /^[A-Za-z0-9_-]{1,128}$/.test(slug ?? "") ? slug : "";
+  return { href: safe ? `/recruitment/${safe}` : "/recruitment" };
 }
 
 async function requireKakaoId(): Promise<string> {
@@ -1454,11 +1467,101 @@ export async function signApplicantStoragePath(
 }
 
 // =====================================================================
+// 내가 올린 파일 다시 받기 (2026-12) — 내 지원서·지원서 작성(첨부 단계) [보기]/[내려받기]
+//   · 카카오 본인 + "이 공고" 본인 지원서 행(본문·수정 중 edit_draft)에 기록된 파일만.
+//     다른 사람 파일·다른 공고 지원서에만 있는 파일은 거부(canSignApplicantPath 규칙 그대로).
+//   · 화면은 경로를 모릅니다 — (slot, version) 만 보내고 서버가 행에서 경로를 다시 찾습니다.
+//   · 링크는 10분짜리 서명 URL. 내려받기는 "이력서.pdf" 같은 이름으로.
+// =====================================================================
+const MY_FILE_URL_SECONDS = 600;
+
+export type MyApplicationFile = {
+  slot: string;
+  label: string;
+  hasSubmitted: boolean; // 마지막 제출본에 있음
+  hasCurrent: boolean; // 지금 쓰는(수정 중이면 수정 중) 지원서에 있음
+  same: boolean; // 제출본과 수정 중이 같은 파일
+  submittedKind: "image" | "pdf" | null;
+  currentKind: "image" | "pdf" | null;
+};
+
+async function myApplicationRow(
+  slug: string
+): Promise<{ posting: ApplyPosting; applicantId: string; row: Record<string, unknown> } | null> {
+  const session = await getKakaoSession();
+  if (!session || !slug) return null;
+  const posting = await getApplyPosting(slug);
+  if (!posting) return null;
+  const person = await findPerson(session.kakaoId);
+  if (!person) return null;
+  const row = await findExistingApplication(posting.id, person.id);
+  if (!row) return null;
+  return { posting, applicantId: person.id, row };
+}
+
+function fileKind(path: string | null): "image" | "pdf" | null {
+  if (!path) return null;
+  return path.toLowerCase().endsWith(".pdf") ? "pdf" : "image";
+}
+
+export async function listMyApplicationFiles(slug: string): Promise<MyApplicationFile[]> {
+  const mine = await myApplicationRow(slug);
+  if (!mine) return [];
+  return applicationFileSlots(mine.row, mine.posting.required_documents).map((s) => ({
+    slot: s.slot,
+    label: s.label,
+    hasSubmitted: !!s.submitted,
+    hasCurrent: !!s.current,
+    same: !!s.submitted && s.submitted === s.current,
+    submittedKind: fileKind(s.submitted),
+    currentKind: fileKind(s.current),
+  }));
+}
+
+export async function signMyApplicationFile(
+  slug: string,
+  slot: string,
+  version: ApplicationFileVersion,
+  mode: "view" | "download"
+): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
+  const denied = { ok: false as const, message: "파일을 열 수 없어요. 다시 로그인해 주세요." };
+  if (!slot || (slot !== APPLICATION_PHOTO_SLOT && !isSafeSlot(slot))) return denied;
+  if (version !== "submitted" && version !== "current") return denied;
+  const mine = await myApplicationRow(slug);
+  if (!mine) return denied;
+  const path = applicationSlotPath(mine.row, slot, version);
+  if (!path) return { ok: false, message: "올린 파일이 없어요." };
+  // 이 공고 지원서 행에 기록된 경로 + 본인 폴더 안일 때만(기존 규칙).
+  const recorded = applicationFilePaths(mine.row);
+  const own = {
+    applicantId: mine.applicantId,
+    photoPath: null,
+    documents: Object.fromEntries(recorded.map((p, i) => [String(i), p])),
+  };
+  if (!canSignApplicantPath(path, own)) return denied;
+  const label =
+    slot === APPLICATION_PHOTO_SLOT
+      ? "증명사진"
+      : mine.posting.required_documents.find((d) => d.key === slot)?.label ?? "첨부서류";
+  const { data, error } = await supabaseAdmin.storage
+    .from(HR_DOCUMENTS_BUCKET)
+    .createSignedUrl(
+      path,
+      MY_FILE_URL_SECONDS,
+      mode === "download" ? { download: applicationDownloadName(label, path) } : undefined
+    );
+  if (error || !data?.signedUrl) return { ok: false, message: "링크를 만들지 못했어요. 잠시 뒤 다시 눌러 주세요." };
+  return { ok: true, url: data.signedUrl };
+}
+
+// =====================================================================
 // 내 지원서 요약 — 공고 상세 화면의 상태 배지용(카카오 로그인 상태에서만).
 //   작성 중 / 제출 완료 / 수정 중 + 마지막 제출 시각. 지원서가 없으면 null.
 // =====================================================================
 export async function getMyApplicationSummary(slug: string): Promise<{
   state: "draft" | "submitted" | "editing";
+  name: string; // 지원서에 적은 이름(수정 중이면 수정 중 이름) — 로그인 표시용
+  
   lastSubmittedAt: string | null;
   updatedAt: string | null;
 } | null> {
@@ -1473,6 +1576,7 @@ export async function getMyApplicationSummary(slug: string): Promise<{
   const app = normalizeApplication(row);
   return {
     state: app.status === "draft" ? "draft" : app.editing ? "editing" : "submitted",
+    name: String((editDraftOf(row) ?? row).name ?? "").trim(),
     lastSubmittedAt: app.last_submitted_at ?? app.submitted_at,
     updatedAt: app.updated_at,
   };

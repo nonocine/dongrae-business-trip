@@ -47,11 +47,14 @@ import {
   signApplicantStoragePath,
   cancelEditApplication,
   loadPreviousApplication,
+  listMyApplicationFiles,
   type ApplyPosting,
+  type MyApplicationFile,
   type RecruitmentApplicant,
   type RecruitmentApplication,
   type RequiredDoc,
 } from "./actions";
+import { AccountMenu, FileActions } from "../ApplicantSession";
 
 type ApplyTabKey =
   | "basic"
@@ -295,6 +298,24 @@ export default function ApplyForm({
   );
   const [docError, setDocError] = useState<string | null>(null);
   const [docBusyKey, setDocBusyKey] = useState<string | null>(null);
+
+  // 내가 올린 파일 [보기]/[내려받기] — 첨부 단계에 들어올 때·올리거나 지울 때마다 서버에서 다시 받음.
+  //   수정 중이면 '마지막 제출본'과 '수정 중' 파일을 나눠 보여 줍니다.
+  const [myFiles, setMyFiles] = useState<MyApplicationFile[]>([]);
+  useEffect(() => {
+    if (tab !== "documents" || !applicantId) return;
+    let alive = true;
+    listMyApplicationFiles(posting.slug)
+      .then((list) => {
+        if (alive) setMyFiles(list);
+      })
+      .catch(() => {
+        /* 목록을 못 받아도 올리기·지우기는 그대로 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [tab, applicantId, posting.slug, docPaths, photoUrl]);
 
   // 사진 임시 URL 발급 — applicant 로드 시 1회. 실패해도 페이지는 살아남게 catch.
   //   path 가 없으면 그냥 종료 — photoUrl 초기값이 이미 null 이므로 동기 setState
@@ -662,6 +683,15 @@ export default function ApplyForm({
     window.location.href = dest;
   }
 
+  // [로그아웃] — 저장(바뀐 게 있으면)한 뒤에만. 실패하면 로그아웃하지 않음.
+  async function saveBeforeLogout(): Promise<boolean> {
+    if (readOnly) return true;
+    while (savingRef.current) await new Promise((r) => setTimeout(r, 100));
+    const ok = await autoSaveRef.current();
+    if (ok) allowLeaveRef.current = true;
+    return ok;
+  }
+
   // 처음 들어왔을 때 한 번만 안내 카드 — 닫으면 이 공고에서는 다시 안 뜸(브라우저 저장).
   const introKey = `apply-intro-seen:${posting.slug}`;
   const [showIntro, setShowIntro] = useState(false);
@@ -934,11 +964,14 @@ export default function ApplyForm({
           onBack={readOnly ? undefined : () => void saveAndLeave()}
           center={<span className="hidden lg:inline">{posting.title}</span>}
           right={
-            readOnly ? null : (
-              <button type="button" onClick={() => void saveAndLeave()} disabled={leaving} className={`${saveAndLeaveBtnCls} lg:hidden`}>
-                {leaving ? "저장 중…" : "저장하고 나가기"}
-              </button>
-            )
+            <div className="flex items-center gap-1">
+              {!readOnly && (
+                <button type="button" onClick={() => void saveAndLeave()} disabled={leaving} className={`${saveAndLeaveBtnCls} lg:hidden`}>
+                  {leaving ? "저장 중…" : "저장하고 나가기"}
+                </button>
+              )}
+              <AccountMenu slug={posting.slug} name={name || kakaoNickname} beforeLogout={saveBeforeLogout} />
+            </div>
           }
         />
         {/* 진행 막대(휴대폰·태블릿) — PC 는 왼쪽 단계 목록 */}
@@ -1010,6 +1043,7 @@ export default function ApplyForm({
               쓰는 내용은 <b>자동으로 저장돼요</b>. 언제든 나갔다가 같은 카카오 계정으로 들어오면 이어서 쓸 수 있어요.
             </p>
             <p className="mt-1 text-sm text-[#4E5968]">마감: {kstMonthDayHour(posting.application_end)}</p>
+            <p className="mt-1 text-sm text-[#4E5968]">공용 컴퓨터에서는 다 쓴 뒤 로그아웃해 주세요.</p>
             <button
               type="button"
               onClick={closeIntro}
@@ -1212,19 +1246,35 @@ export default function ApplyForm({
                 서류마다 <b className="text-[#191F28]">파일 1개</b>만 올릴 수 있어요. 여러 장이면 PDF 하나로 합치거나 한 장으로
                 찍어 올려 주세요. PDF · JPG · PNG · WEBP, 파일당 16MB까지.
               </p>
+              {/* 증명사진 — 바꾸기는 1단계(인적사항)에서, 여기서는 다시 보기·내려받기만 */}
+              {(() => {
+                const f = myFiles.find((x) => x.slot === "photo");
+                if (!f) return null;
+                return (
+                  <div className="rounded-[20px] bg-[#F9FAFB] px-5 py-4">
+                    <p className="text-[15px] font-bold">증명사진</p>
+                    <p className="mt-1 text-[13px] text-[#6B7684]">바꾸려면 1단계 인적사항에서 올려 주세요.</p>
+                    <MyFileVersions slug={posting.slug} file={f} editing={editing} />
+                  </div>
+                );
+              })()}
               <ul className="flex flex-col gap-2">
-                {posting.required_documents.map((d) => (
-                  <DocumentRow
-                    key={d.key}
-                    doc={d}
-                    uploaded={!!docPaths[d.key]}
-                    busy={docBusyKey === d.key}
-                    disabled={!applicantId || readOnly}
-                    readOnly={readOnly}
-                    onPick={(file) => handleDocUpload(d.key, file)}
-                    onDelete={() => handleDocDelete(d.key)}
-                  />
-                ))}
+                {posting.required_documents.map((d) => {
+                  const f = myFiles.find((x) => x.slot === d.key);
+                  return (
+                    <DocumentRow
+                      key={d.key}
+                      doc={d}
+                      uploaded={!!docPaths[d.key]}
+                      busy={docBusyKey === d.key}
+                      disabled={!applicantId || readOnly}
+                      readOnly={readOnly}
+                      onPick={(file) => handleDocUpload(d.key, file)}
+                      onDelete={() => handleDocDelete(d.key)}
+                      files={f ? <MyFileVersions slug={posting.slug} file={f} editing={editing} /> : null}
+                    />
+                  );
+                })}
               </ul>
               {docError && <p className="text-sm font-medium text-[#D22030]">{docError}</p>}
             </div>
@@ -1484,6 +1534,7 @@ function DocumentRow({
   readOnly,
   onPick,
   onDelete,
+  files,
 }: {
   doc: RequiredDoc;
   uploaded: boolean;
@@ -1492,9 +1543,12 @@ function DocumentRow({
   readOnly: boolean;
   onPick: (file: File) => void;
   onDelete: () => void;
+  // 올린 파일 [보기]/[내려받기] 줄(제출본·수정 중).
+  files?: React.ReactNode;
 }) {
   return (
-    <li className="flex items-center justify-between gap-3 rounded-[20px] bg-[#F9FAFB] px-5 py-4">
+    <li className="rounded-[20px] bg-[#F9FAFB] px-5 py-4">
+    <div className="flex items-center justify-between gap-3">
       <div className="min-w-0">
         <p className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold">
           {doc.label}
@@ -1544,7 +1598,63 @@ function DocumentRow({
           )}
         </div>
       )}
+    </div>
+    {files}
     </li>
+  );
+}
+
+// 첨부 단계 — 한 칸(사진·서류)의 [보기]/[내려받기].
+//   수정 중이면 '마지막 제출본'과 '수정 중' 파일을 나눠서(같은 파일이면 한 줄).
+function MyFileVersions({
+  slug,
+  file,
+  editing,
+}: {
+  slug: string;
+  file: MyApplicationFile;
+  editing: boolean;
+}) {
+  const rows: { key: string; tag: string | null; tone: "green" | "orange" | "gray"; version: "submitted" | "current" }[] = [];
+  if (editing) {
+    if (file.hasCurrent && !file.same)
+      rows.push({ key: "cur", tag: "수정 중 파일 (아직 안 냄)", tone: "orange", version: "current" });
+    if (file.hasSubmitted)
+      rows.push({
+        key: "sub",
+        tag: file.same ? "마지막 제출본 · 수정 중에도 그대로" : "마지막 제출본",
+        tone: "green",
+        version: "submitted",
+      });
+  } else if (file.hasSubmitted) {
+    // 제출한 지원서(읽기 전용·마감 후 열람)는 마지막 제출본 파일.
+    rows.push({ key: "sub", tag: "제출본", tone: "green", version: "submitted" });
+  } else if (file.hasCurrent) {
+    rows.push({ key: "cur", tag: null, tone: "green", version: "current" });
+  }
+  if (rows.length === 0) return null;
+  return (
+    <div className="mt-3 flex flex-col gap-2 border-t border-[#EEF0F2] pt-3">
+      {rows.map((r) => (
+        <div key={r.key} className="flex flex-wrap items-center justify-between gap-2">
+          {r.tag ? (
+            <span
+              className={`rounded-md px-2 py-0.5 text-xs font-bold ${
+                r.tone === "orange" ? "bg-[#FFF3E0] text-[#C25E00]" : "bg-[#E7F7EE] text-[#12A150]"
+              }`}
+            >
+              {r.tag}
+            </span>
+          ) : (
+            <span className="text-[13px] text-[#6B7684]">올린 파일</span>
+          )}
+          <FileActions slug={slug} slot={file.slot} version={r.version} label={file.label} size="sm" />
+        </div>
+      ))}
+      {editing && file.hasSubmitted && !file.hasCurrent && (
+        <p className="text-[13px] text-[#8A4B00]">수정 중 지원서에서는 이 파일을 지웠어요.</p>
+      )}
+    </div>
   );
 }
 
