@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Pager from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import {
   createCheck,
@@ -26,11 +27,17 @@ const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
 
 export default function SafetyList({
   checks,
+  total,
+  page,
+  size,
   thisYear,
   thisMonth,
   isM0,
 }: {
-  checks: SafetyCheck[];
+  checks: SafetyCheck[]; // 이 페이지 몫(서버가 그 페이지만 보냄)
+  total: number;
+  page: number;
+  size: number;
   thisYear: number;
   thisMonth: number;
   isM0: boolean;
@@ -195,6 +202,7 @@ export default function SafetyList({
             </table>
           </div>
         )}
+        <Pager total={total} page={page} size={size} ariaLabel="안전점검 목록 페이지" />
       </section>
     </div>
   );

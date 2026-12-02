@@ -1,5 +1,6 @@
 "use server";
 
+import { fetchPage, type PageResult, type PageSize } from "@/lib/paging";
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireFacilityAccess } from "@/lib/facilityAccess";
@@ -38,15 +39,25 @@ async function loadActiveItems() {
 }
 
 // --- 목록 ------------------------------------------------------------
-export async function listChecks(): Promise<SafetyCheck[]> {
+// 2026-12 페이지 넘김 — 그 페이지만 읽습니다(?page·?size, lib/paging). 정렬은 최신 월부터 그대로.
+export async function listChecks(
+  pageParams: { page: number; size: PageSize },
+): Promise<PageResult<SafetyCheck>> {
   await requireFacilityAccess();
-  const { data, error } = await supabaseAdmin
-    .from(CHECKS)
-    .select("*")
-    .order("check_year", { ascending: false })
-    .order("check_month", { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data ?? []).map((r) => toSafetyCheck(r as Record<string, unknown>));
+  const r = await fetchPage<Record<string, unknown>>(pageParams, (from, to) =>
+    supabaseAdmin
+      .from(CHECKS)
+      .select("*", { count: "exact" })
+      .order("check_year", { ascending: false })
+      .order("check_month", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to) as unknown as PromiseLike<{
+      data: Record<string, unknown>[] | null;
+      count: number | null;
+      error: { message: string; code?: string } | null;
+    }>,
+  );
+  return { ...r, rows: r.rows.map((x) => toSafetyCheck(x)) };
 }
 
 // --- 상세(항목+결과 조인) --------------------------------------------
