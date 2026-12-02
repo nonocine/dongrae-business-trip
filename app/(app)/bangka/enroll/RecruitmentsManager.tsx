@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import {
   deleteRecruitment,
@@ -120,6 +121,9 @@ export default function RecruitmentsManager({ rows: allRows }: { rows: Recruitme
   const [pending, start] = useTransition();
   const hiddenCount = allRows.filter((r) => r.deleted_at).length;
   const rows = showHidden ? allRows : allRows.filter((r) => !r.deleted_at);
+  // 모집 회차 목록 페이지 넘김(2026-12) — ?page 로 나눔. '숨긴 회차 보기'를 바꾸면 1페이지.
+  const pg = useUrlPageSlice(rows);
+  useResetPageOn(String(showHidden));
 
   function remove(r: RecruitmentListRow) {
     setListErr(null);
@@ -248,7 +252,7 @@ export default function RecruitmentsManager({ rows: allRows }: { rows: Recruitme
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => {
+                {pg.rows.map((r) => {
                   const submitted = submittedCount(r);
                   return (
                     <tr key={r.id} className={`${tableRowCls} ${r.deleted_at ? "opacity-60" : ""}`}>
@@ -318,6 +322,7 @@ export default function RecruitmentsManager({ rows: allRows }: { rows: Recruitme
             </table>
           </div>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="모집 회차 페이지" />
       </section>
 
       {form && (

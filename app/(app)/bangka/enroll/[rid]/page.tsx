@@ -1,4 +1,6 @@
 import Link from "next/link";
+import Pager from "@/app/components/Pager";
+import { lastPageOf, parsePageParams } from "@/lib/paging";
 import { notFound } from "next/navigation";
 import Tabs from "@/app/components/Tabs";
 import { getRecruitment, listApplications } from "@/app/(app)/bangka/enroll/actions";
@@ -19,7 +21,7 @@ export default async function EnrollApplicationsPage({
   searchParams,
 }: {
   params: Promise<{ rid: string }>;
-  searchParams: Promise<{ status?: string; drafts?: string }>;
+  searchParams: Promise<{ status?: string; drafts?: string; page?: string; size?: string }>;
 }) {
   const { rid } = await params;
   const sp = await searchParams;
@@ -33,10 +35,17 @@ export default async function EnrollApplicationsPage({
   const visible = apps.filter((a) =>
     status === "all" ? showDrafts || a.status !== "draft" : a.status === status,
   );
+  // 신청서 목록 페이지 넘김(2026-12) — 상태별 건수에 회차 전체가 필요해 받은 목록을 ?page·?size 로
+  //   나눔. 상태 탭·임시저장 보기를 바꾸면 1페이지(size 유지). 정렬은 그대로.
+  const pp = parsePageParams(sp);
+  const lastPage = lastPageOf(visible.length, pp.size);
+  const page = Math.min(pp.page, lastPage);
+  const pageRows = visible.slice((page - 1) * pp.size, page * pp.size);
   const qs = (s: string, d = showDrafts) => {
     const p = new URLSearchParams();
     if (s !== "all") p.set("status", s);
     if (d) p.set("drafts", "1");
+    if (sp.size) p.set("size", sp.size);
     const q = p.toString();
     return `/bangka/enroll/${rid}${q ? `?${q}` : ""}`;
   };
@@ -132,7 +141,7 @@ export default async function EnrollApplicationsPage({
                 </tr>
               </thead>
               <tbody>
-                {visible.map((a) => (
+                {pageRows.map((a) => (
                   <tr key={a.id} className={`${tableRowCls} ${rowLinkCls}`}>
                     <td className="py-2 pr-2">
                       <Link href={`/bangka/enroll/${rid}/${a.id}`} className={linkCls}>
@@ -157,6 +166,7 @@ export default async function EnrollApplicationsPage({
             </table>
           </div>
         )}
+        <Pager total={visible.length} page={page} size={pp.size} ariaLabel="신청서 목록 페이지" />
       </section>
     </div>
   );
