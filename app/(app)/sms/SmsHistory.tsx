@@ -5,11 +5,23 @@ import { fmtKstDateTime } from "@/lib/datetime";
 import type { SmsLogRow, SmsResultSummary } from "@/lib/sms/text";
 import { badgeDanger, badgeNeutral, badgeSuccess, badgeWarning, btnSecondary, tableHeadCls, tableRowCls } from "@/lib/ui";
 import { stepBox } from "./ui";
+import Pager from "@/app/components/Pager";
 
 type ResultState = { loading: boolean; summary?: SmsResultSummary };
 
-// 발송 이력(최근 50건) — 전 직원이 같은 목록. 본문 전체는 보낸 사람·관장·부장만(서버가 자름).
-export default function SmsHistory({ logs }: { logs: SmsLogRow[] }) {
+// 발송 이력 — 전 직원이 같은 목록. 본문 전체는 보낸 사람·관장·부장만(서버가 자름).
+//   2026-12 — 서버가 그 페이지만 보냄(logs). 아래 Pager 로 넘김.
+export default function SmsHistory({
+  logs,
+  total,
+  page,
+  size,
+}: {
+  logs: SmsLogRow[];
+  total: number;
+  page: number;
+  size: number;
+}) {
   const [results, setResults] = useState<Record<string, ResultState>>({});
 
   async function checkResult(row: SmsLogRow) {
@@ -29,7 +41,7 @@ export default function SmsHistory({ logs }: { logs: SmsLogRow[] }) {
   return (
     // id — 관리자 대시보드 문자 카드가 /sms#sms-history 로 바로 여기로 옵니다.
     <section id="sms-history" className={`${stepBox} scroll-mt-4`}>
-      <h3 className="text-base font-bold text-ink">발송 이력 (최근 50건)</h3>
+      <h3 className="text-base font-bold text-ink">발송 이력 ({total.toLocaleString("ko-KR")}건)</h3>
       <p className="mb-3 mt-1 text-xs text-ink-muted">
         전 직원이 같은 이력을 봅니다. 본문 전체는 보낸 사람·관장·부장만, 다른 직원에게는 앞 20자만 보입니다.
         [결과 조회]는 그 시점의 성공·실패 수이고, 최종 확정은 발송 24시간 뒤입니다.
@@ -111,6 +123,7 @@ export default function SmsHistory({ logs }: { logs: SmsLogRow[] }) {
           </tbody>
         </table>
       </div>
+      <Pager total={total} page={page} size={size} ariaLabel="발송 이력 페이지" />
     </section>
   );
 }

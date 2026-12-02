@@ -70,6 +70,7 @@ export default function SmsSender({
   sources,
   channels,
   logs,
+  logsPage,
   programs,
   loadError,
   initialBody = "",
@@ -77,6 +78,7 @@ export default function SmsSender({
   sources: SmsSourceMeta[];
   channels: SmsChannelMeta[];
   logs: SmsLogRow[];
+  logsPage: { total: number; page: number; size: number }; // 발송 이력 — 이 페이지 몫이 logs
   programs: BusinessProgramOption[];
   loadError: string | null;
   initialBody?: string; // ?body= 로 미리 채운 내용
@@ -262,7 +264,7 @@ export default function SmsSender({
           (화면 탭 정리 2단계). 관리자 대시보드의 /sms#sms-history 는 이력 탭으로 엽니다.
           문구함의 [쓰기]가 '보내기'로 되돌아와야 해서 UrlTabs 대신 훅을 직접 씁니다. */}
       <Tabs
-        items={TAB_ITEMS.map((t) => (t.key === "history" ? { ...t, count: logs.length } : t))}
+        items={TAB_ITEMS.map((t) => (t.key === "history" ? { ...t, count: logsPage.total } : t))}
         value={tab}
         onChange={selectTab}
         ariaLabel="문자 발송"
@@ -546,7 +548,7 @@ export default function SmsSender({
       </div>
 
       <div role="tabpanel" id="sms-panel-history" aria-labelledby="sms-tab-history" hidden={tab !== "history"}>
-        <SmsHistory logs={logs} />
+        <SmsHistory logs={logs} total={logsPage.total} page={logsPage.page} size={logsPage.size} />
       </div>
 
       <div role="tabpanel" id="sms-panel-library" aria-labelledby="sms-tab-library" hidden={tab !== "library"} className="space-y-5">

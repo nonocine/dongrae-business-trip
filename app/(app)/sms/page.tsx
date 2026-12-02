@@ -5,6 +5,7 @@ import { listSmsLogs } from "@/lib/sms/logs";
 import { smsSourceMetas } from "@/lib/sms/sources";
 import { smsChannelMetas } from "@/lib/sms/channels";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { parsePageParams } from "@/lib/paging";
 import SmsSender from "@/app/(app)/sms/SmsSender";
 import { pageBg } from "@/app/(app)/sms/ui";
 
@@ -14,7 +15,12 @@ export const dynamic = "force-dynamic";
 //   받는 사람 출처 카드는 등록표(lib/sms/sources/index.ts)에서 이 사람이 쓸 수 있는 것만.
 //   발송은 문자 중계 서버(sms-relay) 경유 — 화면은 /api/sms/* 만 부릅니다.
 //   ?body= 로 내용을 미리 채울 수 있습니다(예: 방카 신규 모집 [문자로 안내]). 받는 사람은 비워 둡니다.
-export default async function SmsPage({ searchParams }: { searchParams: Promise<{ body?: string | string[] }> }) {
+//   발송 이력 탭(?tab=history)은 서버가 그 페이지만 읽습니다(?page·?size — lib/paging).
+export default async function SmsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ body?: string | string[]; page?: string | string[]; size?: string | string[] }>;
+}) {
   const sp = await searchParams;
   const initialBody = (Array.isArray(sp.body) ? sp.body[0] : sp.body ?? "").slice(0, 2000);
   await enforcePasswordChange();
@@ -22,9 +28,9 @@ export default async function SmsPage({ searchParams }: { searchParams: Promise<
   if (!user) redirect("/");
 
   const [logsResult, programs] = await Promise.all([
-    listSmsLogs(user, 50).then(
-      (rows) => ({ rows, error: null as string | null }),
-      (e: unknown) => ({ rows: [], error: e instanceof Error ? e.message : String(e) }),
+    listSmsLogs(user, parsePageParams(sp)).then(
+      (r) => ({ rows: r.rows, total: r.total, page: r.page, size: r.size as number, error: null as string | null }),
+      (e: unknown) => ({ rows: [], total: 0, page: 1, size: 20, error: e instanceof Error ? e.message : String(e) }),
     ),
     supabaseAdmin
       .from("business_programs")
@@ -49,6 +55,7 @@ export default async function SmsPage({ searchParams }: { searchParams: Promise<
           sources={smsSourceMetas(user)}
           channels={smsChannelMetas(user)}
           logs={logsResult.rows}
+          logsPage={{ total: logsResult.total, page: logsResult.page, size: logsResult.size }}
           programs={programs}
           loadError={logsResult.error}
           initialBody={initialBody}
