@@ -1,5 +1,6 @@
 "use client";
 
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { Fragment, useMemo, useRef, useState, useTransition } from "react";
 import {
   listTrainings,
@@ -93,6 +94,9 @@ export default function TrainingsManager({
   const [trainings, setTrainings] =
     useState<MandatoryTraining[]>(initialTrainings);
   const [matrix, setMatrix] = useState<TrainingMatrix>(initialMatrix);
+  // 교육 목록 페이지 넘김(2026-12) — 연도별로 받은 목록을 ?page·?size 로 나눔. 연도를 바꾸면 1페이지.
+  const trainingPage = useUrlPageSlice(trainings);
+  useResetPageOn(String(year));
   const [loading, startLoad] = useTransition();
   const [busy, startBusy] = useTransition();
 
@@ -1166,7 +1170,7 @@ export default function TrainingsManager({
                             </td>
                           </tr>
                         )}
-                        {trainings.map((t) =>
+                        {trainingPage.rows.map((t) =>
                           editId === t.id && edit ? (
                             <Fragment key={t.id}>
                             <tr className="border-b border-line bg-navy-soft/30">
@@ -1423,6 +1427,7 @@ export default function TrainingsManager({
                       </tbody>
                     </table>
                   </div>
+                  <Pager total={trainingPage.total} page={trainingPage.page} size={trainingPage.size} ariaLabel="교육 목록 페이지" />
                 </section>
               </>
             ),
