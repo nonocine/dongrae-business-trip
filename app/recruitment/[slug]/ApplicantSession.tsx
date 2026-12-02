@@ -6,7 +6,7 @@ import {
   signMyApplicationFile,
   type MyApplicationFile,
 } from "./apply/actions";
-import { Icon } from "./ApplicantUi";
+import { Icon, useConfirm, useToast } from "./ApplicantUi";
 
 // =====================================================================
 // 지원자 화면 — 로그인 표시·로그아웃, 내가 올린 파일 [보기]/[내려받기] (2026-12)
@@ -29,7 +29,8 @@ export function AccountMenu({
 }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [confirmDialog, ask] = useConfirm();
+  const [toast, showToast] = useToast();
   const boxRef = useRef<HTMLDivElement>(null);
   const who = `${name.trim() || "지원자"}님으로 로그인됨`;
 
@@ -51,18 +52,27 @@ export function AccountMenu({
 
   async function logout() {
     if (busy) return;
+    setOpen(false);
+    const go = await ask({
+      title: "로그아웃할까요?",
+      body: beforeLogout
+        ? "쓰던 내용을 저장한 뒤 로그아웃해요. 같은 카카오 계정으로 다시 들어오면 이어서 쓸 수 있어요."
+        : "같은 카카오 계정으로 다시 들어오면 지원서를 다시 볼 수 있어요.",
+      confirmLabel: "로그아웃",
+      cancelLabel: "취소",
+    });
+    if (!go) return;
     setBusy(true);
-    setError(null);
     try {
       if (beforeLogout && !(await beforeLogout())) {
-        setError("저장하지 못해 로그아웃을 멈췄어요. 저장 안내를 확인해 주세요.");
+        showToast("저장하지 못해 로그아웃을 멈췄어요. 저장 안내를 확인해 주세요.", "error");
         setBusy(false);
         return;
       }
       const r = await logoutApplicant(slug);
       window.location.href = r.href;
     } catch {
-      setError("로그아웃하지 못했어요. 다시 눌러 주세요.");
+      showToast("로그아웃하지 못했어요. 다시 눌러 주세요.", "error");
       setBusy(false);
     }
   }
@@ -104,14 +114,8 @@ export function AccountMenu({
           )}
         </div>
       )}
-      {error && (
-        <p
-          role="alert"
-          className="absolute right-0 top-12 z-40 w-[240px] rounded-xl bg-[#FFEEEE] px-3 py-2 text-xs font-medium text-[#D22030] lg:top-8"
-        >
-          {error}
-        </p>
-      )}
+      {confirmDialog}
+      {toast}
     </div>
   );
 }

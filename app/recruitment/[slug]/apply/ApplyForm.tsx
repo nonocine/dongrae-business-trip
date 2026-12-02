@@ -21,6 +21,7 @@ import {
   choiceCls,
   fieldCls,
   fieldLabelCls,
+  useConfirm,
 } from "../ApplicantUi";
 import { kstDeadlineLong, kstMonthDay } from "@/lib/recruitmentPublicFormat";
 import { kstMonthDayHour } from "@/lib/recruitmentSms";
@@ -191,6 +192,8 @@ export default function ApplyForm({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
+  // 확인 창(브라우저 기본 confirm 대신) — 화면 맨 아래에 {confirmDialog}.
+  const [confirmDialog, ask] = useConfirm();
 
   // 식별자 — 첫 임시저장 이후 확보됨.
   const [applicantId, setApplicantId] = useState<string | null>(
@@ -426,7 +429,7 @@ export default function ApplyForm({
     });
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
     if (readOnly) return;
     if (!agreedPrivacy || !agreedCriminal || !agreedTruth || !noDisqOk) {
       setError("모든 동의 항목에 체크해주세요.");
@@ -436,14 +439,38 @@ export default function ApplyForm({
       setError("서명(직접 서명 또는 이름 입력)을 완료해주세요.");
       return;
     }
-    if (
-      !confirm(
-        editing
-          ? "수정한 내용으로 다시 제출할까요?\n이전 제출본은 기록으로 보관되고, 심사는 다시 제출한 지원서로 진행됩니다."
-          : "제출하시겠습니까?\n제출 후에도 접수 마감 전까지는 [수정하기]로 고쳐 다시 제출할 수 있습니다."
-      )
-    )
-      return;
+    const phoneLast4 = phone.replace(/\D/g, "").slice(-4);
+    const go = editing
+      ? await ask({
+          title: "고친 지원서로 다시 낼까요?",
+          body: "이전 제출본은 기록으로 남고, 심사는 다시 낸 지원서로 해요.",
+          confirmLabel: "다시 제출하기",
+          cancelLabel: "더 고칠게요",
+        })
+      : await ask({
+          title: "지원서를 낼까요?",
+          body: (
+            <>
+              <dl className="flex flex-col gap-2 rounded-2xl bg-[#F9FAFB] p-4 text-[15px]">
+                {[
+                  ["공고", posting.title],
+                  ["이름", name.trim() || "-"],
+                  ["연락처", phoneLast4 ? `끝 4자리 ${phoneLast4}` : "-"],
+                  ["첨부", `${Object.keys(docPaths).length}개`],
+                ].map(([k, v]) => (
+                  <div key={k} className="flex items-start justify-between gap-4">
+                    <dt className="shrink-0 text-[#6B7684]">{k}</dt>
+                    <dd className="min-w-0 break-keep text-right font-medium text-[#191F28]">{v}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-3">마감({kstMonthDayHour(posting.application_end)}) 전까지는 고쳐서 다시 낼 수 있어요.</p>
+            </>
+          ),
+          confirmLabel: "제출하기",
+          cancelLabel: "다시 볼게요",
+        });
+    if (!go) return;
     setError(null);
     setOk(null);
     startTransition(async () => {
@@ -507,9 +534,16 @@ export default function ApplyForm({
     });
   }
 
-  function handlePhotoDelete() {
+  async function handlePhotoDelete() {
     if (!applicantId) return;
-    if (!confirm("증명사진을 삭제할까요?")) return;
+    const go = await ask({
+      title: "증명사진을 지울까요?",
+      body: "지운 뒤에는 새 사진을 다시 올려 주세요.",
+      confirmLabel: "지우기",
+      cancelLabel: "그대로 두기",
+      danger: true,
+    });
+    if (!go) return;
     setPhotoError(null);
     photoTransition(async () => {
       try {
@@ -562,9 +596,17 @@ export default function ApplyForm({
       .finally(() => setDocBusyKey(null));
   }
 
-  function handleDocDelete(docKey: string) {
+  async function handleDocDelete(docKey: string) {
     if (!applicantId) return;
-    if (!confirm("첨부 파일을 삭제할까요?")) return;
+    const label = posting.required_documents.find((d) => d.key === docKey)?.label ?? "첨부 파일";
+    const go = await ask({
+      title: `${label} 파일을 지울까요?`,
+      body: "지운 뒤에는 파일을 다시 올려 주세요.",
+      confirmLabel: "지우기",
+      cancelLabel: "그대로 두기",
+      danger: true,
+    });
+    if (!go) return;
     setDocError(null);
     setDocBusyKey(docKey);
     deleteApplicantDocument(posting.slug, applicantId, docKey)
@@ -772,10 +814,21 @@ export default function ApplyForm({
       if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
       const href = a.getAttribute("href") ?? "";
       if (!href || href.startsWith("#") || href.endsWith("/apply/pdf")) return;
-      if (!confirm("저장하지 않은 내용이 있습니다. 이 화면을 떠날까요?")) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
+      // 확인 창은 기다려야 하므로 일단 이동을 막고, [떠나기]를 누르면 그때 이동.
+      e.preventDefault();
+      e.stopPropagation();
+      const dest = a.href;
+      void ask({
+        title: "저장하지 않은 내용이 있어요",
+        body: "지금 떠나면 마지막 저장 뒤에 쓴 내용이 사라질 수 있어요.",
+        confirmLabel: "떠나기",
+        cancelLabel: "계속 쓰기",
+        danger: true,
+      }).then((leave) => {
+        if (!leave) return;
+        allowLeaveRef.current = true;
+        window.location.href = dest;
+      });
     };
     // 브라우저 뒤로 가기(앱 안 이동)는 막을 수 없어 곧바로 저장합니다.
     const onPop = () => {
@@ -791,7 +844,7 @@ export default function ApplyForm({
       document.removeEventListener("click", onClick, true);
       window.removeEventListener("popstate", onPop);
     };
-  }, [readOnly]);
+  }, [readOnly, ask]);
 
 
   // [수정하기] / [수정 취소] / [이전 지원서 불러오기] — 서버에서 상태를 바꾼 뒤 새로 불러옵니다.
@@ -799,8 +852,11 @@ export default function ApplyForm({
   //   1) 지금 고친 내용을 먼저 저장(서버가 '지금 지원서'를 정확히 알아야 빈 칸을 가림)
   //   2) 자동 저장을 멈춘 채 불러오기(새로 고침 전에 옛 화면 값이 채운 칸을 덮지 않게)
   //   3) 채운 칸 수·되돌리기 표를 브라우저에 잠깐 적어 두고 새로 고침 → 위에 띠로 안내
+  const previousLabel = previous
+    ? `${previous.postingTitle || "다른"} 공고에 낸 지원서${previous.submittedAt ? `(${kstMonthDay(previous.submittedAt)})` : ""}`
+    : "다른 공고에 낸 지원서";
+
   const fillNoticeKey = `apply-prev-fill:${posting.slug}`;
-  const [fillConfirm, setFillConfirm] = useState(false);
   const [fillNotice, setFillNotice] = useState<{ n: number; snap: string } | null>(null);
   useEffect(() => {
     let raw: string | null = null;
@@ -829,8 +885,14 @@ export default function ApplyForm({
       /* noop */
     }
   }
-  function fillFromPrevious() {
-    setFillConfirm(false);
+  async function fillFromPrevious() {
+    const go = await ask({
+      title: "이전 지원서로 빈 칸을 채울까요?",
+      body: `${previousLabel}에서 비어 있는 칸만 채워요. 이미 쓴 내용은 그대로예요.`,
+      confirmLabel: "채우기",
+      cancelLabel: "취소",
+    });
+    if (!go) return;
     setError(null);
     setOk(null);
     startTransition(async () => {
@@ -865,9 +927,15 @@ export default function ApplyForm({
       }
     });
   }
-  function undoFill() {
+  async function undoFill() {
     if (!fillNotice) return;
-    if (!confirm("불러오기 전으로 되돌릴까요? 불러온 뒤에 고친 내용도 함께 되돌아가요.")) return;
+    const go = await ask({
+      title: "불러오기 전으로 되돌릴까요?",
+      body: "불러온 뒤에 고친 내용도 함께 되돌아가요. 올린 파일은 지우지 않아요.",
+      confirmLabel: "되돌리기",
+      cancelLabel: "그대로 두기",
+    });
+    if (!go) return;
     const snap = fillNotice.snap;
     setError(null);
     startTransition(async () => {
@@ -888,16 +956,12 @@ export default function ApplyForm({
       }
     });
   }
-  const previousLabel = previous
-    ? `${previous.postingTitle || "다른"} 공고에 낸 지원서${previous.submittedAt ? `(${kstMonthDay(previous.submittedAt)})` : ""}`
-    : "다른 공고에 낸 지원서";
-
-  function runAndReload(
+  async function runAndReload(
     action: () => Promise<{ ok: true } | { ok: false; message: string }>,
-    confirmMsg?: string,
+    confirmOpts?: Parameters<typeof ask>[0],
     goTo?: string
   ) {
-    if (confirmMsg && !confirm(confirmMsg)) return;
+    if (confirmOpts && !(await ask(confirmOpts))) return;
     setError(null);
     setOk(null);
     startTransition(async () => {
@@ -1049,7 +1113,7 @@ export default function ApplyForm({
           내 지원서로
         </Link>
       ) : (
-        <button type="button" onClick={handleSubmit} disabled={submitDisabled} className={`${btnMain} flex-1`}>
+        <button type="button" onClick={() => void handleSubmit()} disabled={submitDisabled} className={`${btnMain} flex-1`}>
           {pending ? "제출하는 중…" : editing ? "다시 제출하기" : "제출하기"}
         </button>
       )}
@@ -1165,7 +1229,7 @@ export default function ApplyForm({
               <button
                 type="button"
                 disabled={pending}
-                onClick={undoFill}
+                onClick={() => void undoFill()}
                 className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-[#0B7A3B] disabled:opacity-60"
               >
                 {pending ? "되돌리는 중…" : "되돌리기"}
@@ -1189,9 +1253,15 @@ export default function ApplyForm({
               type="button"
               disabled={pending}
               onClick={() =>
-                runAndReload(
+                void runAndReload(
                   () => cancelEditApplication(posting.slug),
-                  "고친 내용을 버리고 처음 낸 지원서로 되돌릴까요?",
+                  {
+                    title: "고치던 내용을 버릴까요?",
+                    body: "마지막으로 낸 지원서는 그대로예요.",
+                    confirmLabel: "버리기",
+                    cancelLabel: "계속 고치기",
+                    danger: true,
+                  },
                   myHref
                 )
               }
@@ -1233,40 +1303,14 @@ export default function ApplyForm({
                     {previousLabel}에서 <b className="text-[#191F28]">비어 있는 칸만</b> 채워요. 이미 쓴 내용과
                     올린 파일은 그대로예요. 전에 낸 지원서는 바뀌지 않고, 동의·서명은 새로 해야 해요.
                   </p>
-                  {fillConfirm ? (
-                    <div className="mt-3 rounded-2xl bg-white p-4" role="alertdialog" aria-label="이전 지원서 불러오기 확인">
-                      <p className="text-sm leading-[1.6] text-[#191F28]">
-                        {previousLabel}에서 비어 있는 칸만 채워요. 이미 쓴 내용은 그대로예요.
-                      </p>
-                      <div className="mt-3 flex gap-2">
-                        <button
-                          type="button"
-                          disabled={pending}
-                          onClick={fillFromPrevious}
-                          className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#1B64DA] text-[15px] font-bold text-white disabled:opacity-60"
-                        >
-                          {pending ? "채우는 중…" : "채우기"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={pending}
-                          onClick={() => setFillConfirm(false)}
-                          className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#F2F4F6] text-[15px] font-bold text-[#333D4B] disabled:opacity-60"
-                        >
-                          취소
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      disabled={pending}
-                      onClick={() => setFillConfirm(true)}
-                      className="mt-3 inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:opacity-60"
-                    >
-                      {pending ? "채우는 중…" : "이전 지원서 불러오기"}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={pending}
+                    onClick={() => void fillFromPrevious()}
+                    className="mt-3 inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:opacity-60"
+                  >
+                    {pending ? "채우는 중…" : "이전 지원서 불러오기"}
+                  </button>
                 </div>
               )}
 
@@ -1305,7 +1349,7 @@ export default function ApplyForm({
                       {photoUrl && (
                         <button
                           type="button"
-                          onClick={handlePhotoDelete}
+                          onClick={() => void handlePhotoDelete()}
                           disabled={photoBusy}
                           className="inline-flex h-10 items-center rounded-xl bg-[#F2F4F6] px-3.5 text-sm font-medium text-[#4E5968] disabled:opacity-60"
                         >
@@ -1419,7 +1463,7 @@ export default function ApplyForm({
                       disabled={!applicantId || readOnly}
                       readOnly={readOnly}
                       onPick={(file) => handleDocUpload(d.key, file)}
-                      onDelete={() => handleDocDelete(d.key)}
+                      onDelete={() => void handleDocDelete(d.key)}
                       files={f ? <MyFileVersions slug={posting.slug} file={f} editing={editing} /> : null}
                     />
                   );
@@ -1581,7 +1625,7 @@ export default function ApplyForm({
                 ) : (
                   <button
                     type="button"
-                    onClick={handleSubmit}
+                    onClick={() => void handleSubmit()}
                     disabled={submitDisabled}
                     className="inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:bg-[#B0C9F2]"
                   >
@@ -1600,6 +1644,7 @@ export default function ApplyForm({
 
         <BottomBar desktop="hide">{navButtons}</BottomBar>
       </Screen>
+      {confirmDialog}
     </ProfileFormSkin.Provider>
   );
 }

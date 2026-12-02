@@ -332,3 +332,6 @@ export function MessageScreen({
     </Screen>
   );
 }
+
+// 확인 창(브라우저 기본 confirm 대신)·토스트 — 훅이 있어 클라이언트 파일에 두고 여기서 다시 내보냅니다.
+export { ConfirmDialog, useConfirm, useToast, type ConfirmOptions } from "./ApplicantDialog";
