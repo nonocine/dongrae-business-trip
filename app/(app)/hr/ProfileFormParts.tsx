@@ -98,13 +98,14 @@ const subLabelCls = "text-xs font-medium text-ink-muted";
 export type ProfileFormSkinName = "admin" | "applicant";
 export const ProfileFormSkin = createContext<ProfileFormSkinName>("admin");
 
+// 지원자 모양 — 늘 1px #D1D6DB 테두리 + #F9FAFB 바탕, 누르면 2px #1B64DA + 흰 바탕(지원서 화면 입력칸과 같음).
 const applicantInputBase =
-  "block min-h-14 w-full rounded-[14px] border-2 border-transparent bg-[#F2F4F6] px-4 py-3 text-[17px] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white";
+  "block min-h-14 w-full rounded-[14px] border border-[#D1D6DB] bg-[#F9FAFB] px-4 py-3 text-[17px] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white focus:ring-1 focus:ring-[#1B64DA]";
 
 function fieldClsOf(readOnly: boolean, skin: ProfileFormSkinName = "admin"): string {
   if (skin === "applicant")
     return readOnly
-      ? `${applicantInputBase} text-[#4E5968] focus:border-transparent focus:bg-[#F2F4F6]`
+      ? `${applicantInputBase} text-[#4E5968] focus:border-[#D1D6DB] focus:bg-[#F9FAFB] focus:ring-0`
       : applicantInputBase;
   return readOnly
     ? `${subInputBase} cursor-not-allowed bg-surface text-ink-muted`

@@ -1,10 +1,11 @@
 import { notFound } from "next/navigation";
 import { getRecruitmentPosting } from "./actions";
 import { recruitmentTiming } from "@/lib/recruitmentStatus";
-import { daysLeftKst } from "@/lib/recruitmentPublicFormat";
+import { agoLabel, daysLeftKst } from "@/lib/recruitmentPublicFormat";
 import RecruitmentViewTracker from "@/app/recruitment/[slug]/RecruitmentViewTracker";
 import { getMyApplicationSummary } from "@/app/recruitment/[slug]/apply/actions";
 import PostingDetailView from "./PostingDetailView";
+import SavedToast from "./SavedToast";
 
 // DB 조회 기반이므로 매 요청마다 최신 공고를 렌더링합니다.
 export const dynamic = "force-dynamic";
@@ -33,11 +34,13 @@ export default async function RecruitmentPostingPage({
     <>
       {/* 외부 지원자 조회수 집계 — 마운트 시 1회(세션/중복은 서버에서 판정) */}
       <RecruitmentViewTracker slug={posting.slug} />
+      {/* 지원서 화면에서 저장하고 나왔을 때(?saved=1) "저장돼 있어요" */}
+      <SavedToast />
       <PostingDetailView
         posting={posting}
         timing={timing}
         daysLeft={daysLeftKst(posting.application_end, now)}
-        mine={mine ? { state: mine.state } : null}
+        mine={mine ? { state: mine.state, savedAgo: agoLabel(mine.updatedAt, now) } : null}
       />
     </>
   );

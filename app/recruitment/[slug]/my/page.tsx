@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getApplicationDraft, getApplyPosting, getKakaoSession } from "../apply/actions";
 import { recruitmentTiming } from "@/lib/recruitmentStatus";
-import { kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
+import { agoLabel, kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
 import { KakaoGate } from "../ApplicantUi";
 import MyApplicationView from "./MyApplicationView";
 
@@ -15,10 +15,13 @@ export const dynamic = "force-dynamic";
 // =====================================================================
 export default async function MyApplicationPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>;
+  searchParams: Promise<{ submitted?: string }>;
 }) {
   const { slug } = await params;
+  const { submitted } = await searchParams;
   const posting = await getApplyPosting(slug);
   if (!posting) notFound();
 
@@ -54,6 +57,8 @@ export default async function MyApplicationPage({
       applicantNumber={draft?.applicant.applicant_number ?? ""}
       lastSubmittedAt={app?.last_submitted_at ?? app?.submitted_at ?? null}
       revisionCount={app?.revision_count ?? 0}
+      savedAgo={agoLabel(app?.updated_at, now)}
+      justSubmitted={submitted === "1" ? "first" : submitted === "re" ? "re" : null}
     />
   );
 }

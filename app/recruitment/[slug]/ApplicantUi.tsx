@@ -25,9 +25,20 @@ export const btnSub =
 export const btnKakao =
   "inline-flex h-14 w-full items-center justify-center gap-2 rounded-2xl bg-[#FEE500] text-[17px] font-bold text-[#191919]";
 
-// 입력칸 — 높이 56, 모서리 14, 회색 면, 선택 시 파란 2px 테두리(테두리 자리는 미리 투명으로).
+// 입력칸 — 높이 56, 모서리 14. 늘 1px #D1D6DB 테두리 + #F9FAFB 바탕(2026-12).
+//   누르면 2px #1B64DA(테두리 1px + 같은 색 링 1px — 칸 크기가 흔들리지 않게) + 흰 바탕.
+//   오류(aria-invalid)는 2px #E5484D. 읽기 전용은 포커스 색 없음.
 export const fieldCls =
-  "block h-14 w-full rounded-[14px] border-2 border-transparent bg-[#F2F4F6] px-4 text-[17px] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white read-only:focus:border-transparent read-only:focus:bg-[#F2F4F6] disabled:opacity-100";
+  "block h-14 w-full rounded-[14px] border border-[#D1D6DB] bg-[#F9FAFB] px-4 text-[17px] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white focus:ring-1 focus:ring-[#1B64DA] aria-[invalid=true]:border-[#E5484D] aria-[invalid=true]:ring-1 aria-[invalid=true]:ring-[#E5484D] read-only:focus:border-[#D1D6DB] read-only:focus:bg-[#F9FAFB] read-only:focus:ring-0 disabled:opacity-100";
+
+// 고르는 버튼(성별·서명 방식 등) — 안 고른 것도 1px 테두리, 고른 것은 2px 파랑 + 연한 파랑 바탕 + 굵게.
+export function choiceCls(selected: boolean): string {
+  return `h-14 rounded-[14px] text-[17px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B64DA] disabled:cursor-default ${
+    selected
+      ? "border border-[#1B64DA] bg-[#E8F1FF] font-bold text-[#1B64DA] ring-1 ring-[#1B64DA]"
+      : "border border-[#D1D6DB] bg-white font-medium text-[#4E5968]"
+  }`;
+}
 export const fieldLabelCls = "mb-2 block text-sm font-medium text-[#4E5968]";
 
 // 화면 틀 — 가운데 480px, 아래 고정 버튼 자리만큼 여백.
@@ -77,18 +88,30 @@ export function Screen({
 export function TopBar({
   backHref,
   backLabel = "뒤로",
+  onBack,
   center,
   right,
 }: {
   backHref?: string;
   backLabel?: string;
+  // 있으면 링크 대신 버튼(지원서 작성 — 저장하고 나가기).
+  onBack?: () => void;
   center?: ReactNode;
   right?: ReactNode;
 }) {
   return (
     <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-white/95 px-3 backdrop-blur">
       <div className="flex w-[88px] items-center">
-        {backHref ? (
+        {onBack ? (
+          <button
+            type="button"
+            onClick={onBack}
+            aria-label={backLabel}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-[#191F28] active:bg-[#F2F4F6]"
+          >
+            <Icon name="chevronLeft" size={24} />
+          </button>
+        ) : backHref ? (
           <Link
             href={backHref}
             aria-label={backLabel}
@@ -99,7 +122,7 @@ export function TopBar({
         ) : null}
       </div>
       <div className="min-w-0 flex-1 truncate text-center text-[15px] font-medium text-[#4E5968]">{center}</div>
-      <div className="flex w-[88px] items-center justify-end">{right}</div>
+      <div className="flex min-w-[88px] items-center justify-end">{right}</div>
     </div>
   );
 }

@@ -55,3 +55,16 @@ export function daysLeftKst(endIso: string, now: number): number {
   const day = (ms: number) => Math.floor((ms + 9 * 3600 * 1000) / 86400000);
   return day(new Date(endIso).getTime()) - day(now);
 }
+
+// "방금" / "5분 전" / "3시간 전" / "2일 전" — 마지막 저장 표시.
+export function agoLabel(iso: string | null | undefined, now: number): string {
+  if (!iso) return "";
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return "";
+  const m = Math.floor(Math.max(0, now - t) / 60000);
+  if (m < 1) return "방금";
+  if (m < 60) return `${m}분 전`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}시간 전`;
+  return `${Math.floor(h / 24)}일 전`;
+}

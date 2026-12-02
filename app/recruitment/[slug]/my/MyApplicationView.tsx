@@ -35,6 +35,8 @@ export type MyApplicationProps = {
   applicantNumber: string;
   lastSubmittedAt: string | null;
   revisionCount: number;
+  savedAgo: string; // 마지막 저장(작성 중·수정 중) "n분 전"
+  justSubmitted: "first" | "re" | null; // 제출 직후(?submitted=…)
 };
 
 export default function MyApplicationView(p: MyApplicationProps) {
@@ -68,10 +70,10 @@ export default function MyApplicationView(p: MyApplicationProps) {
       <MessageScreen
         backHref={postingHref}
         icon="pencil"
-        title={p.open ? "아직 내지 않은\n지원서가 있어요" : "제출되지 않은\n지원서예요"}
+        title={p.open ? "작성 중인\n지원서가 있어요" : "제출되지 않은\n지원서예요"}
         lead={
           p.open
-            ? `${deadline}까지 [제출하기]를 눌러야 접수돼요. 쓰던 내용은 저장되어 있어요.`
+            ? `${p.savedAgo ? `마지막 저장 ${p.savedAgo} · ` : ""}${deadline}까지 [제출하기]를 눌러야 접수돼요. 쓰던 내용은 그대로 남아 있어요.`
             : "접수 기간 안에 제출하지 않아 접수되지 않았어요."
         }
         actions={
@@ -124,10 +126,39 @@ export default function MyApplicationView(p: MyApplicationProps) {
           </div>
         </Card>
 
+        {p.justSubmitted && (
+          <div className="rounded-[20px] bg-[#E7F7EE] px-5 py-4 text-sm leading-[1.6] text-[#0B7A3B]" role="status">
+            {p.justSubmitted === "first" ? (
+              <>
+                <b>접수됐어요.</b> 접수 안내 문자와 메일을 보냈어요(적어 주신 휴대폰 번호·이메일로).
+                <br />
+                {deadline}까지는 아래 [수정해서 다시 내기]로 고칠 수 있어요.
+              </>
+            ) : (
+              <>
+                <b>다시 낸 지원서가 접수됐어요.</b> 이제 이 지원서로 심사해요.
+                <br />
+                {deadline}까지는 또 고칠 수 있어요.
+              </>
+            )}
+          </div>
+        )}
+
         {editing && (
-          <p className="rounded-[20px] bg-[#FFF3E0] px-5 py-4 text-sm leading-[1.6] text-[#8A4B00]">
-            고치던 내용이 있어요. 다시 내기 전까지는 처음 낸 지원서로 심사해요.
-          </p>
+          <div className="flex flex-col gap-3 rounded-[20px] bg-[#FFF3E0] p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm leading-[1.6] text-[#8A4B00]">
+              <b>고치던 지원서가 있어요</b>
+              {p.savedAgo ? ` · 마지막 저장 ${p.savedAgo}` : ""}
+              <br />
+              다시 내기 전까지는 처음 낸 지원서로 심사해요.
+            </p>
+            <Link
+              href={applyHref}
+              className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white"
+            >
+              이어서 쓰기
+            </Link>
+          </div>
         )}
 
         <nav className="flex flex-col" aria-label="내 지원서 메뉴">

@@ -18,9 +18,12 @@ import {
   TopBar,
   btnMain,
   btnSub,
+  choiceCls,
   fieldCls,
   fieldLabelCls,
 } from "../ApplicantUi";
+import { kstDeadlineLong } from "@/lib/recruitmentPublicFormat";
+import { kstMonthDayHour } from "@/lib/recruitmentSms";
 import {
   normalizeEducationList,
   normalizeLicenseList,
@@ -382,9 +385,9 @@ export default function ApplyForm({
           setSavedKey(key);
           const t = Date.now();
           setLastSavedAt(t);
-          setClock(t);
           setAutoError(null);
-          setOk("임시저장되었습니다.");
+          setOk(null);
+          setSaveCardKey(key);
         } else {
           setError(res.message);
         }
@@ -431,7 +434,7 @@ export default function ApplyForm({
           // 제출 완료 → 내 지원서 화면으로.
           allowLeaveRef.current = true;
           if (typeof window !== "undefined")
-            window.location.href = `/recruitment/${posting.slug}/my`;
+            window.location.href = `/recruitment/${posting.slug}/my?submitted=${editing ? "re" : "1"}`;
         } else {
           setError(res.message);
         }
@@ -590,17 +593,19 @@ export default function ApplyForm({
   const [savedKey, setSavedKey] = useState(contentKey);
   const dirty = !readOnly && contentKey !== savedKey;
   const [lastSavedAt, setLastSavedAt] = useState<number | null>(null);
-  const [clock, setClock] = useState(0);
   const [autoError, setAutoError] = useState<string | null>(null);
   const [autoSaving, setAutoSaving] = useState(false);
+  // 저장 안내 카드 — 이 내용(contentKey)으로 저장된 뒤 아직 안 고쳤을 때만 보임.
+  //   처음 들어와 지원서 행만 만드는 저장(quiet)은 카드를 띄우지 않습니다.
+  const [saveCardKey, setSaveCardKey] = useState<string | null>(null);
   const savingRef = useRef(false);
   // 제출 중(자동 저장 멈춤) · 우리가 새로 고침할 때(떠남 경고 안 띄움).
   const submittingRef = useRef(false);
   const allowLeaveRef = useRef(false);
 
-  async function autoSave(force = false): Promise<void> {
-    if (readOnly || savingRef.current || submittingRef.current) return;
-    if (!force && contentKey === savedKey) return;
+  async function autoSave(force = false, quiet = false): Promise<boolean> {
+    if (readOnly || savingRef.current || submittingRef.current) return false;
+    if (!force && contentKey === savedKey) return true;
     savingRef.current = true;
     setAutoSaving(true);
     const key = contentKey;
@@ -611,18 +616,76 @@ export default function ApplyForm({
         setSavedKey(key);
         const t = Date.now();
         setLastSavedAt(t);
-        setClock(t);
         setAutoError(null);
-      } else {
-        setAutoError(res.message);
+        if (!quiet) setSaveCardKey(key);
+        return true;
       }
+      setAutoError(res.message);
+      return false;
     } catch (e) {
       setAutoError(e instanceof Error ? e.message : "자동 저장에 실패했습니다.");
+      return false;
     } finally {
       savingRef.current = false;
       setAutoSaving(false);
     }
   }
+  // 상단 상태 바 — 저장 직후 몇 초간 "✓ 방금 저장됨", 그다음 평소 문구.
+  const [justSaved, setJustSaved] = useState(false);
+  useEffect(() => {
+    if (!lastSavedAt) return;
+    const t0 = setTimeout(() => setJustSaved(true), 0);
+    const t1 = setTimeout(() => setJustSaved(false), 3000);
+    return () => {
+      clearTimeout(t0);
+      clearTimeout(t1);
+    };
+  }, [lastSavedAt]);
+
+  // [저장하고 나가기]·뒤로 — 저장(바뀐 게 있으면)한 뒤 공고로. 저장에 실패하면 나가지 않고 빨간 안내.
+  const [leaving, setLeaving] = useState(false);
+  async function saveAndLeave() {
+    const dest = `/recruitment/${posting.slug}?saved=1`;
+    if (readOnly) {
+      window.location.href = `/recruitment/${posting.slug}`;
+      return;
+    }
+    setLeaving(true);
+    // 이미 나가 있던 자동 저장이 끝나기를 기다림.
+    while (savingRef.current) await new Promise((r) => setTimeout(r, 100));
+    const ok = await autoSaveRef.current();
+    if (!ok) {
+      setLeaving(false);
+      return;
+    }
+    allowLeaveRef.current = true;
+    window.location.href = dest;
+  }
+
+  // 처음 들어왔을 때 한 번만 안내 카드 — 닫으면 이 공고에서는 다시 안 뜸(브라우저 저장).
+  const introKey = `apply-intro-seen:${posting.slug}`;
+  const [showIntro, setShowIntro] = useState(false);
+  useEffect(() => {
+    if (readOnly) return;
+    let seen = false;
+    try {
+      seen = localStorage.getItem(introKey) === "1";
+    } catch {
+      // 브라우저 저장을 못 쓰면 매번 보여도 괜찮음(안내일 뿐).
+    }
+    if (seen) return;
+    const t = setTimeout(() => setShowIntro(true), 0);
+    return () => clearTimeout(t);
+  }, [readOnly, introKey]);
+  function closeIntro() {
+    setShowIntro(false);
+    try {
+      localStorage.setItem(introKey, "1");
+    } catch {
+      /* noop */
+    }
+  }
+
   // setInterval·이벤트 안에서 최신 autoSave 를 부르기 위한 참조.
   const autoSaveRef = useRef(autoSave);
   useEffect(() => {
@@ -639,11 +702,10 @@ export default function ApplyForm({
     void autoSaveRef.current();
   }
 
-  // 30초마다(바뀐 내용이 있을 때만) + '몇 분 전' 표시 갱신.
+  // 30초마다(바뀐 내용이 있을 때만) 자동 저장.
   useEffect(() => {
     if (readOnly) return;
     const t = window.setInterval(() => {
-      setClock(Date.now());
       void autoSaveRef.current();
     }, 30_000);
     return () => window.clearInterval(t);
@@ -654,7 +716,7 @@ export default function ApplyForm({
   useEffect(() => {
     if (readOnly || initialApplication || createdOnce.current) return;
     createdOnce.current = true;
-    void autoSaveRef.current(true);
+    void autoSaveRef.current(true, true);
   }, [readOnly, initialApplication]);
 
   // 화면을 내릴 때 저장 + 저장 안 된 채 나가면 경고.
@@ -697,13 +759,6 @@ export default function ApplyForm({
     };
   }, [readOnly]);
 
-  const savedAgo =
-    lastSavedAt && clock
-      ? (() => {
-          const m = Math.floor(Math.max(0, clock - lastSavedAt) / 60_000);
-          return m < 1 ? "방금" : m < 60 ? `${m}분 전` : `${Math.floor(m / 60)}시간 전`;
-        })()
-      : null;
 
   // [수정하기] / [수정 취소] / [이전 지원서 불러오기] — 서버에서 상태를 바꾼 뒤 새로 불러옵니다.
   function runAndReload(
@@ -761,33 +816,92 @@ export default function ApplyForm({
     missingRequiredDocs.length > 0;
 
   // 오른쪽 위 저장 상태.
-  const saveStatus = readOnly ? null : autoError ? (
-    <span className="flex items-center gap-1 text-[13px] font-semibold text-[#D22030]" role="alert">
-      <Icon name="alert" size={14} /> 저장 실패
-    </span>
-  ) : autoSaving ? (
-    <span className="text-[13px] text-[#6B7684]">저장 중…</span>
-  ) : dirty ? (
-    <span className="text-[13px] text-[#6B7684]">저장 전</span>
-  ) : savedAgo ? (
-    <span className="flex items-center gap-1.5 text-[13px] text-[#6B7684]">
-      <Icon name="check" size={14} strokeWidth={2.5} className="text-[#12A150]" />
-      자동 저장됨 · {savedAgo}
-    </span>
-  ) : null;
+  // 지원서 화면 상단에 늘 보이는 한 줄 상태 바(휴대폰: 진행 막대 아래, PC: 오른쪽 맨 위).
+  const statusBar = readOnly ? null : (
+    <div
+      aria-live="polite"
+      className={`flex min-h-10 items-center gap-1.5 rounded-xl px-3 py-2 text-[13px] font-medium ${
+        autoError ? "bg-[#FFF2F2] text-[#D22030]" : "bg-[#F9FAFB] text-[#4E5968]"
+      }`}
+    >
+      {autoError ? (
+        <>
+          <Icon name="alert" size={14} />
+          <span>저장하지 못했어요</span>
+          <button
+            type="button"
+            onClick={() => void autoSaveRef.current(true)}
+            className="ml-1 font-bold underline underline-offset-4"
+          >
+            다시 시도
+          </button>
+        </>
+      ) : autoSaving ? (
+        <span>저장 중…</span>
+      ) : justSaved ? (
+        <>
+          <Icon name="check" size={14} strokeWidth={2.5} className="text-[#12A150]" />
+          <span className="text-[#12A150]">방금 저장됨</span>
+        </>
+      ) : (
+        <>
+          <Icon name="check" size={14} strokeWidth={2.5} className="shrink-0 text-[#12A150]" />
+          <span>
+            {editing
+              ? "자동 저장 중 · [다시 제출하기] 전까지 심사에는 이전 제출본이 쓰여요"
+              : "자동 저장 중 · 지금 나가도 그대로 남아요"}
+          </span>
+        </>
+      )}
+    </div>
+  );
+
+  const saveAndLeaveBtnCls =
+    "inline-flex h-10 items-center justify-center rounded-xl border border-[#D1D6DB] bg-white px-3 text-sm font-bold text-[#333D4B] disabled:opacity-60";
 
   // PC 단계 목록의 '다 쓴 단계' 체크 — 필수 칸이 채워졌거나, 선택 단계(자격·경력·수상·교육)는 한 줄 이상.
+  // 칸 오류 — 이메일 형식(서버도 검사)·휴대폰 형식(문자 안내용, 제출은 막지 않음).
+  const emailInvalid = !!email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const phoneInvalid = !!phone.trim() && !/^01[0-9]{8,9}$/.test(phone.replace(/\D/g, ""));
+  const hasRequiredDocs = posting.required_documents.some((d) => d.required);
+
   const stepDone: Record<ApplyTabKey, boolean> = {
-    basic: !!(name.trim() && phone.trim() && email.trim() && birthDate),
+    basic: !!(name.trim() && phone.trim() && email.trim() && !emailInvalid && birthDate),
     education: education.length > 0,
     license: licenses.length > 0,
     career: careers.length > 0,
     award: awards.length > 0,
     training: trainings.length > 0,
     statement: !!(motivation.trim() && selfDev.trim() && careerSummary.trim()),
-    documents: posting.required_documents.length > 0 && missingRequiredDocs.length === 0,
+    documents: hasRequiredDocs ? missingRequiredDocs.length === 0 : Object.keys(docPaths).length > 0,
     agree: agreedPrivacy && agreedCriminal && agreedTruth && noDisqOk && signatureValid,
   };
+  // 꼭 채워야 하는 단계 — 서버가 제출 때 확인하는 것(인적사항·필수 첨부·동의·서명). 나머지는 '선택'.
+  const requiredStep = (k: ApplyTabKey) =>
+    k === "basic" || k === "agree" || (k === "documents" && hasRequiredDocs);
+  const requiredLeft = TAB_ORDER.filter((k) => requiredStep(k) && !stepDone[k]);
+  const optionalLeft = TAB_ORDER.filter((k) => !requiredStep(k) && !stepDone[k]);
+  const circled = (k: ApplyTabKey) => "①②③④⑤⑥⑦⑧⑨"[TAB_ORDER.indexOf(k)] ?? "";
+  const stepNames = (ks: ApplyTabKey[]) => ks.map((k) => `${circled(k)} ${STEP_META[k].label}`).join(" ");
+
+  // 제출 전 점검 — 빠진 것을 누르면 그 단계(같은 단계면 그 칸)로.
+  const consentsOk = agreedPrivacy && agreedCriminal && agreedTruth && noDisqOk;
+  const checklist: { label: string; ok: boolean; step: ApplyTabKey; anchor?: string }[] = [
+    { label: "이름", ok: !!name.trim(), step: "basic" },
+    { label: "연락처", ok: !!phone.trim(), step: "basic" },
+    { label: "이메일", ok: !!email.trim() && !emailInvalid, step: "basic" },
+    { label: "생년월일", ok: !!birthDate, step: "basic" },
+    ...(hasRequiredDocs
+      ? [{ label: "필수 첨부서류", ok: missingRequiredDocs.length === 0, step: "documents" as ApplyTabKey }]
+      : []),
+    { label: "동의", ok: consentsOk, step: "agree", anchor: "apply-consents" },
+    { label: "서명", ok: signatureValid, step: "agree", anchor: "apply-signature" },
+  ];
+  function goCheck(item: { step: ApplyTabKey; anchor?: string }) {
+    if (item.step !== tab) changeTab(item.step);
+    else if (item.anchor) document.getElementById(item.anchor)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+  const showSaveCard = !readOnly && saveCardKey !== null && saveCardKey === contentKey && !autoError;
 
   // [이전] [다음]/[제출하기] — 휴대폰은 아래 고정 줄, PC 는 입력 칸 바로 아래.
   const navButtons = (
@@ -816,9 +930,16 @@ export default function ApplyForm({
       <Screen layout="wide">
         <TopBar
           backHref={backHref}
-          backLabel={readOnly ? "내 지원서" : "공고로"}
+          backLabel={readOnly ? "내 지원서" : "저장하고 공고로"}
+          onBack={readOnly ? undefined : () => void saveAndLeave()}
           center={<span className="hidden lg:inline">{posting.title}</span>}
-          right={<span className="lg:hidden">{saveStatus}</span>}
+          right={
+            readOnly ? null : (
+              <button type="button" onClick={() => void saveAndLeave()} disabled={leaving} className={`${saveAndLeaveBtnCls} lg:hidden`}>
+                {leaving ? "저장 중…" : "저장하고 나가기"}
+              </button>
+            )
+          }
         />
         {/* 진행 막대(휴대폰·태블릿) — PC 는 왼쪽 단계 목록 */}
         <div className="mx-6 h-1 rounded-full bg-[#F2F4F6] lg:hidden" aria-hidden="true">
@@ -827,6 +948,12 @@ export default function ApplyForm({
             style={{ width: `${((stepIndex + 1) / TAB_ORDER.length) * 100}%` }}
           />
         </div>
+        {statusBar && <div className="mx-6 mt-3 lg:hidden">{statusBar}</div>}
+        {!readOnly && (
+          <p className={`mx-6 mt-2 text-[13px] font-medium lg:hidden ${requiredLeft.length ? "text-[#D22030]" : "text-[#12A150]"}`}>
+            {requiredLeft.length ? `필수 ${requiredLeft.length}개 남음 · ${stepNames(requiredLeft)}` : "필수 항목을 모두 채웠어요"}
+          </p>
+        )}
 
         <div className="lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-14 lg:pt-6">
         {/* PC 왼쪽 — 단계 목록(현재 파랑, 다 쓴 단계 체크, 누르면 이동) + 자동 저장 상태 */}
@@ -856,19 +983,42 @@ export default function ApplyForm({
                     >
                       {done && !current ? <Icon name="check" size={14} strokeWidth={3} /> : i + 1}
                     </span>
-                    {STEP_META[t.key].label}
+                    <span className="min-w-0 flex-1">{STEP_META[t.key].label}</span>
+                    {!done && !readOnly &&
+                      (requiredStep(t.key) ? (
+                        <span className="h-2 w-2 shrink-0 rounded-full bg-[#E5484D]" aria-label="필수, 아직 안 씀" />
+                      ) : (
+                        <span className="shrink-0 text-xs font-medium text-[#8B95A1]">선택</span>
+                      ))}
                   </button>
                 </li>
               );
             })}
           </ol>
-          <div className="mt-3 min-h-5 px-3">
-            {saveStatus ??
-              (!readOnly && <span className="text-[13px] text-[#8B95A1]">입력하면 자동으로 저장돼요</span>)}
-          </div>
+          {!readOnly && (
+            <button type="button" onClick={() => void saveAndLeave()} disabled={leaving} className={`${saveAndLeaveBtnCls} mt-3 h-12 w-full`}>
+              {leaving ? "저장 중…" : "저장하고 나가기"}
+            </button>
+          )}
         </aside>
 
         <div className="min-w-0">
+        {statusBar && <div className="hidden lg:mb-6 lg:block">{statusBar}</div>}
+        {showIntro && (
+          <section className="mx-6 mt-4 rounded-[20px] bg-[#E8F1FF] p-5 lg:mx-0 lg:mt-0 lg:mb-6" aria-label="자동 저장 안내">
+            <p className="text-[15px] leading-[1.6] text-[#191F28]">
+              쓰는 내용은 <b>자동으로 저장돼요</b>. 언제든 나갔다가 같은 카카오 계정으로 들어오면 이어서 쓸 수 있어요.
+            </p>
+            <p className="mt-1 text-sm text-[#4E5968]">마감: {kstMonthDayHour(posting.application_end)}</p>
+            <button
+              type="button"
+              onClick={closeIntro}
+              className="mt-3 inline-flex h-10 items-center rounded-xl bg-[#1B64DA] px-4 text-sm font-bold text-white"
+            >
+              알겠어요
+            </button>
+          </section>
+        )}
         {/* 수정 중 띠 */}
         {editing && (
           <div className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF3E0] px-4 py-3 lg:mx-0 lg:mt-0 lg:mb-6">
@@ -895,8 +1045,8 @@ export default function ApplyForm({
           </div>
         )}
         {autoError && !readOnly && (
-          <p className="mx-6 mt-4 rounded-2xl bg-[#FFF2F2] px-4 py-3 text-sm font-medium text-[#D22030] lg:mx-0 lg:mt-0 lg:mb-6" role="alert">
-            자동 저장에 실패했어요 — {autoError}. 마지막 단계의 [임시저장]을 눌러 주세요.
+          <p className="mx-6 mt-4 text-[13px] text-[#D22030] lg:mx-0 lg:mt-0 lg:mb-6" role="alert">
+            저장하지 못한 이유: {autoError}
           </p>
         )}
 
@@ -991,11 +1141,21 @@ export default function ApplyForm({
               <Field label="이름" required>
                 <input type="text" value={name} onChange={(e) => setName(e.target.value)} readOnly={readOnly} placeholder="홍길동" autoComplete="name" className={fieldCls} />
               </Field>
-              <Field label="휴대폰 번호" required hint="서류 결과와 면접 안내를 문자로 보내드려요.">
-                <input type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} readOnly={readOnly} placeholder="010-0000-0000" autoComplete="tel" className={fieldCls} />
+              <Field
+                label="휴대폰 번호"
+                required
+                hint="서류 결과와 면접 안내를 문자로 보내드려요."
+                error={phoneInvalid ? "휴대폰 번호 형식이 아니에요(예: 010-1234-5678). 이 번호로는 문자를 받을 수 없어요." : null}
+              >
+                <input type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} readOnly={readOnly} placeholder="010-0000-0000" autoComplete="tel" aria-invalid={phoneInvalid} className={fieldCls} />
               </Field>
-              <Field label="이메일" required hint="접수 확인 메일을 보내드려요.">
-                <input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} readOnly={readOnly} placeholder="example@email.com" autoComplete="email" className={fieldCls} />
+              <Field
+                label="이메일"
+                required
+                hint="접수 확인 메일을 보내드려요."
+                error={emailInvalid ? "이메일 형식이 아니에요(예: name@example.com)." : null}
+              >
+                <input type="email" inputMode="email" value={email} onChange={(e) => setEmail(e.target.value)} readOnly={readOnly} placeholder="example@email.com" autoComplete="email" aria-invalid={emailInvalid} className={fieldCls} />
               </Field>
               <Field label="생년월일" required>
                 <input type="date" value={birthDate} onChange={(e) => setBirthDate(e.target.value)} readOnly={readOnly} className={fieldCls} />
@@ -1015,9 +1175,7 @@ export default function ApplyForm({
                       disabled={readOnly}
                       aria-pressed={gender === v}
                       onClick={() => setGender(gender === v ? "" : v)}
-                      className={`h-14 rounded-[14px] text-[17px] font-medium transition ${
-                        gender === v ? "bg-[#E8F1FF] font-bold text-[#1B64DA] ring-2 ring-[#1B64DA]" : "bg-[#F2F4F6] text-[#4E5968]"
-                      } disabled:cursor-default`}
+                      className={choiceCls(gender === v)}
                     >
                       {l}
                     </button>
@@ -1075,10 +1233,41 @@ export default function ApplyForm({
           {/* 9) 동의·제출 */}
           {tab === "agree" && (
             <div className="flex flex-col gap-5">
+              {!readOnly && (
+                <section
+                  aria-label="제출 전 점검"
+                  className={`rounded-[20px] p-5 ${checklist.every((c) => c.ok) ? "bg-[#E7F7EE]" : "bg-[#F9FAFB]"}`}
+                >
+                  <p className={`text-base font-bold ${checklist.every((c) => c.ok) ? "text-[#12A150]" : "text-[#191F28]"}`}>
+                    {checklist.every((c) => c.ok) ? "제출할 준비가 됐어요" : "제출 전에 확인해 주세요"}
+                  </p>
+                  <ul className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 sm:grid-cols-3">
+                    {checklist.map((c) => (
+                      <li key={c.label}>
+                        {c.ok ? (
+                          <span className="flex items-center gap-1.5 text-sm text-[#12A150]">
+                            <Icon name="check" size={16} strokeWidth={2.5} />
+                            {c.label}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => goCheck(c)}
+                            className="flex items-center gap-1.5 text-left text-sm font-bold text-[#D22030] underline underline-offset-4"
+                          >
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-[#E5484D]" aria-hidden="true" />
+                            {c.label}
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
               <p className="text-sm text-[#6B7684]">
                 아래 {hasDisqualifications ? 4 : 3}개 항목은 모두 필수예요. 내용을 펼쳐 확인한 뒤 체크해 주세요.
               </p>
-              <ul className="flex flex-col gap-2">
+              <ul id="apply-consents" className="flex flex-col gap-2">
                 {CONSENT_ITEMS.map((item) => (
                   <ConsentBox
                     key={item.key}
@@ -1094,10 +1283,10 @@ export default function ApplyForm({
               </ul>
 
               {/* 서명 — 직접 서명 / 이름 입력 */}
-              <div className="rounded-[20px] bg-[#F9FAFB] p-5">
+              <div id="apply-signature" className="rounded-[20px] bg-[#F9FAFB] p-5">
                 <p className="text-base font-bold">서명</p>
                 <p className="mt-1 text-sm text-[#6B7684]">위 내용을 확인했고, 본인이 직접 서명해요.</p>
-                <div className="mt-3 grid grid-cols-2 gap-1 rounded-[14px] bg-[#F2F4F6] p-1">
+                <div className="mt-3 grid grid-cols-2 gap-2">
                   {(
                     [
                       ["drawn", "직접 서명"],
@@ -1110,9 +1299,7 @@ export default function ApplyForm({
                       disabled={readOnly}
                       aria-pressed={signatureType === v}
                       onClick={() => setSignatureType(v)}
-                      className={`h-11 rounded-[10px] text-[15px] font-bold ${
-                        signatureType === v ? "bg-white text-[#191F28] shadow-sm" : "text-[#6B7684]"
-                      }`}
+                      className={choiceCls(signatureType === v)}
                     >
                       {l}
                     </button>
@@ -1168,6 +1355,44 @@ export default function ApplyForm({
           )}
           {ok && <p className="rounded-[20px] bg-[#E7F7EE] px-5 py-4 text-sm font-medium text-[#12A150]">{ok}</p>}
 
+          {/* 저장 안내 — 저장(버튼·자동) 뒤 아직 안 고쳤을 때 */}
+          {showSaveCard && (
+            <section aria-live="polite" className="rounded-[20px] bg-[#E8F1FF] p-5">
+              <p className="flex items-center gap-1.5 text-base font-bold text-[#1B64DA]">
+                <Icon name="check" size={18} strokeWidth={2.5} />
+                저장했어요
+              </p>
+              <p className="mt-1 text-sm text-[#4E5968]">언제든 같은 카카오 계정으로 이어서 쓸 수 있어요.</p>
+              {requiredLeft.length > 0 && (
+                <p className="mt-3 text-sm text-[#191F28]">
+                  <b>꼭 채울 단계</b> {stepNames(requiredLeft)}
+                </p>
+              )}
+              {optionalLeft.length > 0 && (
+                <p className="mt-1.5 text-sm text-[#4E5968]">
+                  {stepNames(optionalLeft)} — 해당 없으면 비워 둬도 돼요
+                </p>
+              )}
+              <p className="mt-3 text-sm text-[#4E5968]">마감 {kstDeadlineLong(posting.application_end)}</p>
+              <div className="mt-4 flex">
+                {!isLast ? (
+                  <button type="button" onClick={goNextTab} className="inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white">
+                    다음 단계로
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSubmit}
+                    disabled={submitDisabled}
+                    className="inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:bg-[#B0C9F2]"
+                  >
+                    {editing ? "다시 제출하기" : "제출하기"}
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
+
           {/* PC — [이전] [다음] 은 입력 칸 바로 아래 */}
           <div className="hidden gap-2 pt-2 lg:flex">{navButtons}</div>
         </div>
@@ -1187,11 +1412,13 @@ function Field({
   label,
   required = false,
   hint,
+  error,
   children,
 }: {
   label: string;
   required?: boolean;
   hint?: string;
+  error?: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -1201,7 +1428,11 @@ function Field({
         {required && <span className="ml-0.5 text-[#1B64DA]">*</span>}
       </span>
       {children}
-      {hint && <span className="mt-2 block text-[13px] text-[#6B7684]">{hint}</span>}
+      {error ? (
+        <span role="alert" className="mt-2 block text-[13px] font-medium text-[#E5484D]">{error}</span>
+      ) : (
+        hint && <span className="mt-2 block text-[13px] text-[#6B7684]">{hint}</span>
+      )}
     </label>
   );
 }
@@ -1236,7 +1467,7 @@ function StatementField({
         readOnly={readOnly}
         minRows={6}
         maxLength={STATEMENT_MAX}
-        className="block w-full rounded-[14px] border-2 border-transparent bg-[#F2F4F6] px-4 py-3.5 text-base leading-[1.6] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white read-only:focus:border-transparent read-only:focus:bg-[#F2F4F6]"
+        className="block w-full rounded-[14px] border border-[#D1D6DB] bg-[#F9FAFB] px-4 py-3.5 text-base leading-[1.6] text-[#191F28] outline-none transition placeholder:text-[#8B95A1] focus:border-[#1B64DA] focus:bg-white focus:ring-1 focus:ring-[#1B64DA] read-only:focus:border-[#D1D6DB] read-only:focus:bg-[#F9FAFB] read-only:focus:ring-0"
       />
     </label>
   );
@@ -1336,14 +1567,28 @@ function ConsentBox({
   return (
     <li className="rounded-[20px] bg-[#F9FAFB]">
       <div className="flex items-start gap-3 px-5 py-4">
-        <input
-          id={checkboxId}
-          type="checkbox"
-          checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-          disabled={readOnly}
-          className="mt-0.5 h-6 w-6 shrink-0 cursor-pointer rounded-md accent-[#1B64DA]"
-        />
+        <span className="relative mt-0.5 flex h-6 w-6 shrink-0">
+          <input
+            id={checkboxId}
+            type="checkbox"
+            checked={checked}
+            onChange={(e) => onChange(e.target.checked)}
+            disabled={readOnly}
+            className="peer h-6 w-6 cursor-pointer appearance-none rounded-md border-2 border-[#8B95A1] bg-white transition checked:border-[#1B64DA] checked:bg-[#1B64DA] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1B64DA] disabled:cursor-default"
+          />
+          <svg
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 m-auto hidden h-4 w-4 text-white peer-checked:block"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={3}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M20 6L9 17l-5-5" />
+          </svg>
+        </span>
         <div className="min-w-0 flex-1">
           <label htmlFor={checkboxId} className="block cursor-pointer text-[15px] font-bold leading-[1.5] text-[#191F28]">
             {item.title}

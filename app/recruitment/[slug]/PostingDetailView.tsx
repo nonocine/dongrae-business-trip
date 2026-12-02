@@ -36,7 +36,7 @@ export default function PostingDetailView({
   posting: RecruitmentPosting;
   timing: "upcoming" | "open" | "closed";
   daysLeft: number;
-  mine: { state: MyApplicationState } | null;
+  mine: { state: MyApplicationState; savedAgo?: string } | null;
 }) {
   const fields = splitRecruitmentFields(posting.field);
   // 큰 제목 — 공고 편집에서 적은 '지원자 화면 큰 제목'(headline), 없으면 공고 제목 그대로.
@@ -165,6 +165,15 @@ export default function PostingDetailView({
             )}
           </div>
 
+          {/* 작성 중·수정 중 지원서 이어서 쓰기 */}
+          {mine && (mine.state === "draft" || mine.state === "editing") && timing === "open" && (
+            <InProgressCard
+              href={applyHref}
+              editing={mine.state === "editing"}
+              savedAgo={mine.savedAgo ?? ""}
+            />
+          )}
+
           <div className="lg:hidden">{conditionsCard}</div>
 
           {schedule.length > 0 && (
@@ -276,3 +285,26 @@ const TONE: Record<SectionTone, { bg: string; title: string }> = {
   skip: { bg: "bg-[#FFF8E1]", title: "text-[#8A5A00]" },
   danger: { bg: "bg-[#FFF2F2]", title: "text-[#D22030]" },
 };
+
+// "작성 중인 지원서가 있어요 · 마지막 저장 n분 전 [이어서 쓰기]" — 공고 상세·내 지원서 공용.
+export function InProgressCard({ href, editing, savedAgo }: { href: string; editing: boolean; savedAgo: string }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-[20px] bg-[#E8F1FF] p-5 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="text-base font-bold text-[#191F28]">
+          {editing ? "고치던 지원서가 있어요" : "작성 중인 지원서가 있어요"}
+        </p>
+        <p className="mt-0.5 text-sm text-[#4E5968]">
+          {savedAgo ? `마지막 저장 ${savedAgo}` : "저장되어 있어요"}
+          {editing ? " · 다시 제출해야 반영돼요" : ""}
+        </p>
+      </div>
+      <Link
+        href={href}
+        className="inline-flex h-11 shrink-0 items-center justify-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white"
+      >
+        이어서 쓰기
+      </Link>
+    </div>
+  );
+}

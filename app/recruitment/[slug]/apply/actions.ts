@@ -184,6 +184,8 @@ export type RecruitmentApplication = {
   // 수정 재제출 횟수(0 = 처음 제출본 그대로).
   revision_count: number;
   last_submitted_at: string | null;
+  // 마지막 저장(작성 중·수정 중 내용 포함) — '마지막 저장 n분 전' 표시용.
+  updated_at: string | null;
 };
 
 function normalizeRequiredDocs(raw: unknown): RequiredDoc[] {
@@ -274,6 +276,7 @@ function normalizeApplication(
     editing: editDraftOf(raw) != null,
     revision_count: Number(raw.revision_count ?? 0) || 0,
     last_submitted_at: (raw.last_submitted_at as string | null) ?? null,
+    updated_at: (raw.updated_at as string | null) ?? null,
   };
 }
 
@@ -1457,6 +1460,7 @@ export async function signApplicantStoragePath(
 export async function getMyApplicationSummary(slug: string): Promise<{
   state: "draft" | "submitted" | "editing";
   lastSubmittedAt: string | null;
+  updatedAt: string | null;
 } | null> {
   const session = await getKakaoSession();
   if (!session || !slug) return null;
@@ -1470,5 +1474,6 @@ export async function getMyApplicationSummary(slug: string): Promise<{
   return {
     state: app.status === "draft" ? "draft" : app.editing ? "editing" : "submitted",
     lastSubmittedAt: app.last_submitted_at ?? app.submitted_at,
+    updatedAt: app.updated_at,
   };
 }
