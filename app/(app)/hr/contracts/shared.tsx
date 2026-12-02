@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition, type ReactNode } from "react";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import ContractView from "@/app/components/ContractView";
@@ -154,7 +155,11 @@ export function ContractList({
   const [dateTarget, setDateTarget] = useState<ContractSummary | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const visible = items.filter((c) => showVoid || c.status !== "void");
-  const pickedItems = visible.filter((c) => picked.has(c.id));
+  // 목록 페이지 넘김(2026-12) — 받은 계약서를 ?page 로 나눔. '취소 포함' 을 바꾸면 1페이지.
+  //   선택·일괄 처리는 지금 페이지에 보이는 것만(안 보이는 계약서가 함께 발송되지 않게).
+  const pg = useUrlPageSlice(visible);
+  useResetPageOn(String(showVoid));
+  const pickedItems = pg.rows.filter((c) => picked.has(c.id));
   const pickedDrafts = pickedItems.filter((c) => c.status === "draft");
 
   function run(fn: () => Promise<{ ok: boolean; message?: string; dmFailed?: string | null }>, okText: string) {
@@ -221,7 +226,7 @@ export function ContractList({
     });
   }
 
-  const allIds = visible.map((c) => c.id);
+  const allIds = pg.rows.map((c) => c.id);
   const allPicked = allIds.length > 0 && allIds.every((id) => picked.has(id));
 
   return (
@@ -276,7 +281,7 @@ export function ContractList({
               </tr>
             </thead>
             <tbody>
-              {visible.map((c) => {
+              {pg.rows.map((c) => {
                 const fin = isFinalized(c);
                 const badge =
                   c.status === "void"
@@ -411,6 +416,7 @@ export function ContractList({
           </table>
         </div>
       )}
+      <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel={`${label} 목록 페이지`} />
       {!isM0 && <p className="mt-3 text-xs text-ink-muted">센터장 서명과 무효 처리는 관장·부장만 할 수 있습니다.</p>}
 
       {preview && (
