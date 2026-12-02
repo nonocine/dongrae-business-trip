@@ -227,6 +227,19 @@ assert(
   `사이드바 그룹 순서가 예상과 다릅니다: ${bossTree.groups.map((g) => g.group).join(",")}`,
 );
 
+// --- 9-1) ERP 연동 상태(2026-12) — /admin/erp 가드(isManagerAdmin)와 같게 ---------------
+assert(hrefOf("admin-erp") === "/admin/erp", "ERP 연동 상태 주소가 /admin/erp 가 아닙니다.");
+assert(sees({ ...ctx(true, []), isManagerAdmin: true }, "admin-erp"), "admin-erp: 관장·master 에게 보여야 합니다.");
+assert(!sees(ctx(true, [], true), "admin-erp"), "admin-erp: 관장이 아닌 M0(부장)에게는 숨깁니다(페이지가 튕김).");
+assert(!sees(ctx(false, ["hr", "facility"]), "admin-erp"), "admin-erp: 일반 직원에게는 숨깁니다.");
+{
+  const adminKeys = MENU_ITEMS.filter((i) => i.group === "admin").map((i) => i.key);
+  assert(
+    adminKeys.indexOf("admin-erp") >= 0 && adminKeys.indexOf("admin-erp") === adminKeys.indexOf("admin-console") - 1,
+    `admin-erp 는 관리자 대시보드 바로 위여야 합니다: ${adminKeys.join(",")}`,
+  );
+}
+
 // --- 10) 공통 소제목 4개(2026-11) — 순서·소속·연속 -----------------------------
 const EXPECT_SECTIONS: [string, string[]][] = [
   ["소통", ["common-mail", "common-sms", "common-press-news"]],

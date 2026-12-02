@@ -774,6 +774,16 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "managerAdmin" },
   },
   {
+    // /admin/erp 가드도 isManagerAdmin(관장·master)이라 managerAdmin 으로 맞춥니다(부장 M0 에게는 숨김).
+    key: "admin-erp",
+    group: "admin",
+    label: "ERP 연동 상태",
+    href: "/admin/erp",
+    icon: "🔄",
+    desc: "ERP·홈페이지 동기화 현황과 수동 동기화",
+    show: { kind: "managerAdmin" },
+  },
+  {
     // 상단 가로 네비를 걷어내면서(2026-09) 여기로 옮긴 항목입니다.
     //   예전에는 헤더 네비와 계정 메뉴에만 있어 사이드바에서는 갈 수 없었습니다.
     //   ★ 조건이 managerAdmin 인 이유는 위 MenuVisibility 주석 참고 —
