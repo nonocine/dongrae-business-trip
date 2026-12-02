@@ -5,6 +5,8 @@ import { kstTodayYmd } from "@/lib/trainings";
 import { linkCls } from "@/lib/ui";
 import { loadPressNews } from "./data";
 import PressNewsList from "./PressNewsList";
+import PressNewsTabs from "./PressNewsTabs";
+import { isPressHomepageM0 } from "./homepage/data";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +19,7 @@ export default async function PressNewsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   await enforcePasswordChange();
-  const data = await loadPressNews(await searchParams, kstTodayYmd());
+  const [data, isM0] = await Promise.all([loadPressNews(await searchParams, kstTodayYmd()), isPressHomepageM0()]);
   if (!data) redirect("/");
 
   return (
@@ -38,6 +40,12 @@ export default async function PressNewsPage({
           </p>
         )}
       </div>
+      {/* '홈페이지 게시' 탭은 M0(관장·부장·master)에게만 */}
+      {isM0 && (
+        <div className="mb-4">
+          <PressNewsTabs />
+        </div>
+      )}
       <PressNewsList data={data} />
     </div>
   );
