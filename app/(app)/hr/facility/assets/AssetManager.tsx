@@ -1,5 +1,6 @@
 "use client";
 
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useMemo, useRef, useState, useTransition } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -49,7 +50,6 @@ const STICKY_DATE = "sticky left-0 z-10 w-[104px] min-w-[104px] bg-card group-ho
 const STICKY_NAME =
   "sticky left-[104px] z-10 w-[200px] min-w-[200px] border-r border-line bg-card group-hover:bg-surface";
 
-const PAGE_SIZE = 20;
 
 // 모달 모드 — create/duplicate 는 신규 저장, edit 는 기존 수정.
 type ModalState =
@@ -136,15 +136,12 @@ export default function AssetManager({
     return { count: filtered.length, qty, amount };
   }, [filtered]);
 
-  // 페이지네이션(20건/페이지) + 행 펼침.
-  const [page, setPage] = useState(1);
+  // 페이지 넘김(2026-12 공통 Pager) — 집계가 필터 결과 전체 기준이라 받은 비품 목록을 화면에서
+  //   ?page·?size 로 나눕니다. 필터·검색·정렬을 바꾸면 1페이지(useResetPageOn). + 행 펼침.
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = useMemo(
-    () => filtered.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE),
-    [filtered, safePage]
-  );
+  const pg = useUrlPageSlice(filtered);
+  const pageRows = pg.rows;
+  useResetPageOn(`${year}|${loc}|${budget}|${acq}|${status}|${q}|${sortKey}|${sortDir}`);
 
   // 필터·정렬 변경 시 항상 1페이지로(각 핸들러에서 명시 호출).
   function toggleSort(key: SortKey) {
@@ -153,7 +150,6 @@ export default function AssetManager({
       setSortKey(key);
       setSortDir(key === "amount" ? "desc" : "desc");
     }
-    setPage(1);
   }
   const sortMark = (key: SortKey) =>
     sortKey === key ? (sortDir === "asc" ? " ▲" : " ▼") : "";
@@ -186,7 +182,6 @@ export default function AssetManager({
     setAcq("all");
     setStatus("all");
     setQ("");
-    setPage(1);
   }
 
   // --- 행 액션(불용/되돌리기/삭제) — 성공 시 router.refresh 로 목록 갱신 ---
@@ -233,7 +228,6 @@ export default function AssetManager({
             value={year}
             onChange={(e) => {
               setYear(e.target.value);
-              setPage(1);
             }}
             className={selCls}
             aria-label="취득연도"
@@ -250,7 +244,6 @@ export default function AssetManager({
             value={loc}
             onChange={(e) => {
               setLoc(e.target.value);
-              setPage(1);
             }}
             className={selCls}
             aria-label="장소"
@@ -267,7 +260,6 @@ export default function AssetManager({
             value={budget}
             onChange={(e) => {
               setBudget(e.target.value);
-              setPage(1);
             }}
             className={selCls}
             aria-label="예산출처"
@@ -284,7 +276,6 @@ export default function AssetManager({
             value={acq}
             onChange={(e) => {
               setAcq(e.target.value);
-              setPage(1);
             }}
             className={selCls}
             aria-label="취득구분"
@@ -301,7 +292,6 @@ export default function AssetManager({
             value={status}
             onChange={(e) => {
               setStatus(e.target.value as AssetStatus);
-              setPage(1);
             }}
             className={selCls}
             aria-label="상태"
@@ -317,7 +307,6 @@ export default function AssetManager({
             value={q}
             onChange={(e) => {
               setQ(e.target.value);
-              setPage(1);
             }}
             placeholder="품목·규격 검색"
             className={`${selCls} min-w-[160px] flex-1`}
@@ -349,7 +338,6 @@ export default function AssetManager({
             {activeFilter
               ? `필터 결과 ${filtered.length}건 / 전체 ${assets.length}건`
               : `전체 ${assets.length}건`}
-            {filtered.length > PAGE_SIZE && ` · ${safePage}/${totalPages}페이지`}
           </p>
           <div className="flex items-center gap-2">
             <a
@@ -447,14 +435,7 @@ export default function AssetManager({
                 </tbody>
               </table>
             </div>
-            <Pagination
-              page={safePage}
-              totalPages={totalPages}
-              onChange={(p) => {
-                setPage(p);
-                setExpandedId(null);
-              }}
-            />
+            <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="비품 목록 페이지" />
           </>
         )}
       </section>
@@ -742,80 +723,6 @@ function RowMenu({
         )}
     </>
   );
-}
-
-// 페이지네이션 — 20건/페이지, 하단 이동.
-function Pagination({
-  page,
-  totalPages,
-  onChange,
-}: {
-  page: number;
-  totalPages: number;
-  onChange: (p: number) => void;
-}) {
-  if (totalPages <= 1) return null;
-  const pages = pageList(page, totalPages);
-  return (
-    <div className="mt-4 flex items-center justify-center gap-1">
-      <PBtn disabled={page <= 1} onClick={() => onChange(page - 1)}>
-        ‹
-      </PBtn>
-      {pages.map((p, i) =>
-        p === "…" ? (
-          <span key={`e${i}`} className="px-1 text-xs text-ink-hint">
-            …
-          </span>
-        ) : (
-          <PBtn key={p} active={p === page} onClick={() => onChange(p)}>
-            {p}
-          </PBtn>
-        )
-      )}
-      <PBtn disabled={page >= totalPages} onClick={() => onChange(page + 1)}>
-        ›
-      </PBtn>
-    </div>
-  );
-}
-
-function PBtn({
-  children,
-  active,
-  disabled,
-  onClick,
-}: {
-  children: React.ReactNode;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`min-w-[30px] rounded-md border px-2 py-1 text-xs ${
-        active
-          ? "border-navy bg-navy text-white"
-          : "border-line text-ink-body hover:bg-surface"
-      } disabled:opacity-40`}
-    >
-      {children}
-    </button>
-  );
-}
-
-function pageList(page: number, total: number): (number | "…")[] {
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  const out: (number | "…")[] = [1];
-  const start = Math.max(2, page - 1);
-  const end = Math.min(total - 1, page + 1);
-  if (start > 2) out.push("…");
-  for (let i = start; i <= end; i++) out.push(i);
-  if (end < total - 1) out.push("…");
-  out.push(total);
-  return out;
 }
 
 // =====================================================================
