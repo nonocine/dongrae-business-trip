@@ -3,8 +3,11 @@
 //   * 표시 규칙(휴가 묶기·관장 원래 유형·휴근·초과·야근 숨김)은 서버(lib/erp/view)가
 //     이미 적용해 내려 주므로, 여기서는 배치·그리기만 합니다.
 //   * 결재 중(진행)은 점선 테두리 + "결재 중" 배지.
+//   * 홈페이지 기관방문 신청(duty.visit)은 복무가 아니라 일정 — 칩 "🏢 기관명 10:00"(라임색),
+//     누르면 기관방문 상세. 사람 이름 대신 기관명·시간·인원·목적만.
 // =====================================================================
 
+import Link from "next/link";
 import type { CalendarDuty } from "@/lib/erp/view";
 import { DUTY_COLOR_CLASS } from "@/lib/erp/duty";
 import { badgeWarning } from "@/lib/ui";
@@ -16,6 +19,16 @@ export type WeekSeg = ShownDuty & { col: number; span: number; lane: number };
 export function peopleLabel(people: CalendarDuty["people"]): string {
   if (!people.length) return "";
   return people.length > 1 ? `${people[0].name} 외 ${people.length - 1}명` : people[0].name;
+}
+
+// 칩 글자·툴팁 — 복무는 "노미현 외 2명 휴가", 기관방문은 "🏢 기관명 10:00".
+export function chipText(x: ShownDuty): string {
+  return x.duty.visit ? x.duty.visit.label : `${peopleLabel(x.people)} ${x.duty.type}`;
+}
+export function chipTitle(x: ShownDuty): string {
+  const v = x.duty.visit;
+  if (v) return ["기관방문", v.name, x.duty.time, v.persons, v.purpose].filter(Boolean).join(" · ");
+  return `${x.people.map((p) => p.name).join(", ")} · ${x.duty.type} · ${x.duty.time}${x.duty.inProgress ? " · 결재 중" : ""}`;
 }
 
 // 한 주(days = 7칸 날짜) 안에서 막대 배치 — 여러 날 걸친 복무는 이어진 막대로.
@@ -62,7 +75,24 @@ export function DutyItemList({ list, compact = false }: { list: ShownDuty[]; com
   if (list.length === 0) return <p className="text-xs text-ink-hint">등록된 복무가 없습니다.</p>;
   return (
     <ul className={compact ? "space-y-1.5" : "space-y-2"}>
-      {list.map((x) => (
+      {list.map((x) =>
+        x.duty.visit ? (
+          <li key={x.duty.id} className={`rounded-md border border-line text-sm ${compact ? "px-2 py-1.5" : "p-2"}`}>
+            <Link href={x.duty.visit.href} className="block hover:underline">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${dutyChipCls(x.duty)}`}>🏢 기관방문</span>
+                <span className="font-medium text-ink">{x.duty.visit.name}</span>
+                {compact && x.duty.time && <span className="text-xs text-ink-muted">{x.duty.time}</span>}
+              </div>
+              {!compact && x.duty.time && <p className="mt-1 text-xs text-ink-muted">{x.duty.time}</p>}
+              {(x.duty.visit.persons || x.duty.visit.purpose) && (
+                <p className="text-xs text-ink-body">
+                  {[x.duty.visit.persons, x.duty.visit.purpose].filter(Boolean).join(" · ")}
+                </p>
+              )}
+            </Link>
+          </li>
+        ) : (
         <li
           key={x.duty.id}
           className={`rounded-md border border-line text-sm ${compact ? "px-2 py-1.5" : "p-2"}`}
@@ -79,7 +109,8 @@ export function DutyItemList({ list, compact = false }: { list: ShownDuty[]; com
           {!compact && <p className="text-xs text-ink-muted">{x.duty.time}</p>}
           {x.duty.location && <p className="text-xs text-ink-body">장소: {x.duty.location}</p>}
         </li>
-      ))}
+        )
+      )}
     </ul>
   );
 }

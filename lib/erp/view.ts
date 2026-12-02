@@ -211,6 +211,9 @@ export type CalendarDuty = {
   time: string;
   location: string | null; // 출장·외근만
   inProgress: boolean;
+  // 홈페이지 기관방문 신청(복무 아님) — 있으면 칩은 label, 누르면 href(상세). people 은 [].
+  //   id 는 복무와 겹치지 않게 음수(−신청번호). 신청자 정보는 싣지 않습니다.
+  visit?: { href: string; label: string; name: string; persons: string | null; purpose: string | null } | null;
 };
 
 function toCalendarDuty(d: ErpDutyRow, type: string, people: ErpPerson[]): CalendarDuty {

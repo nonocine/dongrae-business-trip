@@ -135,14 +135,19 @@ export async function listAnnouncements(limit?: number): Promise<Announcement[]>
   const session = await getSession();
   if (!session) return [];
 
-  let query = supabaseAdmin
-    .from("announcements")
-    .select("*")
-    .order("is_pinned", { ascending: false })
-    .order("created_at", { ascending: false });
-  if (typeof limit === "number" && limit > 0) query = query.limit(limit);
+  // expires_at 이 지난 공지는 내림(홈페이지 기관방문 자동 공지 — 방문일 다음 날 0시,
+  //   홈페이지에서 삭제되면 즉시). 직접 쓴 공지는 expires_at 이 비어 있어 그대로입니다.
+  const build = (withExpiry: boolean) => {
+    let query = supabaseAdmin.from("announcements").select("*");
+    if (withExpiry) query = query.or(`expires_at.is.null,expires_at.gt."${new Date().toISOString()}"`);
+    query = query.order("is_pinned", { ascending: false }).order("created_at", { ascending: false });
+    if (typeof limit === "number" && limit > 0) query = query.limit(limit);
+    return query;
+  };
 
-  const { data, error } = await query;
+  let { data, error } = await build(true);
+  // 마이그레이션(erp_institution_visits.sql — expires_at 칸) 적용 전이면 예전처럼 전부.
+  if (error?.code === "42703") ({ data, error } = await build(false));
   if (error) throw new Error(error.message);
   return (data ?? []).map((row) =>
     normalizeAnnouncement(row as Record<string, unknown>)

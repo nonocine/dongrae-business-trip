@@ -25,6 +25,7 @@ const ERP_APIS = [
   "documents",
   "transactions",
   "expenditures",
+  "institutions",
 ] as const;
 
 const TABLE_OF: Record<(typeof ERP_APIS)[number], string> = {
@@ -37,8 +38,9 @@ const TABLE_OF: Record<(typeof ERP_APIS)[number], string> = {
   documents: "erp_documents",
   transactions: "erp_transactions",
   expenditures: "erp_expenditures",
+  institutions: "erp_institution_visits",
 };
-const HAS_REMOVED = new Set(["erp_duties", "erp_schedules", "erp_rentals", "erp_documents", "erp_transactions", "erp_expenditures"]);
+const HAS_REMOVED = new Set(["erp_duties", "erp_schedules", "erp_rentals", "erp_documents", "erp_transactions", "erp_expenditures", "erp_institution_visits"]);
 
 export type ErpRunRow = {
   api: string;

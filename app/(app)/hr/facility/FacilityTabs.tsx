@@ -11,6 +11,8 @@ const TABS: TabItem[] = [
   { key: "/hr/facility/driving", href: "/hr/facility/driving", label: "운행기록", icon: "car" },
   // 대관예약도 읽기 전용 — 작성·수정은 홈페이지에서 합니다.
   { key: "/hr/facility/rentals", href: "/hr/facility/rentals", label: "대관예약", icon: "calendarClock" },
+  // 기관방문 신청도 읽기 전용 — 홈페이지(ERP 10번)에서 가져옵니다.
+  { key: "/hr/facility/institution-visits", href: "/hr/facility/institution-visits", label: "기관방문", icon: "handshake" },
 ];
 
 export default function FacilityTabs() {

@@ -40,6 +40,7 @@ import { fmtKstDateTime } from "@/lib/datetime";
 import Tabs, { type TabItem } from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
 import Pager, { useUrlPageSlice } from "@/app/components/Pager";
+import { isMeetingVisitProgram } from "@/lib/erp/institutionFormat";
 
 type Tab =
   | "overview"
@@ -175,6 +176,7 @@ export default function BusinessResultsDashboard({
   endMonth,
   data,
   currentUser,
+  institutionVisitCounts = {},
 }: {
   year: number;
   month: number;
@@ -183,6 +185,8 @@ export default function BusinessResultsDashboard({
   endMonth: number;
   data: BusinessResultsData;
   currentUser: string;
+  // 홈페이지 기관방문 신청 월별 건수(key "YYYY-M", 방문일 기준) — 참고값만.
+  institutionVisitCounts?: Record<string, number>;
 }) {
   const router = useRouter();
   // 화면 탭(주소 ?tab=) — 새로 고침·링크·뒤로가기에도 보던 탭이 남게(화면 탭 정리 2단계).
@@ -1193,6 +1197,14 @@ export default function BusinessResultsDashboard({
                   {rentalSnapshotNote(r) && (
                     <p className="mt-0.5 text-xs text-ink-hint">
                       {rentalSnapshotNote(r)}
+                    </p>
+                  )}
+                  {isMeetingVisitProgram(r.program_name) && (
+                    // 참고값만 — 실적 숫자는 담당자가 입력한 그대로 둡니다.
+                    <p className="mt-0.5 text-xs text-ink-hint">
+                      참고: 홈페이지 기관방문 신청 {r.report_month}월{" "}
+                      {number.format(institutionVisitCounts[`${r.report_year}-${r.report_month}`] ?? 0)}건
+                      (방문일 기준 · 실적 숫자에 자동 반영하지 않음)
                     </p>
                   )}
                 </div>

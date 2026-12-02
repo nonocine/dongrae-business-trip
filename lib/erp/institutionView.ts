@@ -1,0 +1,176 @@
+import "server-only";
+
+// =====================================================================
+// 홈페이지 기관방문 신청 읽기 — erp_institution_visits 만 읽습니다(ERP 호출·쓰기 없음).
+//   * 달력(복무 현황판 /duties·메인): 전 직원 — 기관명·시간·인원·목적만(신청자 정보 없음).
+//   * 목록(시설관리 › 기관방문 신청): facility 직무·M0 — 신청자 이름 + 가림 연락처.
+//   * 상세(/institution-visits/[id]): 전 직원이 열 수 있고, 신청자 이름·연락처 칸은
+//     facility·M0 에게만. 연락처 전체는 [보기](actions.revealInstitutionApplicantTel)로만.
+//   * 표가 아직 없거나(마이그레이션 전) 읽기에 실패해도 달력·사업실적은 살아 있어야 하므로
+//     그쪽 함수는 빈 값으로 돌려줍니다.
+// =====================================================================
+
+import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import type { CalendarDuty } from "@/lib/erp/view";
+import { kstTodayYmd } from "@/lib/erp/duty";
+import { personText, startTimeOf, visitName } from "@/lib/erp/institutionFormat";
+import { canRevealApplicantTel, resolveSensitiveActor, type SensitiveActor } from "@/lib/sensitiveServer";
+
+const TABLE = "erp_institution_visits";
+const PUBLIC_COLS = "institution_visit_id, institution_name, visit_date, visit_time_text, person_count_text, purpose, registered_at, removed_at";
+
+export type InstitutionVisitPublic = {
+  id: number;
+  institutionName: string;
+  visitDate: string | null;
+  visitTime: string | null;
+  persons: string | null;
+  purpose: string | null;
+  registeredAt: string | null;
+  removed: boolean;
+};
+
+export type InstitutionVisitListRow = InstitutionVisitPublic & {
+  applicantName: string | null;
+  applicantTelMask: string | null;
+  past: boolean;
+};
+
+export type InstitutionVisitDetail = InstitutionVisitPublic & {
+  // canSeeApplicant 가 false 면 둘 다 null(서버에서 아예 싣지 않음).
+  canSeeApplicant: boolean;
+  applicantName: string | null;
+  applicantTelMask: string | null;
+  hasTel: boolean;
+  firstSeenAt: string | null;
+};
+
+type Raw = Record<string, unknown>;
+
+function toPublic(r: Raw): InstitutionVisitPublic {
+  return {
+    id: Number(r.institution_visit_id),
+    institutionName: visitName({ institution_name: (r.institution_name as string | null) ?? null }),
+    visitDate: (r.visit_date as string | null) ?? null,
+    visitTime: (r.visit_time_text as string | null) ?? null,
+    persons: personText(r.person_count_text as string | null),
+    purpose: (r.purpose as string | null) ?? null,
+    registeredAt: (r.registered_at as string | null) ?? null,
+    removed: r.removed_at != null,
+  };
+}
+
+// 신청자 정보(이름·연락처) — 시설관리(facility) 직무·M0.
+export async function resolveVisitApplicantViewer(): Promise<SensitiveActor | null> {
+  const a = await resolveSensitiveActor();
+  return canRevealApplicantTel(a) ? a : null;
+}
+
+// 달력 칩 — 기간 안 방문일, 홈페이지에서 삭제된 것 제외.
+export async function institutionCalendarItems(start: string, end: string): Promise<CalendarDuty[]> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from(TABLE)
+      .select(PUBLIC_COLS)
+      .is("removed_at", null)
+      .gte("visit_date", start)
+      .lte("visit_date", end)
+      .order("visit_date", { ascending: true })
+      .limit(500);
+    if (error) return [];
+    return ((data ?? []) as Raw[]).map((r) => {
+      const v = toPublic(r);
+      const t = startTimeOf(v.visitTime);
+      return {
+        id: -v.id,
+        people: [],
+        type: "기관방문",
+        color: "visit",
+        start: v.visitDate!,
+        end: v.visitDate!,
+        time: v.visitTime ?? "",
+        location: null,
+        inProgress: false,
+        visit: {
+          href: `/institution-visits/${v.id}`,
+          label: `🏢 ${v.institutionName}${t ? ` ${t}` : ""}`,
+          name: v.institutionName,
+          persons: v.persons,
+          purpose: v.purpose,
+        },
+      } satisfies CalendarDuty;
+    });
+  } catch {
+    return [];
+  }
+}
+
+// 목록(시설관리) — 다가오는 방문(가까운 순) → 지난 방문(최근 순). 호출부가 권한 확인.
+export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]> {
+  const { data, error } = await supabaseAdmin
+    .from(TABLE)
+    .select(`${PUBLIC_COLS}, applicant_name, applicant_tel_mask`)
+    .order("visit_date", { ascending: false, nullsFirst: false })
+    .order("institution_visit_id", { ascending: false })
+    .limit(3000);
+  if (error) throw new Error(`기관방문 신청을 불러오지 못했습니다: ${error.message}`);
+  const today = kstTodayYmd();
+  const rows = ((data ?? []) as Raw[]).map((r) => {
+    const v = toPublic(r);
+    return {
+      ...v,
+      applicantName: (r.applicant_name as string | null) ?? null,
+      applicantTelMask: (r.applicant_tel_mask as string | null) ?? null,
+      past: !!v.visitDate && v.visitDate < today,
+    };
+  });
+  const upcoming = rows.filter((r) => !r.past).sort((a, b) => (a.visitDate ?? "9999").localeCompare(b.visitDate ?? "9999") || a.id - b.id);
+  const past = rows.filter((r) => r.past); // 이미 최근 순
+  return [...upcoming, ...past];
+}
+
+// 상세 — 전 직원. 신청자 정보는 권한자에게만 싣습니다.
+export async function getInstitutionVisit(id: number): Promise<InstitutionVisitDetail | null> {
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const viewer = await resolveVisitApplicantViewer();
+  const { data, error } = await supabaseAdmin
+    .from(TABLE)
+    .select(`${PUBLIC_COLS}, applicant_name, applicant_tel_mask, applicant_tel_enc, first_seen_at`)
+    .eq("institution_visit_id", id)
+    .maybeSingle();
+  if (error || !data) return null;
+  const r = data as Raw;
+  const can = !!viewer;
+  return {
+    ...toPublic(r),
+    canSeeApplicant: can,
+    applicantName: can ? ((r.applicant_name as string | null) ?? null) : null,
+    applicantTelMask: can ? ((r.applicant_tel_mask as string | null) ?? null) : null,
+    hasTel: can && typeof r.applicant_tel_enc === "string" && r.applicant_tel_enc.length > 0,
+    firstSeenAt: (r.first_seen_at as string | null) ?? null,
+  };
+}
+
+// 사업실적 참고값 — 그 해 월별 기관방문 신청 건수(방문일 기준, 홈페이지에서 삭제된 것 제외).
+//   key "YYYY-M". 실패하면 빈 객체.
+export async function institutionVisitCountsByMonth(year: number): Promise<Record<string, number>> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from(TABLE)
+      .select("visit_date")
+      .is("removed_at", null)
+      .gte("visit_date", `${year}-01-01`)
+      .lte("visit_date", `${year}-12-31`)
+      .limit(5000);
+    if (error) return {};
+    const out: Record<string, number> = {};
+    for (const r of (data ?? []) as { visit_date: string | null }[]) {
+      if (!r.visit_date) continue;
+      const k = `${Number(r.visit_date.slice(0, 4))}-${Number(r.visit_date.slice(5, 7))}`;
+      out[k] = (out[k] ?? 0) + 1;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}

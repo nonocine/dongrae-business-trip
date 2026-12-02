@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import BusinessResultsDashboard from "./BusinessResultsDashboard";
 import { getBusinessResultsData } from "./actions";
+import { institutionVisitCountsByMonth } from "@/lib/erp/institutionView";
 
 export const dynamic = "force-dynamic";
 
@@ -35,10 +36,15 @@ export default async function BusinessResultsPage({
     year: [1, 12],
   };
   const [startMonth, endMonth] = ranges[period];
-  const data = await getBusinessResultsData(year, startMonth, endMonth);
+  // 홈페이지 기관방문 신청 월별 건수 — '회의 및 기관방문' 행 참고값(숫자는 덮어쓰지 않음).
+  const [data, institutionVisitCounts] = await Promise.all([
+    getBusinessResultsData(year, startMonth, endMonth),
+    institutionVisitCountsByMonth(year),
+  ]);
 
   return (
-    <>      <div className="mx-auto w-full max-w-6xl px-4 py-6">
+    <>
+      <div className="mx-auto w-full max-w-6xl px-4 py-6">
         <div className="mb-5 flex items-end justify-between gap-4">
           <div>
             <p className="text-xs font-semibold tracking-wide text-navy">
@@ -66,6 +72,7 @@ export default async function BusinessResultsPage({
           endMonth={endMonth}
           data={data}
           currentUser={session.name}
+          institutionVisitCounts={institutionVisitCounts}
         />
       </div>
     </>

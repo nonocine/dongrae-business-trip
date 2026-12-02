@@ -4,6 +4,7 @@ import "server-only";
 // 온나인나 ERP 조회 API 클라이언트 — 서버 전용, GET(조회)만.
 //   * 주소: {ERP_API_BASE}{api}?{params}  (예: .../api/employees?page_size=20)
 //   * 인증: X-API-Key 헤더. 회계 API(transactions·expenditures)는 회계 키,
+//     기관방문(institutions)은 전용 키(ERP_API_KEY_INSTITUTIONS — 운영 Vercel 환경변수),
 //     나머지는 일반 키. 키는 .env.local(ERP_API_KEY_GENERAL / ERP_API_KEY_ACCOUNTING)에만 둡니다.
 //     ⚠️ 키를 로그·오류 문구·화면에 절대 싣지 않습니다(이 파일은 키를 헤더에만 씁니다).
 //   * 응답: { result, count, truncated, next_cursor, data[], ... }.
@@ -24,7 +25,8 @@ export type ErpApi =
   | "expenditures"
   | "rentals"
   | "codes"
-  | "documents";
+  | "documents"
+  | "institutions";
 
 const ACCOUNTING_APIS: ReadonlySet<ErpApi> = new Set<ErpApi>(["transactions", "expenditures"]);
 
@@ -52,13 +54,22 @@ export type ErpPage<T = Record<string, unknown>> = {
 
 function config(api: ErpApi): { base: string; key: string } {
   const base = (process.env.ERP_API_BASE ?? "").trim();
-  const key = (ACCOUNTING_APIS.has(api) ? process.env.ERP_API_KEY_ACCOUNTING : process.env.ERP_API_KEY_GENERAL) ?? "";
+  const key =
+    (api === "institutions"
+      ? process.env.ERP_API_KEY_INSTITUTIONS
+      : ACCOUNTING_APIS.has(api)
+        ? process.env.ERP_API_KEY_ACCOUNTING
+        : process.env.ERP_API_KEY_GENERAL) ?? "";
   if (!base) throw new ErpError(0, "CONFIG", "ERP_API_BASE 가 설정되지 않았습니다.");
   if (!key.trim())
     throw new ErpError(
       0,
       "CONFIG",
-      ACCOUNTING_APIS.has(api) ? "ERP 회계 API 키가 설정되지 않았습니다." : "ERP 일반 API 키가 설정되지 않았습니다."
+      api === "institutions"
+        ? "ERP 기관방문 API 키(ERP_API_KEY_INSTITUTIONS)가 설정되지 않았습니다."
+        : ACCOUNTING_APIS.has(api)
+          ? "ERP 회계 API 키가 설정되지 않았습니다."
+          : "ERP 일반 API 키가 설정되지 않았습니다."
     );
   return { base: base.endsWith("/") ? base : `${base}/`, key: key.trim() };
 }

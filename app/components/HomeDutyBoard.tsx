@@ -1,5 +1,6 @@
 import { addDaysYmd, kstTodayYmd, weekRange } from "@/lib/erp/duty";
 import { dutyCalendarItems, erpLastSyncedAt, resolveErpViewer } from "@/lib/erp/view";
+import { institutionCalendarItems } from "@/lib/erp/institutionView";
 import { cardCls } from "@/lib/ui";
 import HomeDutyBoardView, { BoardHeading, type AbsentPerson } from "@/app/components/HomeDutyBoardView";
 
@@ -19,6 +20,7 @@ function absentOn(items: Awaited<ReturnType<typeof dutyCalendarItems>>, day: str
   const byKey = new Map<string, { name: string; types: string[] }>();
   for (const it of items) {
     if (it.color === "overtime") continue; // 휴근·초과·야근(관장 화면에만 있음)은 부재 아님
+    if (it.visit) continue; // 홈페이지 기관방문 신청은 일정 — 부재 아님
     if (it.start > day || it.end < day) continue;
     for (const p of it.people) {
       const key = `${p.name}|${p.department ?? ""}`;
@@ -52,11 +54,13 @@ export default async function HomeDutyBoard() {
 
   let data: { items: Awaited<ReturnType<typeof dutyCalendarItems>>; syncedAt: string | null } | null = null;
   try {
-    const [items, syncedAt] = await Promise.all([
+    // 기관방문 칩은 실패해도 [] (institutionCalendarItems 가 삼킴) — 복무 표시는 그대로.
+    const [items, visits, syncedAt] = await Promise.all([
       dutyCalendarItems(week.start, rangeEnd, viewer.isM0),
+      institutionCalendarItems(week.start, rangeEnd),
       erpLastSyncedAt("duties"),
     ]);
-    data = { items, syncedAt };
+    data = { items: [...items, ...visits], syncedAt };
   } catch {
     data = null;
   }

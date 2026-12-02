@@ -97,7 +97,8 @@ export function dutyCoversDay(startAt: string | null, endAt: string | null, ymd:
 }
 
 // --- 색 구분(캘린더 칩·범례) -----------------------------------------------------
-export type DutyColorKey = "leave" | "trip" | "field" | "training" | "early" | "overtime" | "other";
+// visit = 홈페이지 기관방문 신청(복무 아님 — 기존 색과 겹치지 않는 라임색).
+export type DutyColorKey = "leave" | "trip" | "field" | "training" | "early" | "overtime" | "other" | "visit";
 export const DUTY_COLOR_LABEL: Record<DutyColorKey, string> = {
   leave: "휴가",
   trip: "출장",
@@ -106,6 +107,7 @@ export const DUTY_COLOR_LABEL: Record<DutyColorKey, string> = {
   early: "조퇴",
   overtime: "휴근·초과·야근",
   other: "기타",
+  visit: "기관방문",
 };
 // 칩 색(배경·글자·테두리) — Tailwind 기본 팔레트, 밝은 배경 + 진한 글자.
 export const DUTY_COLOR_CLASS: Record<DutyColorKey, string> = {
@@ -116,6 +118,7 @@ export const DUTY_COLOR_CLASS: Record<DutyColorKey, string> = {
   early: "bg-amber-100 text-amber-900 border-amber-300",
   overtime: "bg-rose-100 text-rose-900 border-rose-300",
   other: "bg-slate-100 text-slate-800 border-slate-300",
+  visit: "bg-lime-100 text-lime-900 border-lime-400",
 };
 export const DUTY_COLOR_HEX: Record<DutyColorKey, string> = {
   leave: "#10b981",
@@ -125,6 +128,7 @@ export const DUTY_COLOR_HEX: Record<DutyColorKey, string> = {
   early: "#f59e0b",
   overtime: "#f43f5e",
   other: "#94a3b8",
+  visit: "#84cc16",
 };
 export function dutyColorKey(rawType: string | null | undefined): DutyColorKey {
   const t = (rawType ?? "").trim();

@@ -16,15 +16,18 @@ import "server-only";
 //     이번 응답에 없으면 removed_at=now(), 다시 나타나면 upsert 가 removed_at=null 로 되돌립니다.
 //     페이지 상한에 걸려 응답이 덜 왔으면 사라진 건 처리는 건너뜁니다(잘못 지우지 않게).
 //   * API 별로 erp_sync_runs 에 시작·끝·건수·오류. 한 API 가 실패해도 나머지는 계속합니다.
+//   * 기관방문 신청(institutions)은 lib/erp/institutionSync 가 따로 맡습니다(알림·공지 포함).
 //   * 직원 연결: 동기화 뒤 employee_profiles.erp_employee_id 가 빈 사람만, 재직 ERP 직원과
 //     이름이 정확히 1명 일치하면 연결. 이미 연결된 값은 절대 덮어쓰지 않습니다.
 //   ⚠️ 로그·오류 문구에 키·금액·계좌·이름을 싣지 않습니다(건수·API 이름·오류 코드만).
 // =====================================================================
 
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { erpGet, erpGetAll, ErpError, type ErpApi } from "@/lib/erp/client";
+import { erpGet, erpGetAll, type ErpApi } from "@/lib/erp/client";
+import { withRun, type ErpRunResult, type ErpSyncTrigger } from "@/lib/erp/runLog";
+import { syncInstitutions, type InstitutionsMode } from "@/lib/erp/institutionSync";
 
-export type ErpSyncTrigger = "cron" | "manual";
+export type { ErpRunResult, ErpSyncTrigger } from "@/lib/erp/runLog";
 export type ErpSyncApi = ErpApi;
 
 type Row = Record<string, unknown>;
@@ -312,55 +315,6 @@ async function markRemoved(spec: DatedSpec, range: { start: string; end: string 
   return ids.length;
 }
 
-export type ErpRunResult = {
-  api: string;
-  ok: boolean;
-  fetched: number;
-  upserted: number;
-  removed: number;
-  error: string | null;
-  range: { start: string; end: string } | null;
-};
-
-// 실행 기록 — 시작 행을 만들고, 끝나면 갱신합니다.
-async function withRun(
-  api: string,
-  trigger: ErpSyncTrigger,
-  range: { start: string; end: string } | null,
-  work: () => Promise<{ fetched: number; upserted: number; removed: number; note?: string }>
-): Promise<ErpRunResult> {
-  const { data: run } = await supabaseAdmin
-    .from("erp_sync_runs")
-    // 시작·끝 시각을 같은 시계(서버)로 — DB now() 와 섞으면 소요 시간이 어긋납니다.
-    .insert({ api, trigger, started_at: new Date().toISOString(), range_start: range?.start ?? null, range_end: range?.end ?? null })
-    .select("id")
-    .single();
-  const runId = (run as { id?: string } | null)?.id ?? null;
-  let res: ErpRunResult;
-  try {
-    const r = await work();
-    res = { api, ok: true, fetched: r.fetched, upserted: r.upserted, removed: r.removed, error: r.note ?? null, range };
-  } catch (e) {
-    // 오류 문구는 ERP 코드·표 이름 수준 — 키·값은 들어가지 않습니다.
-    const msg = e instanceof ErpError ? `${e.code}: ${e.message}` : e instanceof Error ? e.message : String(e);
-    res = { api, ok: false, fetched: 0, upserted: 0, removed: 0, error: msg.slice(0, 500), range };
-  }
-  if (runId) {
-    await supabaseAdmin
-      .from("erp_sync_runs")
-      .update({
-        finished_at: new Date().toISOString(),
-        ok: res.ok,
-        fetched: res.fetched,
-        upserted: res.upserted,
-        removed: res.removed,
-        error: res.error,
-      })
-      .eq("id", runId);
-  }
-  return res;
-}
-
 // --- API 별 동기화 -----------------------------------------------------------
 async function syncEmployees(trigger: ErpSyncTrigger): Promise<ErpRunResult> {
   // 마지막 성공 실행의 시작 시각 — 그 뒤 바뀐 직원만. 처음이면 전체.
@@ -562,13 +516,24 @@ export async function autoLinkEmployees(): Promise<ErpLinkSummary> {
 // --- 전체 실행 -------------------------------------------------------------
 export type ErpSyncSummary = { trigger: ErpSyncTrigger; results: ErpRunResult[]; link: ErpLinkSummary | null; linkError: string | null };
 
-export async function runErpSync(trigger: ErpSyncTrigger): Promise<ErpSyncSummary> {
+export async function runErpSync(
+  trigger: ErpSyncTrigger,
+  opts: { institutionsMode?: InstitutionsMode } = {}
+): Promise<ErpSyncSummary> {
   const results: ErpRunResult[] = [];
   // 직원·휴가·코드 먼저(작고 다른 표의 기준), 그다음 기간 API.
   results.push(await syncEmployees(trigger));
   results.push(await syncLeaveBalances(trigger));
   results.push(await syncCodes(trigger));
   for (const spec of DATED) results.push(await syncDated(spec, trigger));
+  // 홈페이지 기관방문 신청(10번) — 평소엔 새 신청만, 아침 7시엔 전체 재확인(lib/erp/institutionSync).
+  //   예상 밖 오류도 다른 API 결과를 막지 않게 여기서 감쌉니다.
+  try {
+    results.push(await syncInstitutions(trigger, opts.institutionsMode ?? "auto"));
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    results.push({ api: "institutions", ok: false, fetched: 0, upserted: 0, removed: 0, error: msg.slice(0, 500), range: null });
+  }
   let link: ErpLinkSummary | null = null;
   let linkError: string | null = null;
   try {

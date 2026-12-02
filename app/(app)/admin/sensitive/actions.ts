@@ -170,13 +170,14 @@ export async function listSensitiveAccessLogs(limit = 300): Promise<SensitiveLog
     if (r.target_table === "employee_profiles") targetLabel = `직원 ${dName.get(tid) ?? "(알 수 없음)"}`;
     else if (tid.startsWith("export:")) targetLabel = EXPORT_LABEL[tid.slice(7)] ?? tid;
     else if (r.target_table === "saem_instructors") targetLabel = `강사 ${iName.get(tid) ?? "(알 수 없음)"}`;
+    else if (r.target_table === "erp_institution_visits") targetLabel = `기관방문 신청 #${tid}`;
     return {
       id: String(r.id),
       accessedAt: String(r.accessed_at ?? ""),
       actorName: r.actor_driver_id ? dName.get(r.actor_driver_id) ?? "(알 수 없음)" : "(직원 아님)",
       targetTable: String(r.target_table ?? ""),
       targetLabel,
-      field: r.field === "resident_number" ? "주민번호" : r.field === "bank_account" ? "계좌번호" : String(r.field ?? ""),
+      field: r.field === "resident_number" ? "주민번호" : r.field === "bank_account" ? "계좌번호" : r.field === "applicant_phone" ? "기관방문 신청자 연락처" : String(r.field ?? ""),
       purpose: String(r.purpose ?? ""),
       ip: r.ip ?? null,
     };

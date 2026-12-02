@@ -1,5 +1,5 @@
 // =====================================================================
-// 민감정보(직원 주민번호·강사 계좌번호) 서버 전용 모듈 — 2026-11 관장 지시.
+// 민감정보(직원 주민번호·강사 계좌번호·기관방문 신청자 연락처) 서버 전용 모듈 — 2026-11 관장 지시.
 //   * 암호화: lib/credentialCrypto(AES-256-GCM, CREDENTIAL_MASTER_KEY) — 강사
 //     주민번호(rrn_enc)와 같은 키·함수.
 //   * 화면·엑셀 기본값은 가림값(주민번호 앞 7자리, 계좌 뒤 4자리)입니다.
@@ -51,7 +51,13 @@ export function canRevealBankAccount(a: SensitiveActor | null): boolean {
   return !!a && (a.isM0 || a.roles.some((r) => BANK_ROLES.includes(r)));
 }
 
-export type SensitiveField = "resident_number" | "bank_account";
+// 홈페이지 기관방문 신청자 연락처 — M0·facility(시설관리) 직무만(2026-12).
+export function canRevealApplicantTel(a: SensitiveActor | null): boolean {
+  return !!a && (a.isM0 || a.roles.includes("facility"));
+}
+
+// applicant_phone = 기관방문 신청자 연락처(erp_institution_visits.applicant_tel_enc).
+export type SensitiveField = "resident_number" | "bank_account" | "applicant_phone";
 
 // 열람 기록 — 실패해도 throw 하지 않고 false. 호출부는 기록 실패 시 값을 내주지
 //   않습니다(기록 없는 열람을 막기 위함).
@@ -124,6 +130,16 @@ function decryptOr(enc: unknown, plain: unknown): string | null {
   }
   const p = typeof plain === "string" ? plain.trim() : "";
   return p || null;
+}
+
+// 기관방문 신청자 연락처 전체. 없으면 null(권한·기록은 호출부 책임).
+export async function readInstitutionApplicantTel(visitId: number): Promise<string | null> {
+  const { data } = await supabaseAdmin
+    .from("erp_institution_visits")
+    .select("applicant_tel_enc")
+    .eq("institution_visit_id", visitId)
+    .maybeSingle();
+  return decryptOr((data as { applicant_tel_enc?: unknown } | null)?.applicant_tel_enc, null);
 }
 
 // 직원 주민번호 전체("900101-1234567"). 없으면 null.

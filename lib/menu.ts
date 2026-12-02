@@ -413,6 +413,15 @@ export const MENU_ITEMS: MenuItem[] = [
     desc: "홈페이지 대관·청소년 공간 예약 조회 (조회 전용)",
     show: { kind: "m0OrRole", role: "facility" },
   },
+  {
+    key: "facility-institution-visits",
+    group: "facility",
+    label: "기관방문 신청",
+    href: "/hr/facility/institution-visits",
+    icon: "🏢",
+    desc: "홈페이지 기관방문 신청 조회 (조회 전용)",
+    show: { kind: "m0OrRole", role: "facility" },
+  },
 
   // ---------- 담당 업무 › 회계 ----------
   {

@@ -6,6 +6,8 @@
 //   * 한 칸에 MAX_LANES 줄까지, 넘치면 "+N건". 날짜를 누르면 상세 패널(PC 오른쪽, 좁은 화면 아래).
 //   * 필터: 유형·부서. 표시 규칙(휴가 묶기·관장 원래 유형)은 서버가 이미 적용해 내려 줍니다.
 //   * 폭이 좁으면(md 미만) 달력 대신 주간 목록 보기.
+//   * 홈페이지 기관방문 신청(items 의 duty.visit)도 방문일에 칩 "🏢 기관명 10:00" — 누르면 상세.
+//     사람이 없는 일정이라 부서 필터를 고르면 숨깁니다.
 // =====================================================================
 
 import Link from "next/link";
@@ -14,7 +16,7 @@ import type { CalendarDuty } from "@/lib/erp/view";
 import { DUTY_COLOR_CLASS, DUTY_COLOR_LABEL, addDaysYmd, dayLabel, type DutyColorKey } from "@/lib/erp/duty";
 import { getHolidayName } from "@/lib/koreanHolidays";
 import { cardCls } from "@/lib/ui";
-import { DutyItemList, dutiesOnDay, dutyChipCls, layoutWeek, peopleLabel, type WeekSeg } from "@/app/(app)/duties/dutyParts";
+import { DutyItemList, chipText, chipTitle, dutiesOnDay, dutyChipCls, layoutWeek, type WeekSeg } from "@/app/(app)/duties/dutyParts";
 
 const MAX_LANES = 3;
 const WD = ["월", "화", "수", "목", "금", "토", "일"];
@@ -59,7 +61,7 @@ export default function DutyCalendar({
       items
         .filter((i) => !type || i.type === type)
         .map((i) => ({ duty: i, people: dept ? i.people.filter((p) => p.department === dept) : i.people }))
-        .filter((x) => x.people.length > 0),
+        .filter((x) => (x.duty.visit ? !dept : x.people.length > 0)),
     [items, type, dept]
   );
 
@@ -190,18 +192,30 @@ export default function DutyCalendar({
                     )}
                   </div>
                 ))}
-                {row.segs.map((s) => (
-                  <button
-                    key={`${s.duty.id}-${row.start}`}
-                    type="button"
-                    onClick={() => setSelected(row.days[s.col])}
-                    title={`${s.people.map((p) => p.name).join(", ")} · ${s.duty.type} · ${s.duty.time}`}
-                    className={`pointer-events-auto mx-0.5 truncate rounded border px-1 text-left text-[11px] leading-[1.25rem] ${dutyChipCls(s.duty)}`}
-                    style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2 }}
-                  >
-                    {peopleLabel(s.people)} {s.duty.type}
-                  </button>
-                ))}
+                {row.segs.map((s) =>
+                  s.duty.visit ? (
+                    <Link
+                      key={`${s.duty.id}-${row.start}`}
+                      href={s.duty.visit.href}
+                      title={chipTitle(s)}
+                      className={`pointer-events-auto mx-0.5 truncate rounded border px-1 text-left text-[11px] leading-[1.25rem] hover:underline ${dutyChipCls(s.duty)}`}
+                      style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2 }}
+                    >
+                      {chipText(s)}
+                    </Link>
+                  ) : (
+                    <button
+                      key={`${s.duty.id}-${row.start}`}
+                      type="button"
+                      onClick={() => setSelected(row.days[s.col])}
+                      title={chipTitle(s)}
+                      className={`pointer-events-auto mx-0.5 truncate rounded border px-1 text-left text-[11px] leading-[1.25rem] ${dutyChipCls(s.duty)}`}
+                      style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2 }}
+                    >
+                      {chipText(s)}
+                    </button>
+                  )
+                )}
                 {row.hidden.map((n, i) =>
                   n > 0 ? (
                     <button

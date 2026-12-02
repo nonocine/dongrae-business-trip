@@ -5,6 +5,7 @@
 //   * PC(md 이상): 이번 주 월~일 주간 막대. 월요일은 휴관이라 좁은 회색 칸. 오늘 칸 강조.
 //   * 휴대폰: 오늘 + 내일 목록, [이번 주 전체] 로 펼치기.
 //   * 막대·목록 부품은 /duties 와 공용(app/(app)/duties/dutyParts).
+//   * 홈페이지 기관방문 신청도 칩 "🏢 기관명 10:00"(누르면 상세). 오늘 부재 요약에는 안 들어갑니다.
 // =====================================================================
 
 import Link from "next/link";
@@ -13,7 +14,7 @@ import type { CalendarDuty } from "@/lib/erp/view";
 import { addDaysYmd, dayLabel } from "@/lib/erp/duty";
 import { getHolidayName } from "@/lib/koreanHolidays";
 import { cardCls } from "@/lib/ui";
-import { DutyItemList, dutiesOnDay, dutyChipCls, layoutWeek, peopleLabel, type ShownDuty } from "@/app/(app)/duties/dutyParts";
+import { DutyItemList, chipText, chipTitle, dutiesOnDay, dutyChipCls, layoutWeek, type ShownDuty } from "@/app/(app)/duties/dutyParts";
 
 export type AbsentPerson = { name: string; type: string };
 
@@ -134,16 +135,28 @@ export default function HomeDutyBoardView({
                 )}
               </div>
             ))}
-            {segs.map((s) => (
-              <span
-                key={s.duty.id}
-                title={`${s.people.map((p) => p.name).join(", ")} · ${s.duty.type} · ${s.duty.time}${s.duty.inProgress ? " · 결재 중" : ""}`}
-                className={`mx-0.5 truncate rounded border px-1 text-[11px] leading-[1.25rem] ${dutyChipCls(s.duty)}`}
-                style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2 }}
-              >
-                {peopleLabel(s.people)} {s.duty.type}
-              </span>
-            ))}
+            {segs.map((s) =>
+              s.duty.visit ? (
+                <Link
+                  key={s.duty.id}
+                  href={s.duty.visit.href}
+                  title={chipTitle(s)}
+                  className={`mx-0.5 truncate rounded border px-1 text-[11px] leading-[1.25rem] hover:underline ${dutyChipCls(s.duty)}`}
+                  style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2 }}
+                >
+                  {chipText(s)}
+                </Link>
+              ) : (
+                <span
+                  key={s.duty.id}
+                  title={chipTitle(s)}
+                  className={`mx-0.5 truncate rounded border px-1 text-[11px] leading-[1.25rem] ${dutyChipCls(s.duty)}`}
+                  style={{ gridColumn: `${s.col + 1} / span ${s.span}`, gridRow: s.lane + 2 }}
+                >
+                  {chipText(s)}
+                </span>
+              )
+            )}
             {hidden.map((n, i) =>
               n > 0 ? (
                 <Link

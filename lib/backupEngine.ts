@@ -164,6 +164,7 @@ export const BACKUP_TABLES: readonly string[] = [
   "erp_code_snapshots", // ⑦
   "erp_expenditures", // ⑦ 계좌는 끝 4자리만
   "erp_transactions", // ⑦ 계좌는 별칭·끝 4자리만
+  "erp_institution_visits", // ⑦ 홈페이지 기관방문 신청 — 연락처 암호문은 백업에서 비움(가림값만)
   // --- 결재·직인 대장 ---
   "approvals", // ⑧ 결재
   "seal_requests", // ⑧ 직인 사용 신청
@@ -210,6 +211,9 @@ export const BACKUP_MASKED_COLUMNS: Readonly<
   },
   saem_instructors: {
     bank_account: { rule: "last4", why: "강사 계좌번호 — 뒤 4자리만" },
+  },
+  erp_institution_visits: {
+    applicant_tel_enc: { rule: "drop", why: "기관방문 신청자 연락처(암호문) — 백업에는 가림값(applicant_tel_mask)만 남김" },
   },
   bk_applications: {
     sensitive: { rule: "drop", why: "신청 학생 알레르기·건강정보(개인정보보호법 민감정보) — 보관기간 뒤 DB 에서 지워지므로 백업에 남기지 않음" },

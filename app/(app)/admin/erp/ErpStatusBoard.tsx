@@ -39,6 +39,7 @@ const API_LABEL: Record<string, string> = {
   documents: "문서",
   transactions: "거래내역(회계)",
   expenditures: "지출결의(회계)",
+  institutions: "기관방문 신청(홈페이지)",
 };
 
 function kst(iso: string | null | undefined): string {

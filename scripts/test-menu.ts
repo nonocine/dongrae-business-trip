@@ -46,6 +46,7 @@ const M0_OR_ROLE = [
   ["facility-safety", "facility"],
   ["facility-driving", "facility"],
   ["facility-rentals", "facility"],
+  ["facility-institution-visits", "facility"],
   ["accounting-salary", "accounting"],
   ["bangka-members", "bangka"],
   ["bangka-posts", "bangka"],
