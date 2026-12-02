@@ -1,5 +1,5 @@
 // =====================================================================
-// 채용 알림(관장 슬랙 DM) 검증 — 문구·마감 전 판정(순수) + 로그인 30분 제한·마감 전 요약(가짜 DB·가짜 슬랙).
+// 채용 알림(채용 채널, 실패 시 관장 DM) 검증 — 문구·마감 전 판정(순수) + 로그인 30분 제한·마감 전 요약(가짜 DB·가짜 슬랙).
 //   실제 슬랙·DB 를 쓰지 않습니다.
 //   실행: npm run test:recruitment-notify
 // =====================================================================
@@ -96,7 +96,8 @@ function query(table: string) {
   };
   return q;
 }
-const dms: { to: string; text: string }[] = [];
+const dms: { to: string; text: string }[] = []; // 채널·DM 모두 여기(to = 채널 또는 사용자 ID)
+let channelFail: string | null = null; // 채널 전송을 실패시키는 사유(테스트용)
 mock.module(url("lib/supabaseAdmin.ts"), { namedExports: { supabaseAdmin: { from: (t: string) => query(t) } } });
 mock.module(url("lib/slack.ts"), {
   namedExports: {
@@ -104,13 +105,19 @@ mock.module(url("lib/slack.ts"), {
       dms.push({ to, text });
       return { ok: true, reason: null };
     },
+    sendSlackToChannel: async (to: string, text: string) => {
+      if (channelFail) return { ok: false, reason: channelFail };
+      dms.push({ to, text });
+      return { ok: true, reason: null };
+    },
   },
 });
 const N = await import(url("lib/recruitmentNotify.ts"));
-const { DIRECTOR_SLACK_ID } = await import(url("lib/slackIds.ts"));
+const { DIRECTOR_SLACK_ID, RECRUIT_SLACK_CHANNEL_DEFAULT } = await import(url("lib/slackIds.ts"));
+delete process.env.RECRUIT_SLACK_CHANNEL;
 
 assert((await N.notifyRecruitmentLogin({ slug: "t-open", kakaoId: "k-a", nickname: "닉", now: clock })) === "sent", "첫 로그인 → 알림");
-assert(dms.length === 1 && dms[0].to === DIRECTOR_SLACK_ID, "관장 한 명에게 DM");
+assert(dms.length === 1 && dms[0].to === RECRUIT_SLACK_CHANNEL_DEFAULT && RECRUIT_SLACK_CHANNEL_DEFAULT === "C0BP0UJTUGL", "채용 채널(기본 C0BP0UJTUGL)로");
 assert(dms[0].text.includes("홍길동님 로그인 (재방문 · 상태: 제출 완료)"), "지원서 이름·상태 반영");
 assert(!JSON.stringify(db.recruitment_notify_log).includes("k-a"), "기록에 카카오 ID 원문 없음(해시)");
 
@@ -124,6 +131,19 @@ assert((await N.notifyRecruitmentLogin({ slug: "t-open", kakaoId: "k-a", nicknam
 assert((await N.notifyRecruitmentLogin({ slug: "t-open", kakaoId: "k-new", nickname: "카카오닉", now: clock })) === "sent", "새 사람");
 assert(dms.at(-1)!.text.includes("카카오닉님 로그인 (처음 방문 · 상태: 지원서 없음)"), "처음 방문 · 닉네임");
 assert((await N.notifyRecruitmentLogin({ slug: "none", kakaoId: "k-a", nickname: "", now: clock })) === "skipped", "없는 공고 → 건너뜀");
+
+// 환경변수로 채널 바꾸기
+process.env.RECRUIT_SLACK_CHANNEL = "C_TEST";
+clock = new Date(clock.getTime() + 31 * 60 * 1000);
+await N.notifyRecruitmentLogin({ slug: "t-open", kakaoId: "k-a", nickname: "닉", now: clock });
+assert(dms.at(-1)!.to === "C_TEST", "RECRUIT_SLACK_CHANNEL 이 있으면 그 채널");
+delete process.env.RECRUIT_SLACK_CHANNEL;
+// 채널 전송 실패 → 관장 DM 으로 대신 + 사유
+channelFail = "봇이 채널에 없음(not_in_channel)";
+clock = new Date(clock.getTime() + 31 * 60 * 1000);
+assert((await N.notifyRecruitmentLogin({ slug: "t-open", kakaoId: "k-a", nickname: "닉", now: clock })) === "sent", "채널 실패해도 DM 으로 전달");
+assert(dms.at(-1)!.to === DIRECTOR_SLACK_ID && dms.at(-1)!.text.endsWith("(채널 전송 실패: 봇이 채널에 없음(not_in_channel))"), "관장 DM + 실패 사유");
+channelFail = null;
 
 const eve = await N.runRecruitmentDeadlineEve({ now: tue });
 assert(eve.texts.length === 1 && eve.sent === 1, "마감 전 요약 1건(내일 마감 공고만)");

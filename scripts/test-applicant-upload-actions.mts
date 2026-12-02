@@ -325,7 +325,7 @@ mock.module(url("lib/recruitmentSmsServer.ts"), {
 const directorDms: string[] = [];
 mock.module(url("lib/recruitmentNotify.ts"), {
   namedExports: {
-    notifyDirector: async (text: string) => {
+    notifyRecruitment: async (text: string) => {
       directorDms.push(text);
       return true;
     },

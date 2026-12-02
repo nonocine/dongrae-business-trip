@@ -3,7 +3,7 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import {
-  notifyDirector,
+  notifyRecruitment,
   postingApplicationCounts,
   recruitmentAdminUrl,
 } from "@/lib/recruitmentNotify";
@@ -616,11 +616,11 @@ async function sendApplicationReceiptMail(input: {
 }
 
 // 관리자 채널 알림(부가기능) — 실패해도 지원 제출에는 절대 영향 없게 완전 격리.
-//   2026-12: 채널(SLACK_WEBHOOK_ADMIN) 대신 관장 개인 DM(lib/recruitmentNotify).
+//   2026-12: 웹훅 대신 봇으로 채용 채널(#09_직원채용), 실패하면 관장 DM(lib/recruitmentNotify).
 async function notifyAdmins(posting: ApplyPosting, slug: string, text: string): Promise<void> {
   try {
     const { submitted } = await postingApplicationCounts(posting.id);
-    await notifyDirector(
+    await notifyRecruitment(
       submitNotice({ title: posting.title, text, total: submitted, adminUrl: recruitmentAdminUrl(slug) })
     );
   } catch (notifyErr) {
@@ -631,13 +631,13 @@ async function notifyAdmins(posting: ApplyPosting, slug: string, text: string): 
   }
 }
 
-// ✏️ 작성 시작 — 이 공고에서 이 사람의 지원서 행이 처음 만들어졌을 때 1번(관장 DM).
+// ✏️ 작성 시작 — 이 공고에서 이 사람의 지원서 행이 처음 만들어졌을 때 1번(채용 채널).
 //   이름: 지원서에 쓴 이름 → 카카오 닉네임 → "새 지원자". 실패해도 저장에는 영향 없음.
 async function notifyDraftStart(posting: ApplyPosting, slug: string, formName: unknown): Promise<void> {
   try {
     const session = await getKakaoSession();
     const counts = await postingApplicationCounts(posting.id);
-    await notifyDirector(
+    await notifyRecruitment(
       draftStartNotice({
         title: posting.title,
         name: notifyDisplayName(typeof formName === "string" ? formName : null, session?.nickname),

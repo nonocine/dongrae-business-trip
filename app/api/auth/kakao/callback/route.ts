@@ -142,7 +142,7 @@ export async function GET(request: Request) {
     secure: process.env.NODE_ENV === "production",
   });
 
-  // 🔑 관장 DM — 로그인 알림(같은 사람·같은 공고 30분에 1번). 응답을 보낸 뒤에 돌아
+  // 🔑 채용 채널(실패 시 관장 DM) — 로그인 알림(같은 사람·같은 공고 30분에 1번). 응답을 보낸 뒤에 돌아
   //   로그인이 느려지지 않고, 실패해도 로그인에는 영향 없습니다(2026-12).
   if (state) {
     after(async () => {

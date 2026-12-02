@@ -7,7 +7,7 @@ import "server-only";
 //     이메일로 슬랙 사용자를 찾는 방식은 쓰지 않습니다(관장 계정에서 users_not_found 로 실패했던 이력).
 //     상수에 없거나 빈 값이면 그 사람은 건너뛰고 결과에 skipped 로 남깁니다.
 //   * 화요일에는 인스타그램 토큰도 점검(lib/instagramToken) — 14일 이내 만료·오류면 관장 DM.
-//   * 매일: 공개 중인 채용 공고 마감이 내일이면(금요일엔 월요일까지) 관장 DM ⏰ 마감 전 요약
+//   * 매일: 공개 중인 채용 공고 마감이 내일이면(금요일엔 월요일까지) 채용 채널(#09_직원채용)에 ⏰ 마감 전 요약
 //     (lib/recruitmentNotify runRecruitmentDeadlineEve). 실패해도 위 DM 결과는 그대로.
 //   * 링크는 운영 주소(APP_BASE_URL) 기준 — 다른 주소로 들어가면 구글 로그인이 안 될 수 있음.
 // =====================================================================
@@ -101,14 +101,14 @@ export async function runPendingDigest(opts: { dryRun?: boolean; now?: Date } = 
       out.failed.push({ name: "인스타그램 토큰 점검", reason: e instanceof Error ? e.message : String(e) });
     }
   }
-  // 채용 공고 마감 전 요약(관장 DM) — 실패해도 위 결과는 그대로 돌려줍니다.
+  // 채용 공고 마감 전 요약(채용 채널, 실패 시 관장 DM) — 실패해도 위 결과는 그대로 돌려줍니다.
   try {
     const eve = await runRecruitmentDeadlineEve({ dryRun: opts.dryRun, now: opts.now });
-    for (const text of eve.texts) preview.push({ name: "관장(채용 마감 전)", total: 1, text });
+    for (const text of eve.texts) preview.push({ name: "채용 채널(마감 전)", total: 1, text });
     if (!opts.dryRun) {
-      for (let i = 0; i < eve.sent; i++) out.sent.push("관장(채용 마감 전)");
+      for (let i = 0; i < eve.sent; i++) out.sent.push("채용 채널(마감 전)");
       if (eve.failed > 0)
-        out.failed.push({ name: "관장(채용 마감 전)", reason: `${eve.failed}건 발송 실패` });
+        out.failed.push({ name: "채용 채널(마감 전)", reason: `${eve.failed}건 발송 실패` });
     }
   } catch (e) {
     out.failed.push({ name: "채용 마감 전 요약", reason: e instanceof Error ? e.message : String(e) });

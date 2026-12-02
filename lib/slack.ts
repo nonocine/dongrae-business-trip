@@ -118,6 +118,28 @@ export async function sendSlackDMDetailed(
   }
 }
 
+// 채널 ID(C…)로 보내기 — 봇 토큰 chat.postMessage. 비공개 채널은 봇이 초대돼 있어야 합니다
+//   (아니면 not_in_channel). 절대 throw 하지 않습니다.
+export async function sendSlackToChannel(
+  channelId: string,
+  text: string
+): Promise<{ ok: boolean; reason: string | null }> {
+  const token = process.env.SLACK_BOT_TOKEN;
+  if (!token) {
+    console.warn(`[slack] 채널 전송 불가 — SLACK_BOT_TOKEN 미설정 (채널 ${channelId})`);
+    return { ok: false, reason: "SLACK_BOT_TOKEN 미설정" };
+  }
+  try {
+    const res = await postMessage(token, channelId, text);
+    if (!res.ok) console.warn(`[slack] 채널 전송 실패 (${channelId}) — ${res.reason}`);
+    return res;
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : "알 수 없는 오류";
+    console.warn(`[slack] 채널 전송 실패 (${channelId}) — ${reason}`);
+    return { ok: false, reason };
+  }
+}
+
 // 슬랙 사용자 ID(U…)로 바로 DM — 이메일 매칭(users.lookupByEmail)을 거치지 않습니다.
 //   인사기록카드 이메일과 슬랙 계정 이메일이 다른 사람(예: 관장)에게 확실히 보내기 위함.
 //   절대 throw 하지 않습니다.

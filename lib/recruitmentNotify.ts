@@ -1,7 +1,9 @@
 // =====================================================================
-// 채용 알림 — 관장 개인 슬랙 DM 으로만 (2026-12) — 서버 전용(service_role·봇 토큰).
-//   · 보내는 방법: SLACK_BOT_TOKEN · chat.postMessage(lib/slack sendSlackDMToUser), 받는 사람 관장 1명.
-//     채용 알림은 더 이상 SLACK_WEBHOOK_ADMIN(채널)으로 보내지 않습니다.
+// 채용 알림 — 비공개 채널 #09_직원채용 (2026-12) — 서버 전용(service_role·봇 토큰).
+//   · 보내는 방법: SLACK_BOT_TOKEN · chat.postMessage(lib/slack sendSlackToChannel)로
+//     채널 RECRUIT_SLACK_CHANNEL(없으면 C0BP0UJTUGL). 채널 전송이 실패하면(봇 미초대 not_in_channel 등)
+//     관장 DM(U0ADUPN08Q3)으로 대신 보내고 끝에 "(채널 전송 실패: 사유)".
+//     웹훅(SLACK_WEBHOOK_ADMIN)은 쓰지 않습니다.
 //   · 종류: 🔑 로그인 · ✏️ 작성 시작 · 📥 제출 완료/수정 재제출 · ⏰ 마감 전 요약(아침 알림).
 //   · 무엇이 실패해도 throw 하지 않습니다 — 지원 흐름에 영향 없음.
 //   · 로그인 알림은 같은 사람·같은 공고 30분 안에 다시 보내지 않음(DB recruitment_notify_log 기준).
@@ -10,8 +12,8 @@
 
 import { createHash } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { sendSlackDMToUser } from "@/lib/slack";
-import { DIRECTOR_SLACK_ID } from "@/lib/slackIds";
+import { sendSlackDMToUser, sendSlackToChannel } from "@/lib/slack";
+import { DIRECTOR_SLACK_ID, recruitSlackChannel } from "@/lib/slackIds";
 import { publicSiteUrl } from "@/lib/siteUrl";
 import {
   LOGIN_NOTICE_COOLDOWN_MS,
@@ -28,13 +30,19 @@ export function recruitmentAdminUrl(slug: string): string {
   return `${publicSiteUrl()}/hr/recruitment/${slug}`;
 }
 
-// 관장에게 DM — 실패해도 조용히(콘솔 경고만).
-export async function notifyDirector(text: string): Promise<boolean> {
+// 채용 알림 보내기 — 채널 먼저, 실패하면 관장 DM 으로 대신(사유 덧붙임). 실패해도 조용히.
+export async function notifyRecruitment(text: string): Promise<boolean> {
   try {
-    const r = await sendSlackDMToUser(DIRECTOR_SLACK_ID, text);
-    return r.ok;
+    const ch = await sendSlackToChannel(recruitSlackChannel(), text);
+    if (ch.ok) return true;
+    const dm = await sendSlackDMToUser(
+      DIRECTOR_SLACK_ID,
+      `${text}
+(채널 전송 실패: ${ch.reason ?? "알 수 없음"})`
+    );
+    return dm.ok;
   } catch (e) {
-    console.warn("[recruitment-notify] DM 실패:", e instanceof Error ? e.message : e);
+    console.warn("[recruitment-notify] 알림 실패:", e instanceof Error ? e.message : e);
     return false;
   }
 }
@@ -111,7 +119,7 @@ export async function notifyRecruitmentLogin(input: {
       }
     }
 
-    const ok = await notifyDirector(
+    const ok = await notifyRecruitment(
       loginNotice({
         title: p.title,
         name: notifyDisplayName(formName, input.nickname),
@@ -158,7 +166,7 @@ export async function runRecruitmentDeadlineEve(opts: {
     });
     out.texts.push(text);
     if (opts.dryRun) continue;
-    if (await notifyDirector(text)) out.sent += 1;
+    if (await notifyRecruitment(text)) out.sent += 1;
     else out.failed += 1;
   }
   return out;
