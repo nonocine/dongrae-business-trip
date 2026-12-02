@@ -116,12 +116,13 @@ export function useUrlTab<K extends string>({
       );
       if (key === fallback) q.delete(param);
       else q.set(param, key);
-      // 서버 화면의 페이지 번호는 탭이 바뀌면 의미가 없습니다(다른 목록).
-      if (navigation === "server") q.delete("page");
+      // 페이지 번호(Pager ?page=)는 탭이 바뀌면 의미가 없습니다(다른 목록) — 1페이지로.
+      //   ?size=(한 페이지 개수)는 보는 사람 취향이라 그대로 둡니다.
+      q.delete("page");
       const qs = q.toString();
       return `${pathname}${qs ? `?${qs}` : ""}${hash}`;
     },
-    [spString, fallback, param, pathname, navigation],
+    [spString, fallback, param, pathname],
   );
 
   const go = useCallback(

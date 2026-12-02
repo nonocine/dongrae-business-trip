@@ -10,9 +10,14 @@ export const dynamic = "force-dynamic";
 
 // 언론보도 — 공통 메뉴(로그인한 직원 누구나 조회).
 //   기자 명단·기사 확인(승인/제외)·자동 수집은 /press(관장 전용)에 있습니다.
-export default async function PressNewsPage() {
+//   2026-12 — 기간·검색어·페이지가 주소에 남고, 서버가 그 페이지만 읽습니다(data.ts).
+export default async function PressNewsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await enforcePasswordChange();
-  const data = await loadPressNews();
+  const data = await loadPressNews(await searchParams, kstTodayYmd());
   if (!data) redirect("/");
 
   return (
@@ -33,12 +38,7 @@ export default async function PressNewsPage() {
           </p>
         )}
       </div>
-      <PressNewsList
-        articles={data.articles}
-        reporterNames={data.reporterNames}
-        canManage={data.canManage}
-        today={kstTodayYmd()}
-      />
+      <PressNewsList data={data} />
     </div>
   );
 }

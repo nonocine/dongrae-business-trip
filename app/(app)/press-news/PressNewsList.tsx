@@ -1,7 +1,8 @@
 "use client";
 
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Pager, { useListFilter } from "@/app/components/Pager";
 import {
   badgeNeutral,
   badgeSuccess,
@@ -16,13 +17,18 @@ import {
   tableHeadCls,
   tableRowCls,
 } from "@/lib/ui";
-import type { PressNewsArticle } from "./data";
+import type { PressNewsArticle, PressNewsData } from "./data";
+
+// 날짜 칸을 비우면 주소에 "all"(제한 없음) — data.ts PRESS_ALL 과 같은 값(서버 모듈이라 값은 따로 둠).
+const PRESS_ALL = "all";
 // 관장 전용 액션 — 버튼은 canManage 일 때만 그리고, 액션 자체도 isManagerAdmin 으로 다시 막습니다.
 import { restoreRejectedArticle } from "@/app/(app)/press/actions";
 
 // 예전 /press 의 '기사' 탭을 옮긴 화면입니다(2026-11).
 //   직원: 조회만, 승인된 기사만 받습니다(data.ts 에서 거름) — '확인 대기' 표시·문구도 없습니다.
 //   관장(canManage): 확인 대기 표시, 제외한 기사 보기·되돌리기가 더 있습니다.
+//   2026-12 페이지 넘김 — 기간·검색어·체크는 주소(?from ?to ?q ?rejected ?grouped)에 남기고
+//   서버가 그 페이지만 보내 줍니다(data.ts). 바꾸면 1페이지로. 아래 Pager 로 넘김.
 
 type Notice = { kind: "ok" | "error"; text: string } | null;
 
@@ -46,27 +52,35 @@ const REVIEW_LABEL: Record<PressNewsArticle["review_status"], string> = {
   rejected: "제외됨",
 };
 
-export default function PressNewsList({
-  articles,
-  reporterNames,
-  canManage,
-  today,
-}: {
-  articles: PressNewsArticle[];
-  reporterNames: Record<string, string>;
-  canManage: boolean;
-  today: string;
-}) {
+export default function PressNewsList({ data }: { data: PressNewsData }) {
+  const { articles, reporterNames, canManage, filters, total, linkedCount, rejectedCount } = data;
+  const { from, to, grouped, showRejected } = filters;
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
-  const [to, setTo] = useState(today);
-  const [search, setSearch] = useState("");
-  const [grouped, setGrouped] = useState(false);
-  const [showRejected, setShowRejected] = useState(false);
+  const list = useListFilter();
   const [openId, setOpenId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
-  const rejectedCount = articles.filter((a) => a.review_status === "rejected").length;
+
+  // 날짜 — 기본값이면 주소에서 빼고, 지우면 "제한 없음"(all).
+  const setDate = (key: "from" | "to", v: string, def: string) =>
+    list.set({ [key]: v === def ? null : v || PRESS_ALL });
+
+  // 검색어 — 칠 때마다가 아니라 잠깐 멈추면(0.4초) 주소에 반영. 뒤로가기 등으로 주소가 바뀌면 칸도 따라감.
+  const [search, setSearch] = useState(filters.q);
+  const [seenQ, setSeenQ] = useState(filters.q);
+  if (seenQ !== filters.q) {
+    setSeenQ(filters.q);
+    setSearch(filters.q);
+  }
+  const setRef = useRef(list.set);
+  useEffect(() => {
+    setRef.current = list.set;
+  });
+  useEffect(() => {
+    if (search.trim() === filters.q) return;
+    const t = window.setTimeout(() => setRef.current({ q: search.trim() || null }), 400);
+    return () => window.clearTimeout(t);
+  }, [search, filters.q]);
 
   const restore = (id: string) =>
     start(async () => {
@@ -81,18 +95,10 @@ export default function PressNewsList({
       }
     });
 
-  const inRange = useMemo(() => {
-    const s = search.trim().toLowerCase();
-    return articles.filter(
-      (a) =>
-        (showRejected || a.review_status !== "rejected") &&
-        (!from || a.published_at >= from) &&
-        (!to || a.published_at <= to) &&
-        (!s || a.title.toLowerCase().includes(s) || a.outlet.toLowerCase().includes(s)),
-    );
-  }, [articles, from, to, search, showRejected]);
+  // 걸러진 기사는 서버가 이 페이지 몫만 보내 줍니다.
+  const inRange = articles;
 
-  // event_group 별 묶음 — 키 없는 기사는 맨 뒤 한 묶음.
+  // event_group 별 묶음(이 페이지 안에서) — 키 없는 기사는 맨 뒤 한 묶음.
   const groups = useMemo(() => {
     const m = new Map<string, PressNewsArticle[]>();
     for (const a of inRange) {
@@ -104,7 +110,6 @@ export default function PressNewsList({
     );
   }, [inRange]);
 
-  const linkedCount = inRange.filter((a) => a.promotion_id).length;
 
   const detail = (a: PressNewsArticle) => {
     const name = a.reporter_id ? reporterNames[a.reporter_id] : null;
@@ -233,15 +238,25 @@ export default function PressNewsList({
   );
 
   return (
-    <section className={cardCls}>
+    <section className={`${cardCls} ${list.pending ? "opacity-70" : ""}`} aria-busy={list.pending || undefined}>
       <div className="flex flex-wrap items-end gap-3">
         <label className={labelCls}>
           시작
-          <input type="date" className={inputCls} value={from} onChange={(e) => setFrom(e.target.value)} />
+          <input
+            type="date"
+            className={inputCls}
+            value={from}
+            onChange={(e) => setDate("from", e.target.value, filters.defaultFrom)}
+          />
         </label>
         <label className={labelCls}>
           끝
-          <input type="date" className={inputCls} value={to} onChange={(e) => setTo(e.target.value)} />
+          <input
+            type="date"
+            className={inputCls}
+            value={to}
+            onChange={(e) => setDate("to", e.target.value, filters.defaultTo)}
+          />
         </label>
         <label className={`${labelCls} min-w-[12rem] flex-1`}>
           검색
@@ -254,18 +269,18 @@ export default function PressNewsList({
           />
         </label>
         <label className="inline-flex h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm">
-          <input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} className="h-4 w-4 rounded border-line" />
+          <input type="checkbox" checked={grouped} onChange={(e) => list.set({ grouped: e.target.checked ? "1" : null }, "push")} className="h-4 w-4 rounded border-line" />
           <span className="text-ink-body">같은 내용끼리 묶어 보기</span>
         </label>
         {canManage && rejectedCount > 0 && (
           <label className="inline-flex h-[38px] cursor-pointer items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm">
-            <input type="checkbox" checked={showRejected} onChange={(e) => setShowRejected(e.target.checked)} className="h-4 w-4 rounded border-line" />
+            <input type="checkbox" checked={showRejected} onChange={(e) => list.set({ rejected: e.target.checked ? "1" : null }, "push")} className="h-4 w-4 rounded border-line" />
             <span className="text-ink-body">제외한 기사도 보기 ({rejectedCount})</span>
           </label>
         )}
       </div>
       <p className="mt-3 text-xs text-ink-muted">
-        {inRange.length}건 · 홍보 실적(언론보도) 연결 {linkedCount}건. 묶음기사도 실적에 넣고 ‘[묶음기사]’로 구분합니다. {canManage ? "확인 대기 기사는 승인 전까지 넣지 않습니다. " : ""}줄을 누르면 상세가 열립니다.
+        {total.toLocaleString("ko-KR")}건 · 홍보 실적(언론보도) 연결 {linkedCount.toLocaleString("ko-KR")}건.{grouped ? " 같은 내용 묶음은 지금 페이지 안에서 묶습니다." : ""} 묶음기사도 실적에 넣고 ‘[묶음기사]’로 구분합니다. {canManage ? "확인 대기 기사는 승인 전까지 넣지 않습니다. " : ""}줄을 누르면 상세가 열립니다.
       </p>
       {notice && (
         <p className={`mt-2 ${notice.kind === "ok" ? noticeSuccess : noticeError}`}>{notice.text}</p>
@@ -292,6 +307,7 @@ export default function PressNewsList({
           table(inRange)
         )}
       </div>
+      <Pager total={total} page={data.page} size={data.size} ariaLabel="언론보도 목록 페이지" />
     </section>
   );
 }
