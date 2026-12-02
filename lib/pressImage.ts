@@ -24,7 +24,10 @@ const TIMEOUT_MS = 8000;
 const MAX_REDIRECTS = 3;
 const MAX_HTML_BYTES = 3 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
-const MAX_EDGE = 1600; // 홈페이지 게시판 대표 이미지로 충분한 크기
+// 2026-12 관장 지시: 홈페이지 본문에서 사진이 너무 커 긴 쪽 최대 640px · JPEG 품질 80.
+//   원본이 더 작으면 키우지 않음. sharp 는 withMetadata() 를 부르지 않으면 EXIF 등 메타데이터를 버립니다.
+export const HOMEPAGE_IMAGE_MAX_EDGE = 640;
+const HOMEPAGE_IMAGE_QUALITY = 80;
 const MIN_EDGE = 200; // 이보다 작으면 아이콘·로고로 보고 대표 이미지로 쓰지 않음
 
 export class PressImageError extends Error {
@@ -214,7 +217,7 @@ export function extractImageCandidates(html: string, pageUrl: string): string[] 
 // --- JPG 변환 ----------------------------------------------------------
 
 // 홈페이지 규칙에 맞는 JPG. 투명 배경은 흰색, 움직이는 GIF 는 첫 장면.
-//   2MiB 를 넘으면 품질 → 크기 순으로 낮춥니다.
+//   긴 쪽 640px · 품질 80(2MiB 를 넘으면 품질만 더 낮춤) · 메타데이터 제거.
 export async function toHomepageJpeg(input: Uint8Array): Promise<{ jpeg: Buffer; width: number; height: number }> {
   let meta: sharp.Metadata;
   try {
@@ -226,8 +229,10 @@ export async function toHomepageJpeg(input: Uint8Array): Promise<{ jpeg: Buffer;
   if (Math.max(meta.width, meta.height) < MIN_EDGE) {
     throw new PressImageError("이미지가 너무 작습니다(로고·아이콘으로 보임).");
   }
-  for (const edge of [MAX_EDGE, 1200, 900]) {
-    for (const quality of [85, 75, 65]) {
+  // 640px·품질 80 이면 보통 수백 KB — 2MiB 를 넘는 일은 사실상 없지만 혹시 몰라 품질만 낮춰 봅니다.
+  {
+    const edge = HOMEPAGE_IMAGE_MAX_EDGE;
+    for (const quality of [HOMEPAGE_IMAGE_QUALITY, 70, 60]) {
       const { data, info } = await sharp(input, { animated: false })
         .rotate()
         .resize({ width: edge, height: edge, fit: "inside", withoutEnlargement: true })
@@ -292,6 +297,27 @@ async function savePressImage(articleId: string, jpeg: Buffer): Promise<string> 
     .upload(path, jpeg, { contentType: "image/jpeg", upsert: false });
   if (error) throw new PressImageError(`이미지 보관 실패: ${error.message}`);
   return path;
+}
+
+// 예전 규칙(긴 쪽 1600px)으로 보관된 이미지를 지금 규칙(640px)으로 줄여 새로 보관합니다.
+//   이미 규칙에 맞으면 null(그대로 써도 됨). 새 경로를 돌려주면 호출부가 homepage_image_path 를 바꿉니다.
+export async function shrinkStoredPressImage(
+  articleId: string,
+  path: string,
+): Promise<{ path: string; bytes: Uint8Array } | null> {
+  const bytes = await loadPressImage(path);
+  let meta: sharp.Metadata;
+  try {
+    meta = await sharp(bytes, { animated: false }).metadata();
+  } catch {
+    throw new PressImageError("보관된 대표 이미지가 이미지 파일이 아닙니다.");
+  }
+  if (!meta.width || !meta.height) throw new PressImageError("보관된 대표 이미지 크기를 읽지 못했습니다.");
+  const hasMeta = !!(meta.exif || meta.icc || meta.iptc || meta.xmp);
+  if (Math.max(meta.width, meta.height) <= HOMEPAGE_IMAGE_MAX_EDGE && meta.format === "jpeg" && !hasMeta) return null;
+  const { jpeg } = await toHomepageJpeg(bytes);
+  const newPath = await savePressImage(articleId, jpeg);
+  return { path: newPath, bytes: new Uint8Array(jpeg) };
 }
 
 export async function loadPressImage(path: string): Promise<Uint8Array> {

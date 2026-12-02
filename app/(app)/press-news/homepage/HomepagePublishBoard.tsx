@@ -30,8 +30,10 @@ import type { HomepageBoard, HomepageWaitKind, HomepageWaitRow } from "@/app/(ap
 import {
   publishPressArticleToHomepage,
   refreshPressHomepage,
+  refreshPressHomepagePost,
   takeDownPressArticleFromHomepage,
 } from "@/app/(app)/press-news/homepage/actions";
+import SummaryPreview from "@/app/(app)/press-news/homepage/SummaryPreview";
 
 const KIND_LABEL: Record<HomepageWaitKind, string> = {
   single: "단독 기사",
@@ -76,6 +78,7 @@ export default function HomepagePublishBoard({ board }: { board: HomepageBoard }
   const [run, setRun] = useState<RunState | null>(null);
   const [downMsg, setDownMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [downBusy, setDownBusy] = useState<string | null>(null);
+  const [refreshBusy, setRefreshBusy] = useState<string | null>(null);
   const live = board.scope === "live";
   const busy = !!run && !run.finished;
 
@@ -138,6 +141,34 @@ export default function HomepagePublishBoard({ board }: { board: HomepageBoard }
     router.refresh();
   }
 
+  async function refreshPost(id: string, no: number | null, title: string) {
+    if (
+      !window.confirm(
+        `홈페이지 글 ${no ?? ""}번을 지금 규칙으로 갱신합니다.\n` +
+          `제목: ${title}\n본문: 보도일 줄 + 기사 원문을 읽어 새로 만든 요약\n대표 이미지: 긴 쪽 640px로 줄여 교체\n\n같은 글 번호에서 바뀝니다(공개 상태 유지). 진행할까요?`,
+      )
+    )
+      return;
+    setRefreshBusy(id);
+    setDownMsg(null);
+    let r: Awaited<ReturnType<typeof refreshPressHomepagePost>>;
+    try {
+      r = await refreshPressHomepagePost(id);
+    } catch (e) {
+      r = { ok: false, message: e instanceof Error ? e.message : "요청 실패" };
+    }
+    setRefreshBusy(null);
+    if (r.ok) {
+      const notes = [r.summaryNote ? `요약 대신 제목 1문장: ${r.summaryNote}` : null, r.imageNote ? `이미지는 그대로: ${r.imageNote}` : null]
+        .filter(Boolean)
+        .join(" / ");
+      setDownMsg({ ok: !notes, text: `글 ${r.no}번을 갱신했습니다.${notes ? ` (${notes})` : ""}` });
+    } else {
+      setDownMsg({ ok: false, text: r.message });
+    }
+    router.refresh();
+  }
+
   async function takeDown(id: string, title: string) {
     if (!window.confirm(`"${title}"\n홈페이지에서 내립니다(비공개로 전환 — 글 번호는 남고 다시 공개할 수 있습니다).`)) return;
     setDownBusy(id);
@@ -158,7 +189,9 @@ export default function HomepagePublishBoard({ board }: { board: HomepageBoard }
       <p className="text-xs text-ink-muted">
         자동 공개: 평일 아침 8시 수집 뒤, 보도일 {board.autoSince ? <b>{dot(board.autoSince)}</b> : "(기준일 미설정 — 꺼짐)"} 이후의
         단독 기사를 한 번에 최대 10건 공개하고 관장님께 슬랙으로 알려 드립니다. 묶음기사·검토 필요·주소 확인 기사와 그 전에 쌓인
-        기사는 여기서 골라 올립니다. 홈페이지 목록 날짜는 올린 날이라, 요약 첫 줄에 &ldquo;언론사 보도일 보도&rdquo;를 넣습니다.
+        기사는 여기서 골라 올립니다. 제목 앞에 [언론사]를 붙이고, 본문은 &ldquo;언론사 보도일 보도&rdquo; 줄(홈페이지 목록 날짜는
+        올린 날이라) 뒤에 기사 원문을 읽어 새로 쓴 요약 2~3문장을 넣습니다. 원문 링크는 홈페이지가 본문 아래에 붙이고, 대표
+        사진은 긴 쪽 640px로 줄여 올립니다.
       </p>
 
       {/* 게시 대기 */}
@@ -248,6 +281,15 @@ export default function HomepagePublishBoard({ board }: { board: HomepageBoard }
                   <a href={r.url} target="_blank" rel="noopener noreferrer" className="block truncate text-sm font-medium text-ink hover:underline">
                     {r.title}
                   </a>
+                  {canPick(r) && (
+                    <SummaryPreview
+                      id={r.id}
+                      previewTitle={r.previewTitle}
+                      reportedLine={r.reportedLine}
+                      summary={r.summary}
+                      disabled={busy}
+                    />
+                  )}
                   {!canPick(r) && (
                     <p className="text-[11px] text-ink-hint">
                       <Link href="/press" className="underline">
@@ -284,6 +326,7 @@ export default function HomepagePublishBoard({ board }: { board: HomepageBoard }
                     <span>· 보도 {dot(p.publishedAt)} {p.outlet}</span>
                   </p>
                   <p className="truncate text-sm font-medium text-ink">{p.title}</p>
+                  {p.previewTitle !== p.title && <p className="truncate text-[11px] text-ink-hint">갱신하면 제목: {p.previewTitle}</p>}
                   {p.note && <p className="text-[11px] text-ink-hint">{p.note}</p>}
                 </div>
                 <div className="flex shrink-0 gap-1.5">
@@ -292,6 +335,14 @@ export default function HomepagePublishBoard({ board }: { board: HomepageBoard }
                       홈페이지에서 보기
                     </a>
                   )}
+                  <button
+                    type="button"
+                    className={btnSecondary}
+                    disabled={!board.scope || refreshBusy !== null || downBusy === p.id}
+                    onClick={() => refreshPost(p.id, p.no, p.previewTitle)}
+                  >
+                    {refreshBusy === p.id ? "갱신 중…" : "제목·본문 다시 만들어 갱신"}
+                  </button>
                   <button type="button" className={btnSecondary} disabled={!live || downBusy === p.id} onClick={() => takeDown(p.id, p.title)}>
                     {downBusy === p.id ? "내리는 중…" : "내리기"}
                   </button>

@@ -13,7 +13,14 @@ import { getGoogleSession, getSession } from "@/app/actions";
 import { ctxIsM0, resolveAuthContext } from "@/lib/authContext";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { homepageNewsConfig, type HomepageScope } from "@/lib/homepageNewsPublish";
-import { PRESS_HOMEPAGE_COLS, isPublishedIn, type PressHomepageRow } from "@/lib/pressHomepage";
+import {
+  PRESS_HOMEPAGE_COLS,
+  homepageTitleFor,
+  isPublishedIn,
+  reportedLine,
+  storedSummaryText,
+  type PressHomepageRow,
+} from "@/lib/pressHomepage";
 import { readAutoSince } from "@/lib/pressHomepageAuto";
 
 export async function isPressHomepageM0(): Promise<boolean> {
@@ -30,6 +37,9 @@ export type HomepageWaitRow = {
   outlet: string;
   title: string;
   url: string;
+  previewTitle: string; // 홈페이지에 올라갈 제목([언론사] 포함)
+  reportedLine: string; // 본문 첫 줄 "국제신문 2026.09.08 보도"
+  summary: string | null; // 저장된 요약 문장(없으면 공개할 때 만듦)
   kind: HomepageWaitKind;
   testRecord: boolean; // 다른 범위(test)에 시험 게시 기록 있음
   takenDown: boolean; // 이 범위에서 내린 글(비공개 전환·삭제)
@@ -42,6 +52,7 @@ export type HomepagePostedRow = {
   publishedAt: string;
   outlet: string;
   title: string;
+  previewTitle: string; // 갱신하면 바뀔 제목
   no: number | null;
   postedAt: string | null;
   homepageUrl: string | null;
@@ -89,6 +100,7 @@ export async function loadHomepageBoard(): Promise<HomepageBoard> {
         publishedAt: r.published_at,
         outlet: r.outlet,
         title: r.title,
+        previewTitle: homepageTitleFor(r),
         no: r.homepage_no,
         postedAt: r.homepage_posted_at,
         homepageUrl: r.homepage_no != null ? VIEW_URL(r.homepage_no) : null,
@@ -103,6 +115,9 @@ export async function loadHomepageBoard(): Promise<HomepageBoard> {
       outlet: r.outlet,
       title: r.title,
       url: r.url,
+      previewTitle: homepageTitleFor(r),
+      reportedLine: reportedLine(r),
+      summary: storedSummaryText(r),
       kind: kindOf(r),
       testRecord: r.homepage_scope != null && r.homepage_scope !== scope && r.homepage_status != null,
       takenDown: sameScope && (r.homepage_status === "draft" || r.homepage_status === "deleted"),

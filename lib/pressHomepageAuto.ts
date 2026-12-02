@@ -24,7 +24,7 @@ const AUTO_LIMIT = 10;
 export type HomepageAutoItem = { id: string; title: string; outlet: string; publishedAt: string };
 export type HomepageAutoReport = {
   skipped: string | null; // 돌지 않은 사유(키·범위·설정)
-  posted: (HomepageAutoItem & { url: string; no: number; imageNote: string | null })[];
+  posted: (HomepageAutoItem & { url: string; no: number; imageNote: string | null; summaryNote?: string | null })[];
   failed: (HomepageAutoItem & { message: string })[];
   deferred: number; // 시간 한도로 다음 실행에 넘긴 건수
   dmSent: boolean;
@@ -61,14 +61,15 @@ export async function runHomepageAutoPublish(opts: { deadlineAt: number; limit?:
 
   const rows = (data ?? []) as { id: string; title: string; outlet: string; published_at: string }[];
   for (let i = 0; i < rows.length; i++) {
-    if (Date.now() > opts.deadlineAt) {
+    // 기사 1건 = 원문 읽기 + 요약(Haiku) + 이미지 — 30초 여유를 두고 다음 수집으로 미룹니다.
+    if (Date.now() > opts.deadlineAt - 30_000) {
       report.deferred = rows.length - i;
       break;
     }
     const a = rows[i];
     const item: HomepageAutoItem = { id: a.id, title: a.title, outlet: a.outlet, publishedAt: a.published_at };
     const r = await publishArticleToHomepage(a.id, { publish: true });
-    if (r.ok) report.posted.push({ ...item, url: r.post.url, no: r.post.no, imageNote: r.imageNote });
+    if (r.ok) report.posted.push({ ...item, url: r.post.url, no: r.post.no, imageNote: r.imageNote, summaryNote: r.summaryNote });
     else report.failed.push({ ...item, message: r.message });
   }
 
@@ -87,7 +88,8 @@ export function homepageAutoDmText(r: Pick<HomepageAutoReport, "posted" | "faile
     for (const p of r.posted) {
       const view = p.url ? slackLink(p.url, "보기") : "";
       const down = base ? slackLink(`${base}/press-news/homepage/takedown/${p.id}`, "내리기") : "";
-      lines.push(`• ${p.title} (${p.outlet}) ${[view, down].filter(Boolean).join(" ")}`.trim());
+      const short = p.summaryNote ? " _(요약 대신 제목 1문장)_" : "";
+      lines.push(`• ${p.title} (${p.outlet}) ${[view, down].filter(Boolean).join(" ")}${short}`.trim());
     }
   }
   if (r.failed.length) {
