@@ -1,5 +1,6 @@
 "use client";
 
+import Pager from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import { useTransition } from "react";
 
@@ -48,10 +49,16 @@ function SummaryTile({
 
 export default function DrivingLogView({
   logs,
+  total,
+  page,
+  size,
   summary,
   month,
 }: {
-  logs: DrivingLogRow[];
+  logs: DrivingLogRow[]; // 이 페이지 몫(서버가 그 페이지만 보냄)
+  total: number;
+  page: number;
+  size: number;
   summary: DrivingSummary;
   month: string;
 }) {
@@ -62,7 +69,9 @@ export default function DrivingLogView({
   // 돌아가 버리므로, 전체보기는 ?month= 를 명시적으로 남깁니다.
   function goto(next: string) {
     startTransition(() => {
-      router.push(`${BASE_PATH}?month=${next}`);
+      // 기간을 바꾸면 1페이지(page 를 넣지 않음), 한 페이지 개수(?size)는 그대로.
+      const size = new URLSearchParams(window.location.search).get("size");
+      router.push(`${BASE_PATH}?month=${next}${size ? `&size=${size}` : ""}`);
     });
   }
 
@@ -176,6 +185,7 @@ export default function DrivingLogView({
             </table>
           </div>
         )}
+        <Pager total={total} page={page} size={size} ariaLabel="운행기록 페이지" />
       </section>
     </div>
   );

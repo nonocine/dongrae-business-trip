@@ -1,5 +1,6 @@
 "use server";
 
+import { fetchPage, type PageResult, type PageSize } from "@/lib/paging";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireFacilityAccess } from "@/lib/facilityAccess";
 import {
@@ -47,6 +48,31 @@ export async function listDrivingLogs(
   const { data, error } = await query;
   if (error) throw new Error(error.message);
   return (data ?? []).map((r) => toDrivingLogRow(r as Record<string, unknown>));
+}
+
+// 화면 목록 한 페이지 — 2026-12 페이지 넘김(?page·?size). 정렬·기간 조건은 listDrivingLogs 와 같고
+//   읽기만 합니다(운행일지 작성·수정은 동래카 앱). 운행대장 출력(export)은 위 listDrivingLogs 로 전체.
+export async function listDrivingLogPage(
+  month: string | undefined,
+  pageParams: { page: number; size: PageSize },
+): Promise<PageResult<DrivingLogRow>> {
+  await requireFacilityAccess();
+  const range = monthRange(month);
+  const r = await fetchPage<Record<string, unknown>>(pageParams, (from, to) => {
+    let query = supabaseAdmin
+      .from(LOGS)
+      .select(LOG_COLUMNS, { count: "exact" })
+      .order("driven_at", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: false });
+    if (range) query = query.gte("driven_at", range.start).lt("driven_at", range.end);
+    return query.range(from, to) as unknown as PromiseLike<{
+      data: Record<string, unknown>[] | null;
+      count: number | null;
+      error: { message: string; code?: string } | null;
+    }>;
+  });
+  return { ...r, rows: r.rows.map((x) => toDrivingLogRow(x)) };
 }
 
 // 상단 요약. 건수·거리는 조회 기간 기준, 누적거리는 차량 전체 기준입니다.

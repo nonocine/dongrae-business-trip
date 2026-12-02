@@ -2,10 +2,11 @@ import { redirect } from "next/navigation";
 import { resolveFacilityAccess } from "@/lib/facilityAccess";
 import { kstTodayYmd } from "@/lib/trainings";
 import {
-  listDrivingLogs,
+  listDrivingLogPage,
   getDrivingSummary,
 } from "@/app/(app)/hr/facility/driving/actions";
 import DrivingLogView from "@/app/(app)/hr/facility/driving/DrivingLogView";
+import { parsePageParams } from "@/lib/paging";
 
 export const dynamic = "force-dynamic";
 
@@ -15,12 +16,13 @@ export const dynamic = "force-dynamic";
 export default async function FacilityDrivingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ month?: string }>;
+  searchParams: Promise<{ month?: string; page?: string; size?: string }>;
 }) {
   const access = await resolveFacilityAccess();
   if (!access) redirect("/");
 
-  const { month: raw } = await searchParams;
+  const sp = await searchParams;
+  const raw = sp.month;
   // month 파라미터가 아예 없으면 이번 달(기본), 빈 값(?month=)이면 전체 기간.
   //   동래카와 같은 방식 — 월을 비우면 전체가 나옵니다.
   const month =
@@ -31,7 +33,7 @@ export default async function FacilityDrivingPage({
         : "";
 
   const [logs, summary] = await Promise.all([
-    listDrivingLogs(month),
+    listDrivingLogPage(month, parsePageParams(sp)),
     getDrivingSummary(month),
   ]);
 
@@ -42,7 +44,14 @@ export default async function FacilityDrivingPage({
         — <span className="font-semibold">운행일지 작성·수정은 동래카 앱에서</span>{" "}
         합니다.
       </p>
-      <DrivingLogView logs={logs} summary={summary} month={month} />
+      <DrivingLogView
+        logs={logs.rows}
+        total={logs.total}
+        page={logs.page}
+        size={logs.size}
+        summary={summary}
+        month={month}
+      />
     </div>
   );
 }
