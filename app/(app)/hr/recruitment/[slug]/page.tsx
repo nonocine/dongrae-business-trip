@@ -10,7 +10,9 @@ import {
   listActiveJudgesForPosting,
   listStatusLogsForPosting,
   listApplicationVersionsForPosting,
+  listDraftApplicationsForAdmin,
 } from "./actions";
+import { DraftApplicationsPanel } from "./DraftHistory";
 import { listRecruitmentSmsLogs } from "./smsActions";
 
 export const dynamic = "force-dynamic";
@@ -29,13 +31,15 @@ export default async function RecruitmentAdminPage({
   const adm = await getPostingForAdmin(slug);
   if (!adm) notFound();
 
-  const [applicants, scores, judges, statusLogs, versions, smsLogs] = await Promise.all([
+  const [applicants, scores, judges, statusLogs, versions, smsLogs, drafts] = await Promise.all([
     listApplicantsForAdmin(slug),
     listScoresForPosting(slug),
     listActiveJudgesForPosting(slug),
     listStatusLogsForPosting(slug),
     listApplicationVersionsForPosting(slug),
     listRecruitmentSmsLogs(slug),
+    // 작성 중(접수 전) 지원서 — 작성 이력 복구용(2026-12). 표가 아직 없어도 화면은 열리게.
+    listDraftApplicationsForAdmin(slug).catch(() => []),
   ]);
 
   // 최종합격자(면접합격→최종합격 처리) 수 — 최종합격자 공고 버튼 활성 여부.
@@ -143,6 +147,7 @@ export default async function RecruitmentAdminPage({
         versions={versions}
         smsLogs={smsLogs}
       />
+      <DraftApplicationsPanel slug={slug} drafts={drafts} canRestore={canManageAuth} />
     </div>
   );
 }

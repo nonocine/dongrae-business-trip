@@ -110,6 +110,7 @@ export default async function RecruitmentApplyPage({
       initialApplication={draft?.application ?? null}
       kakaoNickname={session.nickname}
       hasPrevious={draft?.hasPrevious ?? false}
+      previous={draft?.previous ?? null}
     />
   );
 }

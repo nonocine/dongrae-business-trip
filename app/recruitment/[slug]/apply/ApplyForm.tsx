@@ -22,7 +22,7 @@ import {
   fieldCls,
   fieldLabelCls,
 } from "../ApplicantUi";
-import { kstDeadlineLong } from "@/lib/recruitmentPublicFormat";
+import { kstDeadlineLong, kstMonthDay } from "@/lib/recruitmentPublicFormat";
 import { kstMonthDayHour } from "@/lib/recruitmentSms";
 import {
   normalizeEducationList,
@@ -47,6 +47,7 @@ import {
   signApplicantStoragePath,
   cancelEditApplication,
   loadPreviousApplication,
+  undoLoadPreviousApplication,
   listMyApplicationFiles,
   type ApplyPosting,
   type MyApplicationFile,
@@ -166,6 +167,7 @@ export default function ApplyForm({
   kakaoNickname,
   viewOnly = false,
   hasPrevious = false,
+  previous = null,
 }: {
   posting: ApplyPosting;
   initialApplicant: RecruitmentApplicant | null;
@@ -176,6 +178,8 @@ export default function ApplyForm({
   viewOnly?: boolean;
   // 다른 공고에 낸 지원서가 있음 — [이전 지원서 불러오기] 노출.
   hasPrevious?: boolean;
+  // 불러오기 원본(다른 공고에 낸 지원서) — 확인창 문구용.
+  previous?: { postingTitle: string; submittedAt: string | null } | null;
 }) {
   // 이미 제출 완료된 지원서면 폼 자체를 비활성화하고 안내만 노출.
   const alreadySubmitted =
@@ -791,6 +795,103 @@ export default function ApplyForm({
 
 
   // [수정하기] / [수정 취소] / [이전 지원서 불러오기] — 서버에서 상태를 바꾼 뒤 새로 불러옵니다.
+  // [이전 지원서 불러오기] — 2026-12 긴급 수정: 비어 있는 칸만 채우고, 되돌릴 수 있게.
+  //   1) 지금 고친 내용을 먼저 저장(서버가 '지금 지원서'를 정확히 알아야 빈 칸을 가림)
+  //   2) 자동 저장을 멈춘 채 불러오기(새로 고침 전에 옛 화면 값이 채운 칸을 덮지 않게)
+  //   3) 채운 칸 수·되돌리기 표를 브라우저에 잠깐 적어 두고 새로 고침 → 위에 띠로 안내
+  const fillNoticeKey = `apply-prev-fill:${posting.slug}`;
+  const [fillConfirm, setFillConfirm] = useState(false);
+  const [fillNotice, setFillNotice] = useState<{ n: number; snap: string } | null>(null);
+  useEffect(() => {
+    let raw: string | null = null;
+    try {
+      raw = sessionStorage.getItem(fillNoticeKey);
+    } catch {
+      /* 브라우저 저장을 못 쓰면 띠를 안 보여 줄 뿐 */
+    }
+    if (!raw) return;
+    try {
+      const v = JSON.parse(raw) as { n?: unknown; snap?: unknown };
+      if (typeof v.n === "number" && typeof v.snap === "string") {
+        const notice = { n: v.n, snap: v.snap };
+        const t = setTimeout(() => setFillNotice(notice), 0);
+        return () => clearTimeout(t);
+      }
+    } catch {
+      /* 깨진 값은 무시 */
+    }
+  }, [fillNoticeKey]);
+  function clearFillNotice() {
+    setFillNotice(null);
+    try {
+      sessionStorage.removeItem(fillNoticeKey);
+    } catch {
+      /* noop */
+    }
+  }
+  function fillFromPrevious() {
+    setFillConfirm(false);
+    setError(null);
+    setOk(null);
+    startTransition(async () => {
+      try {
+        while (savingRef.current) await new Promise((r) => setTimeout(r, 100));
+        if (!readOnly && !(await autoSaveRef.current(false, true))) {
+          setError("지금 쓴 내용을 먼저 저장하지 못해 불러오기를 멈췄어요. 잠시 뒤 다시 눌러 주세요.");
+          return;
+        }
+        submittingRef.current = true;
+        const res = await loadPreviousApplication(posting.slug);
+        if (!res.ok) {
+          submittingRef.current = false;
+          setError(res.message);
+          return;
+        }
+        if (res.filled === 0 || !res.snapshotId) {
+          submittingRef.current = false;
+          setOk("비어 있는 칸이 없어서 채운 내용이 없어요. 쓰던 내용은 그대로예요.");
+          return;
+        }
+        try {
+          sessionStorage.setItem(fillNoticeKey, JSON.stringify({ n: res.filled, snap: res.snapshotId }));
+        } catch {
+          /* noop */
+        }
+        allowLeaveRef.current = true;
+        window.location.reload();
+      } catch (e) {
+        submittingRef.current = false;
+        setError(e instanceof Error ? e.message : "이전 지원서를 불러오지 못했습니다.");
+      }
+    });
+  }
+  function undoFill() {
+    if (!fillNotice) return;
+    if (!confirm("불러오기 전으로 되돌릴까요? 불러온 뒤에 고친 내용도 함께 되돌아가요.")) return;
+    const snap = fillNotice.snap;
+    setError(null);
+    startTransition(async () => {
+      try {
+        submittingRef.current = true;
+        const res = await undoLoadPreviousApplication(posting.slug, snap);
+        if (!res.ok) {
+          submittingRef.current = false;
+          setError(res.message);
+          return;
+        }
+        clearFillNotice();
+        allowLeaveRef.current = true;
+        window.location.reload();
+      } catch (e) {
+        submittingRef.current = false;
+        setError(e instanceof Error ? e.message : "되돌리지 못했습니다.");
+      }
+    });
+  }
+  const previousLabel = previous
+    ? `${previous.postingTitle || "다른"} 공고에 낸 지원서${previous.submittedAt ? `(${kstMonthDay(previous.submittedAt)})` : ""}`
+    : "다른 공고에 낸 지원서";
+
   function runAndReload(
     action: () => Promise<{ ok: true } | { ok: false; message: string }>,
     confirmMsg?: string,
@@ -1053,6 +1154,33 @@ export default function ApplyForm({
             </button>
           </section>
         )}
+        {/* 이전 지원서 불러오기 직후 — 채운 칸 수 · [되돌리기] */}
+        {fillNotice && !readOnly && (
+          <div
+            className="mx-6 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-[#E7F7EE] px-4 py-3 lg:mx-0 lg:mt-0 lg:mb-6"
+            role="status"
+          >
+            <span className="text-sm font-bold text-[#0B7A3B]">이전 지원서에서 {fillNotice.n}개 칸을 채웠어요</span>
+            <span className="flex shrink-0 gap-1.5">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={undoFill}
+                className="h-9 rounded-lg bg-white px-3 text-sm font-bold text-[#0B7A3B] disabled:opacity-60"
+              >
+                {pending ? "되돌리는 중…" : "되돌리기"}
+              </button>
+              <button
+                type="button"
+                onClick={clearFillNotice}
+                aria-label="안내 닫기"
+                className="flex h-9 w-9 items-center justify-center rounded-lg text-[#0B7A3B]"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </span>
+          </div>
+        )}
         {/* 수정 중 띠 */}
         {editing && (
           <div className="mx-6 mt-4 flex items-center justify-between gap-3 rounded-2xl bg-[#FFF3E0] px-4 py-3 lg:mx-0 lg:mt-0 lg:mb-6">
@@ -1102,22 +1230,43 @@ export default function ApplyForm({
                 <div className="rounded-[20px] bg-[#E8F1FF] p-5">
                   <p className="text-base font-bold text-[#191F28]">전에 낸 지원서가 있어요</p>
                   <p className="mt-1 text-sm leading-[1.6] text-[#4E5968]">
-                    다른 공고에 냈던 인적사항·이력·자기소개·첨부파일을 이 지원서로 복사해요. 전에 낸 지원서는
-                    바뀌지 않고, 동의·서명은 새로 해야 해요.
+                    {previousLabel}에서 <b className="text-[#191F28]">비어 있는 칸만</b> 채워요. 이미 쓴 내용과
+                    올린 파일은 그대로예요. 전에 낸 지원서는 바뀌지 않고, 동의·서명은 새로 해야 해요.
                   </p>
-                  <button
-                    type="button"
-                    disabled={pending}
-                    onClick={() =>
-                      runAndReload(
-                        () => loadPreviousApplication(posting.slug),
-                        "지금 쓰던 내용이 전에 낸 지원서 내용으로 바뀌어요. 불러올까요?"
-                      )
-                    }
-                    className="mt-3 inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:opacity-60"
-                  >
-                    {pending ? "불러오는 중…" : "이전 지원서 불러오기"}
-                  </button>
+                  {fillConfirm ? (
+                    <div className="mt-3 rounded-2xl bg-white p-4" role="alertdialog" aria-label="이전 지원서 불러오기 확인">
+                      <p className="text-sm leading-[1.6] text-[#191F28]">
+                        {previousLabel}에서 비어 있는 칸만 채워요. 이미 쓴 내용은 그대로예요.
+                      </p>
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={fillFromPrevious}
+                          className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#1B64DA] text-[15px] font-bold text-white disabled:opacity-60"
+                        >
+                          {pending ? "채우는 중…" : "채우기"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => setFillConfirm(false)}
+                          className="inline-flex h-11 flex-1 items-center justify-center rounded-xl bg-[#F2F4F6] text-[15px] font-bold text-[#333D4B] disabled:opacity-60"
+                        >
+                          취소
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={pending}
+                      onClick={() => setFillConfirm(true)}
+                      className="mt-3 inline-flex h-11 items-center rounded-xl bg-[#1B64DA] px-4 text-[15px] font-bold text-white disabled:opacity-60"
+                    >
+                      {pending ? "채우는 중…" : "이전 지원서 불러오기"}
+                    </button>
+                  )}
                 </div>
               )}
 

@@ -40,6 +40,7 @@ import {
 import Tabs from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
 import { BulkSmsButton, SmsHistoryCard } from "./RecruitmentSms";
+import { DraftHistoryCard } from "./DraftHistory";
 import type { RecruitmentSmsLogEntry } from "./smsActions";
 import {
   checkStatusChange,
@@ -667,6 +668,11 @@ function ApplicantDetailView({
         />
         <StatusHistoryCard logs={logs} />
         <SmsHistoryCard logs={smsLogs} />
+        <DraftHistoryCard
+          key={`draft-history-${applicant.application_id}`}
+          slug={posting.slug}
+          applicationId={applicant.application_id}
+        />
         <OtherReviewersCard
           scoresForApp={scoresForApp}
           myReviewerName={myReviewerName}

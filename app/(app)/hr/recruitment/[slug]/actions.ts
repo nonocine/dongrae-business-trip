@@ -41,8 +41,16 @@ import { getSession } from "@/app/actions";
 import {
   APPLICATION_FORM_COLUMNS,
   applicationFilePaths,
+  applicationSnapshot,
 } from "@/lib/recruitmentApplicationData";
 import { isInPostingFolder } from "@/lib/applicantUpload";
+import {
+  SNAPSHOT_TABLE,
+  getApplicationSnapshotData,
+  listApplicationSnapshots,
+  recordApplicationSnapshot,
+  type ApplicationSnapshotEntry,
+} from "@/lib/recruitmentSnapshotsServer";
 import { checkStatusChange } from "@/lib/recruitmentDecision";
 
 // =====================================================================
@@ -1057,6 +1065,17 @@ export async function bulkAnonymizeApplicants(slug: string): Promise<
         const d = (v.data ?? null) as Record<string, unknown> | null;
         versionPaths.set(key, [...(versionPaths.get(key) ?? []), ...applicationFilePaths(d)]);
       }
+      // 작성 이력 스냅샷(2026-12)에 기록된 파일도 — 이 공고 폴더 것만 아래에서 거릅니다.
+      const { data: snaps, error: snErr } = await supabaseAdmin
+        .from(SNAPSHOT_TABLE)
+        .select("application_id, data")
+        .in("application_id", targetIds);
+      if (snErr) throw new Error(snErr.message);
+      for (const v of (snaps ?? []) as { application_id?: unknown; data?: unknown }[]) {
+        const key = String(v.application_id ?? "");
+        const d = (v.data ?? null) as Record<string, unknown> | null;
+        versionPaths.set(key, [...(versionPaths.get(key) ?? []), ...applicationFilePaths(d)]);
+      }
     }
 
     // 다른 공고 지원서(같은 사람)가 쓰는 파일 — 지우지 않습니다.
@@ -1146,6 +1165,13 @@ export async function bulkAnonymizeApplicants(slug: string): Promise<
         .update({ data: { anonymized: true } })
         .in("application_id", targetIds);
       if (verErr) throw new Error(verErr.message);
+
+      // 작성 이력 스냅샷은 통째로 지움(지원서 내용 사본).
+      const { error: snapDelErr } = await supabaseAdmin
+        .from(SNAPSHOT_TABLE)
+        .delete()
+        .in("application_id", targetIds);
+      if (snapDelErr) throw new Error(snapDelErr.message);
 
       // 채용 문자 기록의 본문(이름이 들어 있음)도 비움 — 보낸 시각·서식·성공 여부는 남김.
       const { error: smsErr } = await supabaseAdmin
@@ -2565,4 +2591,96 @@ function looseYmd(v: string | null | undefined): string | null {
   const dt = new Date(Date.UTC(y, mo - 1, d));
   if (dt.getUTCMonth() !== mo - 1) return null;
   return dt.toISOString().slice(0, 10);
+}
+
+// =====================================================================
+// 작성 중 지원서 · 작성 이력 (2026-12 긴급 수정)
+//   지원자 목록은 접수된 지원서만 보여 줘서, 작성 중(draft) 지원서가 날아가도 관리자가 볼 곳이
+//   없었습니다. → 작성 중 지원서 목록 + 지원서별 작성 이력(자동 저장 최근 10개·불러오기 직전·
+//   복구 직전) + [이 시점으로 복구](관장·부장만, 작성 중 지원서만, 파일은 지우지 않음).
+// =====================================================================
+export type DraftApplicationEntry = {
+  application_id: string;
+  name: string;
+  updated_at: string | null;
+};
+
+export async function listDraftApplicationsForAdmin(
+  slug: string
+): Promise<DraftApplicationEntry[]> {
+  await requireHrAdmin("recruitment");
+  const adm = await getPostingForAdmin(slug);
+  if (!adm) return [];
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_applications")
+    .select("id, name, updated_at")
+    .eq("posting_id", adm.posting.id)
+    .eq("status", "draft");
+  if (error) throw new Error(error.message);
+  return ((data ?? []) as Record<string, unknown>[])
+    .map((r) => ({
+      application_id: String(r.id ?? ""),
+      name: String(r.name ?? "").trim(),
+      updated_at: (r.updated_at as string | null) ?? null,
+    }))
+    .sort((a, b) => String(b.updated_at ?? "").localeCompare(String(a.updated_at ?? "")));
+}
+
+async function applicationOfPosting(
+  postingId: string,
+  applicationId: string
+): Promise<Record<string, unknown> | null> {
+  if (!applicationId) return null;
+  const { data, error } = await supabaseAdmin
+    .from("recruitment_applications")
+    .select("*")
+    .eq("id", applicationId)
+    .eq("posting_id", postingId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return (data as Record<string, unknown> | null) ?? null;
+}
+
+export async function listApplicationSnapshotsForAdmin(
+  slug: string,
+  applicationId: string
+): Promise<ApplicationSnapshotEntry[]> {
+  await requireHrAdmin("recruitment");
+  const adm = await getPostingForAdmin(slug);
+  if (!adm) return [];
+  const row = await applicationOfPosting(adm.posting.id, applicationId);
+  if (!row) return [];
+  return listApplicationSnapshots(String(row.id));
+}
+
+export async function restoreApplicationSnapshotForAdmin(
+  slug: string,
+  applicationId: string,
+  snapshotId: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    const me = await requireHrAdmin("recruitment");
+    if (!me.isM0) return { ok: false, message: "작성 이력 복구는 관장·부장만 할 수 있습니다." };
+    const adm = await getPostingForAdmin(slug);
+    if (!adm) return { ok: false, message: "공고를 찾을 수 없습니다." };
+    const row = await applicationOfPosting(adm.posting.id, applicationId);
+    if (!row) return { ok: false, message: "지원서를 찾을 수 없습니다." };
+    if (row.status !== "draft")
+      return { ok: false, message: "작성 중(접수 전) 지원서만 복구할 수 있습니다." };
+    const data = await getApplicationSnapshotData(String(row.id), snapshotId);
+    if (!data) return { ok: false, message: "작성 이력을 찾을 수 없습니다." };
+
+    // 복구 직전 지금 내용도 남김(복구를 다시 되돌릴 수 있게). 파일은 지우지 않습니다.
+    await recordApplicationSnapshot(String(row.id), "before_restore", row);
+    const { error } = await supabaseAdmin
+      .from("recruitment_applications")
+      .update({ ...applicationSnapshot(data), updated_at: new Date().toISOString() })
+      .eq("id", String(row.id))
+      .eq("status", "draft");
+    if (error) throw new Error(error.message);
+    revalidatePath(`/hr/recruitment/${slug}`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "복구하지 못했습니다." };
+  }
 }

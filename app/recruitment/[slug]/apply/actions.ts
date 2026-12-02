@@ -55,6 +55,11 @@ import {
   APPLICATION_PHOTO_SLOT,
   type ApplicationFileVersion,
 } from "@/lib/recruitmentApplicationData";
+import { fillEmptyFromPrevious, pickPreviousApplication } from "@/lib/recruitmentDraftHistory";
+import {
+  getApplicationSnapshotData,
+  recordApplicationSnapshot,
+} from "@/lib/recruitmentSnapshotsServer";
 
 // =====================================================================
 // 채용 지원 — 외부 지원자가 채용 공고에 직접 접수하는 흐름
@@ -368,7 +373,8 @@ async function ensurePerson(
   };
 }
 
-// 이 사람의 '다른 공고' 지원서 중 불러올 만한 것 — 제출본 우선, 최근 것.
+// 이 사람의 '다른 공고' 지원서 중 불러올 만한 것 — '제출된 적 있는' 것만(작성 중 draft 는 원본 X),
+//   가장 최근 제출. 없으면 null → [이전 지원서 불러오기] 버튼을 숨깁니다. (2026-12 긴급 수정)
 async function findPreviousApplication(
   applicantId: string,
   excludePostingId: string
@@ -380,21 +386,16 @@ async function findPreviousApplication(
     .neq("posting_id", excludePostingId)
     .is("anonymized_at", null);
   if (error) throw new Error(error.message);
-  const rows = ((data ?? []) as Record<string, unknown>[]).filter(
-    (r) => typeof r.name === "string" && r.name.trim().length > 0
-  );
-  if (rows.length === 0) return null;
-  const time = (r: Record<string, unknown>) =>
-    new Date(
-      String(r.last_submitted_at ?? r.submitted_at ?? r.updated_at ?? 0)
-    ).getTime() || 0;
-  rows.sort((a, b) => {
-    const as = a.status !== "draft" ? 1 : 0;
-    const bs = b.status !== "draft" ? 1 : 0;
-    if (as !== bs) return bs - as;
-    return time(b) - time(a);
-  });
-  return rows[0];
+  return pickPreviousApplication((data ?? []) as Record<string, unknown>[]);
+}
+
+async function postingTitleOf(postingId: string): Promise<string> {
+  const { data } = await supabaseAdmin
+    .from("recruitment_postings")
+    .select("title")
+    .eq("id", postingId)
+    .maybeSingle();
+  return String((data as { title?: unknown } | null)?.title ?? "").trim();
 }
 
 // =====================================================================
@@ -408,6 +409,8 @@ export async function getApplicationDraft(slug: string): Promise<{
   editApplicant: RecruitmentApplicant | null;
   application: RecruitmentApplication | null;
   hasPrevious: boolean;
+  // 불러오기 확인창 문구 — "○○ 공고에 낸 지원서(○월 ○일)".
+  previous: { postingTitle: string; submittedAt: string | null } | null;
 } | null> {
   const session = await getKakaoSession();
   if (!session || !slug) return null;
@@ -427,6 +430,12 @@ export async function getApplicationDraft(slug: string): Promise<{
     editApplicant: draft ? formToApplicant(draft, person) : null,
     application: row ? normalizeApplication(row) : null,
     hasPrevious: prev != null,
+    previous: prev
+      ? {
+          postingTitle: await postingTitleOf(String(prev.posting_id ?? "")),
+          submittedAt: (prev.last_submitted_at as string | null) ?? (prev.submitted_at as string | null) ?? null,
+        }
+      : null,
   };
 }
 
@@ -723,10 +732,20 @@ export async function saveApplicationDraft(
         },
         { onConflict: "posting_id,applicant_id" }
       )
-      .select("id")
+      .select("*")
       .single();
     if (appErr) throw new Error(appErr.message);
     const applicationId = String((appRow as { id: unknown }).id);
+
+    // 작성 이력 — 저장된 지원서 전체를 스냅샷(같은 내용이면 건너뜀, 최근 10개). 실패해도 저장은 성공.
+    try {
+      await recordApplicationSnapshot(applicationId, "autosave", appRow as Record<string, unknown>);
+    } catch (snapErr) {
+      console.warn(
+        "[recruitment] 작성 이력 저장 실패:",
+        snapErr instanceof Error ? snapErr.message : snapErr
+      );
+    }
 
     // 이 공고 지원서가 방금 처음 생겼으면 관장에게 '작성 시작' 알림.
     if (!existing) await notifyDraftStart(posting, slug, formRow.name);
@@ -1078,103 +1097,146 @@ export async function cancelEditApplication(
 }
 
 // =====================================================================
-// 이전 지원서 불러오기 — 다른 공고에 낸 지원서 내용을 이 공고 '작성 중' 지원서로 복사.
-//   * 복사일 뿐 이전 지원서는 바뀌지 않습니다.
-//   * 사진·첨부파일은 이 공고 폴더로 파일째 복사합니다(이 공고에 있는 서류 항목만).
-//     → 이전 공고에서 개인정보 삭제를 해도 이 지원서 파일은 남습니다.
-//   * 동의·서명은 공고마다 새로 받으므로 복사하지 않습니다.
+// 이전 지원서 불러오기 — 2026-12 긴급 수정: '빈 칸만 채우기'
+//   * 원본: 다른 공고의 '제출된 적 있는' 지원서만(findPreviousApplication). 원본은 바뀌지 않음.
+//   * 지금 지원서에서 비어 있는 칸만 채움. 값이 있는 칸·목록은 절대 덮어쓰지 않음.
+//     목록(학력·경력 등)은 지금이 비어 있을 때만 통째로 채움. 동의·서명은 손대지 않음.
+//   * 파일: 이 함수는 어떤 파일도 지우지 않습니다. 지금 사진·서류 칸이 비어 있을 때만
+//     이전 파일을 이 공고 폴더의 새 이름(…-p{시각})으로 복사(기존 파일과 겹치지 않음).
+//   * 채우기 직전 지금 지원서를 스냅샷(before_load_previous)으로 남김 — 못 남기면 아무것도 안 바꿈.
+//     [되돌리기](undoLoadPreviousApplication)가 이 스냅샷으로 복구.
 //   * 이 공고 지원서를 이미 제출했다면 거부(수정하기를 쓰면 됨).
 // =====================================================================
 export async function loadPreviousApplication(
   slug: string
-): Promise<{ ok: true; copiedFiles: number } | { ok: false; message: string }> {
+): Promise<
+  | { ok: true; filled: number; filledFields: string[]; copiedFiles: number; snapshotId: string | null }
+  | { ok: false; message: string }
+> {
   try {
     const posting = await loadOpenPosting(slug);
     const kakaoId = await requireKakaoId();
     const person = await findPerson(kakaoId);
     if (!person) return { ok: false, message: "불러올 이전 지원서가 없습니다." };
 
-    const current = await findExistingApplication(posting.id, person.id);
+    let current = await findExistingApplication(posting.id, person.id);
     if (current && current.status !== "draft")
       return { ok: false, message: "이미 제출한 지원서에는 불러올 수 없습니다." };
 
     const prev = await findPreviousApplication(person.id, posting.id);
-    if (!prev) return { ok: false, message: "불러올 이전 지원서가 없습니다." };
+    if (!prev)
+      return { ok: false, message: "불러올 이전 지원서가 없습니다(제출한 지원서만 불러올 수 있어요)." };
 
-    // 파일 복사 — 이 공고 폴더로. 실패한 것은 건너뜁니다(지원자가 다시 올리면 됨).
-    const copyInto = async (from: string, slot: string): Promise<string | null> => {
-      const kind = applicantFileKindOf(from);
-      if (!kind || !isSafeSlot(slot)) return null;
-      const to = applicantStoragePath(posting.id, person.id, slot, kind);
-      if (to === from) return to;
-      await removeHrDocuments([to]).catch(() => {});
-      const { error } = await supabaseAdmin.storage
-        .from(HR_DOCUMENTS_BUCKET)
-        .copy(from, to);
-      return error ? null : to;
-    };
+    const plan = fillEmptyFromPrevious(
+      current,
+      prev,
+      posting.required_documents.map((d) => d.key)
+    );
+    if (plan.filledFields.length === 0 && plan.filesToCopy.length === 0) {
+      return { ok: true, filled: 0, filledFields: [], copiedFiles: 0, snapshotId: null };
+    }
 
+    // 이 공고 지원서가 아직 없으면 빈 작성 중 지원서부터(되돌리기 = 빈 지원서).
+    const isNew = !current;
+    if (!current) {
+      const { data: created, error: cErr } = await supabaseAdmin
+        .from("recruitment_applications")
+        .upsert(
+          {
+            posting_id: posting.id,
+            applicant_id: person.id,
+            status: "draft",
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "posting_id,applicant_id" }
+        )
+        .select("*")
+        .single();
+      if (cErr) throw new Error(cErr.message);
+      current = created as Record<string, unknown>;
+    }
+    const applicationId = String(current.id);
+
+    // 되돌리기용 스냅샷 — 실패하면 여기서 멈춤(아무것도 바꾸지 않음).
+    const snap = await recordApplicationSnapshot(applicationId, "before_load_previous", current);
+
+    // 파일 복사 — 빈 칸만, 새 이름으로. 실패한 것은 건너뜁니다(지원자가 다시 올리면 됨). 삭제 없음.
+    const stamp = Date.now().toString(36);
     let copiedFiles = 0;
-    const prevPhoto = typeof prev.photo_url === "string" ? prev.photo_url : null;
-    const photoPath = prevPhoto ? await copyInto(prevPhoto, "photo") : null;
-    if (photoPath) copiedFiles += 1;
-
-    const allowedKeys = new Set(posting.required_documents.map((d) => d.key));
-    const documents: Record<string, string> = {};
-    for (const [key, from] of Object.entries(normalizeDocumentMap(prev.documents))) {
-      if (!allowedKeys.has(key)) continue;
-      const to = await copyInto(from, key);
-      if (to) {
-        documents[key] = to;
-        copiedFiles += 1;
-      }
+    const filePatch: { photo_url?: string; documents?: Record<string, string> } = {};
+    const beforeDocs = normalizeDocumentMap(current.documents);
+    const docs = { ...beforeDocs };
+    for (const f of plan.filesToCopy) {
+      const kind = applicantFileKindOf(f.from);
+      const slot = `${f.slot}-p${stamp}`;
+      if (!kind || !isSafeSlot(slot)) continue;
+      const to = applicantStoragePath(posting.id, person.id, slot, kind);
+      const { error } = await supabaseAdmin.storage.from(HR_DOCUMENTS_BUCKET).copy(f.from, to);
+      if (error) continue;
+      copiedFiles += 1;
+      if (f.slot === "photo") filePatch.photo_url = to;
+      else docs[f.slot] = to;
     }
+    if (Object.keys(docs).length !== Object.keys(beforeDocs).length) filePatch.documents = docs;
 
-    // 지금 작성 중이던 이 공고 파일 중 새 값으로 바뀌지 않은 것은 그대로 두지 않고 정리.
-    if (current) {
-      const replaced = new Set([photoPath, ...Object.values(documents)].filter(Boolean) as string[]);
-      const stale = applicationFilePaths(current).filter(
-        (p) => !replaced.has(p) && isInPostingFolder(p, posting.id, person.id)
-      );
-      if (stale.length > 0) await removeHrDocuments(stale).catch(() => {});
-    }
-
-    const snap = applicationSnapshot(prev);
-    const nowIso = new Date().toISOString();
+    // 바꿀 칸만 update(동의·서명·이미 쓴 칸은 건드리지 않음).
     const { error } = await supabaseAdmin
       .from("recruitment_applications")
-      .upsert(
-        {
-          posting_id: posting.id,
-          applicant_id: person.id,
-          status: "draft",
-          ...snap,
-          photo_url: photoPath,
-          documents,
-          agreed_privacy: false,
-          agreed_criminal_check: false,
-          agreed_truth: false,
-          agreed_unique_id: false,
-          consent_signature: null,
-          consent_signature_type: null,
-          consent_snapshot: null,
-          consent_at: null,
-          updated_at: nowIso,
-        },
-        { onConflict: "posting_id,applicant_id" }
-      );
+      .update({ ...plan.patch, ...filePatch, updated_at: new Date().toISOString() })
+      .eq("id", applicationId)
+      .eq("status", "draft");
     if (error) throw new Error(error.message);
 
-    // 불러오기로 이 공고 지원서가 처음 생겼으면 '작성 시작' 알림.
-    if (!current) await notifyDraftStart(posting, slug, snap.name);
+    if (isNew) await notifyDraftStart(posting, slug, plan.patch.name ?? null);
 
     revalidatePath(`/recruitment/${slug}/apply`);
-    return { ok: true, copiedFiles };
+    return {
+      ok: true,
+      filled: plan.filledFields.length + copiedFiles,
+      filledFields: plan.filledFields,
+      copiedFiles,
+      snapshotId: snap.id,
+    };
   } catch (e) {
     return {
       ok: false,
       message: e instanceof Error ? e.message : "이전 지원서를 불러오지 못했습니다.",
     };
+  }
+}
+
+// [되돌리기] — 불러오기 직전 스냅샷으로 복구. 파일은 지우지 않습니다(불러오며 복사한 파일은 남음).
+//   복구 직전 지금 내용도 before_restore 스냅샷으로 남겨, 되돌리기도 관리자가 다시 되돌릴 수 있게.
+export async function undoLoadPreviousApplication(
+  slug: string,
+  snapshotId: string
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    if (!snapshotId) return { ok: false, message: "되돌릴 내용이 없습니다." };
+    const posting = await loadOpenPosting(slug);
+    const kakaoId = await requireKakaoId();
+    const person = await findPerson(kakaoId);
+    if (!person) return { ok: false, message: "되돌릴 내용이 없습니다." };
+    const current = await findExistingApplication(posting.id, person.id);
+    if (!current || current.status !== "draft")
+      return { ok: false, message: "작성 중인 지원서만 되돌릴 수 있습니다." };
+    const data = await getApplicationSnapshotData(String(current.id), snapshotId, "before_load_previous");
+    if (!data) return { ok: false, message: "되돌릴 내용을 찾지 못했습니다." };
+
+    await recordApplicationSnapshot(String(current.id), "before_restore", current);
+    const { error } = await supabaseAdmin
+      .from("recruitment_applications")
+      .update({
+        ...applicationSnapshot(data),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", String(current.id))
+      .eq("status", "draft");
+    if (error) throw new Error(error.message);
+    revalidatePath(`/recruitment/${slug}/apply`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "되돌리지 못했습니다." };
   }
 }
 

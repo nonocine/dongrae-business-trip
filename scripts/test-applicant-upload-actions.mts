@@ -11,7 +11,8 @@
 //     · 위장 파일(MIME 과 내용 불일치)·서류 key 경로 조작 거부
 //   (2026-12 지원서 공고별 분리 · 이전 지원서 불러오기 · 제출 후 수정)
 //     · 다른 공고에 임시저장해도 이전 공고 지원서는 바뀌지 않는다
-//     · [이전 지원서 불러오기] 는 복사 — 파일은 이 공고 폴더로 복사, 이전 것은 그대로, 동의는 비움
+//     · [이전 지원서 불러오기](2026-12 긴급 수정) — 제출된 적 있는 이전 지원서만 원본, 빈 칸만 채움,
+//       파일 삭제 없음, 불러오기 직전 스냅샷 → [되돌리기], 자동 저장 작성 이력 최근 10개
 //     · 제출 후 수정: 수정 중 업로드는 -r{n} 파일·edit_draft 에만, 제출본은 그대로
 //       다시 제출하면 직전 제출본이 이력(versions)에 남고 본문이 바뀐다
 //     · 마감된 공고는 수정 시작 거부
@@ -137,6 +138,7 @@ const db: Record<string, Row[]> = {
     },
   ],
   recruitment_application_versions: [],
+  recruitment_application_snapshots: [],
   recruitment_status_logs: [],
 };
 
@@ -154,6 +156,8 @@ const signedMeta: { path: string; seconds?: number; download?: string }[] = [];
 const copies: [string, string][] = [];
 
 let seq = 0;
+// 작성 이력 스냅샷 저장을 일부러 실패시키는 스위치(되돌리기 안전장치 검증용).
+let failSnapshots = false;
 function query(table: string) {
   const filters: ((r: Row) => boolean)[] = [];
   type Op =
@@ -167,6 +171,7 @@ function query(table: string) {
   const exec = (): Row[] => {
     const all = (db[table] ??= []);
     if (op.kind === "insert") {
+      if (table === "recruitment_application_snapshots" && failSnapshots) throw new Error("snapshot insert failed");
       const rows: Row[] = op.rows.map((r) => ({ id: r.id ?? `${table}-${++seq}`, ...structuredClone(r) }));
       if (table === "recruitment_application_versions") {
         for (const r of rows)
@@ -496,31 +501,148 @@ loginAs(KAKAO_B);
 }
 
 // ---------------------------------------------------------------------
-// 6. 이전 지원서 불러오기 — 복사(파일은 이 공고 폴더로), 원본 그대로, 동의 비움
+// 6. 이전 지원서 불러오기 — 2026-12 긴급 수정: 빈 칸만 채우기 · 파일 삭제 없음 · 되돌리기
 // ---------------------------------------------------------------------
 {
   loginAs(KAKAO_A);
-  const before = structuredClone(appRow("app-a-old"));
-  const r = await actions.loadPreviousApplication(POSTING.slug);
-  assert(r.ok, "이전 지원서 불러오기 성공");
-  const cur = appRow("app-a");
-  assert(cur.name === "A 예전" && cur.motivation === "예전 동기", "이전 내용이 이 공고 지원서로 복사");
-  assert(cur.agreed_privacy === false && cur.consent_signature === null, "동의·서명은 비움");
-  assert(cur.photo_url === `recruitment/${POSTING.id}/${A}/photo.jpg`, "사진은 이 공고 폴더로 복사");
-  assert((cur.documents as Row).resume === `recruitment/${POSTING.id}/${A}/resume.pdf`, "서류는 이 공고 폴더로 복사");
-  assert(!("other_key" in (cur.documents as Row)), "이 공고에 없는 서류 항목은 복사 안 함");
-  assert(copies.some(([f, t]) => f === aOldResume && inFolder(t, A)), "Storage copy 로 복사");
-  assert(JSON.stringify(appRow("app-a-old")) === JSON.stringify(before), "원본(예전 공고) 지원서 그대로");
-  assert(storage.has(aOldResume) && storage.has(aOldPhoto), "원본 파일 그대로");
+  const removedBefore = removed.length;
+  const snapCount = (kind: string, appId = "app-a") =>
+    (db.recruitment_application_snapshots ?? []).filter((r) => r.application_id === appId && r.kind === kind).length;
 
-  // 남의 이전 지원서를 불러올 수는 없다(B 는 이전 지원서 없음).
+  // 6-1) 지금 내용이 있는 상태 — 이전 지원서에만 있는 칸이 없으면 값·파일이 하나도 안 바뀜.
+  {
+    const cur0 = structuredClone(appRow("app-a"));
+    assert(cur0.name === "A 새이름" && !!cur0.photo_url && !!(cur0.documents as Row).resume, "전제: A 작성 중 지원서에 이름·사진·이력서");
+    const copiesBefore = copies.length;
+    const r = await actions.loadPreviousApplication(POSTING.slug);
+    assert(r.ok && r.filled === 0, `채울 빈 칸 없음 → 0개: ${JSON.stringify(r)}`);
+    assert(JSON.stringify(appRow("app-a")) === JSON.stringify(cur0), "지금 지원서 값 하나도 안 바뀜");
+    assert(removed.length === removedBefore, "파일 삭제 0건");
+    assert(copies.length === copiesBefore, "파일 복사 0건(사진·이력서 칸이 이미 있음)");
+    assert(snapCount("before_load_previous") === 0, "바꾼 게 없으면 스냅샷도 안 남김");
+  }
+
+  // 6-2) 일부 칸이 빈 상태 — 빈 칸만 채움, 값 있는 칸·목록·동의는 그대로, 파일은 새 이름으로 복사.
+  const prevRow = appRow("app-a-old");
+  prevRow.phone = "01099998888";
+  prevRow.education = [{ school: "예전 대학" }];
+  prevRow.career = [{ org: "예전 기관" }];
+  const prevSnap = structuredClone(prevRow);
+  const cur = appRow("app-a");
+  const keptPhotoFile = String(cur.photo_url);
+  const keptResume = String((cur.documents as Row).resume);
+  cur.motivation = "   "; // 공백만 = 빈 칸
+  cur.phone = null;
+  cur.education = [{ school: "지금 대학" }]; // 값 있는 목록 → 그대로
+  cur.career = [];
+  cur.photo_url = null; // 사진 칸만 비움(파일은 저장소에 그대로 있음)
+  cur.agreed_privacy = true; // 동의는 손대지 않아야 함
+  cur.consent_signature = "지금 서명";
+  const beforeFill = structuredClone(cur);
+  const copiesBefore = copies.length;
+
+  const r = await actions.loadPreviousApplication(POSTING.slug);
+  assert(r.ok && r.filled > 0 && !!r.snapshotId, `불러오기 성공: ${JSON.stringify(r)}`);
+  const after = appRow("app-a");
+  assert(after.name === "A 새이름", "이름(값 있음) 그대로 — 이전 'A 예전'으로 안 바뀜");
+  assert(after.motivation === "예전 동기", "빈 지원 동기(공백만) → 이전 값");
+  assert(after.phone === "01099998888", "빈 휴대폰 → 이전 값");
+  assert(JSON.stringify(after.education) === JSON.stringify([{ school: "지금 대학" }]), "값 있는 학력 목록 그대로");
+  assert(JSON.stringify(after.career) === JSON.stringify([{ org: "예전 기관" }]), "빈 경력 목록 → 이전 목록");
+  assert(after.agreed_privacy === true && after.consent_signature === "지금 서명", "동의·서명 손대지 않음");
+  assert((after.documents as Row).resume === keptResume, "이력서(값 있음) 그대로");
+  assert(!("other_key" in (after.documents as Row)), "이 공고에 없는 서류 항목은 복사 안 함");
+  const newPhoto = String(after.photo_url);
+  assert(
+    inFolder(newPhoto, A) && newPhoto !== keptPhotoFile && /\/photo-p[0-9a-z]+\.jpg$/.test(newPhoto),
+    `빈 사진 칸 → 이 공고 폴더 새 이름으로 복사: ${newPhoto}`
+  );
+  assert(copies.length === copiesBefore + 1 && copies.at(-1)![0] === aOldPhoto, "복사 1건(사진)");
+  assert(removed.length === removedBefore, "불러오기 중 파일 삭제 0건");
+  assert(storage.has(keptPhotoFile) && storage.has(keptResume), "이 공고의 기존 파일 그대로");
+  assert(JSON.stringify(appRow("app-a-old")) === JSON.stringify(prevSnap) && storage.has(aOldResume) && storage.has(aOldPhoto), "원본 지원서·파일 그대로");
+  assert(
+    r.ok && r.filledFields.join() === "phone,motivation,career" && r.filled === 4,
+    `채운 칸 = 글 3 + 파일 1: ${r.ok && r.filledFields.join()} / ${r.ok && r.filled}`
+  );
+  assert(snapCount("before_load_previous") === 1, "불러오기 직전 스냅샷 1건");
+
+  // 6-3) 되돌리기 — 스냅샷으로 복구, 파일은 지우지 않음, 복구 직전 내용도 이력에.
+  const u = await actions.undoLoadPreviousApplication(POSTING.slug, r.ok ? r.snapshotId! : "");
+  assert(u.ok, "되돌리기 성공");
+  const undone = appRow("app-a");
+  for (const k of ["name", "motivation", "phone", "education", "career", "photo_url", "documents", "agreed_privacy", "consent_signature"]) {
+    assert(JSON.stringify(undone[k] ?? null) === JSON.stringify(beforeFill[k] ?? null), `되돌리기 → ${k} 불러오기 전 값`);
+  }
+  assert(removed.length === removedBefore && storage.has(newPhoto), "되돌려도 파일 삭제 없음(복사된 사진 남음)");
+  assert(snapCount("before_restore") === 1, "되돌리기 직전 내용도 스냅샷");
+  // 남의 스냅샷 id · 엉뚱한 id 로는 못 되돌림.
+  assert(!(await actions.undoLoadPreviousApplication(POSTING.slug, "nope")).ok, "없는 스냅샷 → 거부");
   loginAs(KAKAO_B);
+  assert(!(await actions.undoLoadPreviousApplication(POSTING.slug, r.ok ? r.snapshotId! : "")).ok, "B 가 A 의 스냅샷으로 되돌리기 → 거부");
+
+  // 6-4) 스냅샷을 못 남기면 아무것도 바꾸지 않음.
+  loginAs(KAKAO_A);
+  appRow("app-a").phone = null;
+  const beforeFail = structuredClone(appRow("app-a"));
+  failSnapshots = true;
+  const rf = await actions.loadPreviousApplication(POSTING.slug);
+  failSnapshots = false;
+  assert(!rf.ok, "스냅샷 저장 실패 → 불러오기 거부");
+  assert(JSON.stringify(appRow("app-a")) === JSON.stringify(beforeFail), "스냅샷 실패 시 지원서 그대로");
+
+  // 6-5) 작성 중(draft)만 있던 이전 공고는 원본이 안 됨 — 버튼도 숨김(hasPrevious false).
+  db.recruitment_applications.push({
+    id: "app-b-old-draft",
+    posting_id: OLD.id,
+    applicant_id: B,
+    status: "draft",
+    name: "B 이름만",
+    motivation: "B 예전 작성 중",
+    photo_url: null,
+    documents: {},
+  });
+  loginAs(KAKAO_B);
+  const bDraftBefore = structuredClone(appRow("app-b"));
   const rb = await actions.loadPreviousApplication(POSTING.slug);
-  assert(!rb.ok, "이전 지원서 없는 B → 거부(A 것 못 가져옴)");
+  assert(!rb.ok, "draft 만 있는 이전 공고 → 불러오기 거부");
+  assert(JSON.stringify(appRow("app-b")) === JSON.stringify(bDraftBefore), "B 지원서 그대로");
+  const bDraft = await actions.getApplicationDraft(POSTING.slug);
+  assert(bDraft && bDraft.hasPrevious === false && bDraft.previous === null, "draft 만 있으면 버튼 숨김");
+  loginAs(KAKAO_A);
+  const aDraft = await actions.getApplicationDraft(POSTING.slug);
+  assert(aDraft?.hasPrevious && aDraft.previous?.postingTitle === "이전 공고", "제출한 이전 지원서 → 확인창에 공고 제목");
   // 이미 제출한 공고에는 불러오기 거부.
   loginAs(KAKAO_C);
-  const rc = await actions.loadPreviousApplication(POSTING.slug);
-  assert(!rc.ok, "제출한 지원서에는 불러오기 거부");
+  assert(!(await actions.loadPreviousApplication(POSTING.slug)).ok, "제출한 지원서에는 불러오기 거부");
+}
+
+// ---------------------------------------------------------------------
+// 6b. 자동 저장 작성 이력 — 같은 내용이면 건너뜀, 최근 10개만
+// ---------------------------------------------------------------------
+{
+  loginAs(KAKAO_A);
+  const autos = () =>
+    (db.recruitment_application_snapshots ?? []).filter((r) => r.application_id === "app-a" && r.kind === "autosave");
+  const base = { name: "A 새이름", email: "a@example.com" };
+  const n0 = autos().length;
+  await actions.saveApplicationDraft(POSTING.slug, form({ ...base, motivation: "v1" }));
+  assert(autos().length === n0 + 1, "자동 저장 → 스냅샷 1건");
+  await actions.saveApplicationDraft(POSTING.slug, form({ ...base, motivation: "v1" }));
+  assert(autos().length === n0 + 1, "같은 내용 다시 저장 → 건너뜀");
+  for (let i = 2; i <= 14; i++) {
+    await new Promise((res) => setTimeout(res, 2)); // created_at 순서가 갈리게
+    await actions.saveApplicationDraft(POSTING.slug, form({ ...base, motivation: `v${i}` }));
+  }
+  assert(autos().length === 10, `최근 10개만 보관: ${autos().length}`);
+  const kept = autos().map((r) => (r.data as Row).motivation);
+  assert(kept.includes("v14") && !kept.includes("v1") && !kept.includes("v4"), `오래된 것부터 정리: ${kept.join(",")}`);
+  assert((db.recruitment_application_snapshots ?? []).some((r) => r.kind === "before_load_previous"), "불러오기 직전 스냅샷은 정리 대상 아님");
+  // 스냅샷 저장이 실패해도 자동 저장은 성공.
+  failSnapshots = true;
+  const sv = await actions.saveApplicationDraft(POSTING.slug, form({ ...base, motivation: "v15" }));
+  failSnapshots = false;
+  assert(sv.ok && appRow("app-a").motivation === "v15", "작성 이력 실패해도 저장은 성공");
 }
 
 // ---------------------------------------------------------------------

@@ -45,6 +45,7 @@
     "test:applicant-upload": "node --import tsx scripts/test-applicant-upload.ts",
     "test:recruitment-decision": "node --import tsx scripts/test-recruitment-decision.ts",
     "test:recruitment-sms": "node --import tsx scripts/test-recruitment-sms.ts",
+    "test:recruitment-draft-history": "node --import tsx scripts/test-recruitment-draft-history.ts",
     "test:recruitment-public-format": "node --import tsx scripts/test-recruitment-public-format.ts",
     "test:recruitment-notify": "node --experimental-test-module-mocks --import tsx scripts/test-recruitment-notify.mts",
     "test:applicant-pdf": "node --import tsx scripts/test-applicant-pdf.mts",

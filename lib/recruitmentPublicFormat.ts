@@ -41,6 +41,14 @@ export function kstMonthDayTime(iso: string | null | undefined): string {
   return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일 ${hh}:${mm}`;
 }
 
+// "12월 3일" — 날짜만(KST). 없거나 깨지면 빈 글자.
+export function kstMonthDay(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = kst(iso);
+  if (!d) return "";
+  return `${d.getUTCMonth() + 1}월 ${d.getUTCDate()}일`;
+}
+
 // "12/16 15:00".
 export function kstSlashDateTime(iso: string): string {
   const d = kst(iso);
