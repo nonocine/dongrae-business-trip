@@ -8,6 +8,7 @@ import {
   lastPageOf,
   pageHref,
   pageItems,
+  pagerHidden,
   parsePageParams,
   rangeOf,
   shownRange,
@@ -49,6 +50,12 @@ assert(pageHref("/p", "page=3", { size: 20 }) === "/p?page=3", "기본 size 는 
 assert(pageHref("/p", "", { page: 2, size: 50 }) === "/p?page=2&size=50", "size 50");
 assert(filterHref("/p", "tab=a&page=4&size=50", { q: "청소년" }) === "/p?tab=a&size=50&q=%EC%B2%AD%EC%86%8C%EB%85%84", "필터 바꾸면 page 지움·tab·size 유지");
 assert(filterHref("/p", "q=x&page=2", { q: "" }) === "/p", "빈 값이면 지움");
+
+// 페이지 줄 숨김 — 0건 / 20개 이하로 한 쪽에 다 들어가면 숨김
+assert(pagerHidden(0, 20) && pagerHidden(20, 20) && !pagerHidden(21, 20), "기본 20개: 20건 이하 숨김");
+assert(!pagerHidden(15, 10), "10개씩이면 15건도 2쪽 → 보임");
+assert(!pagerHidden(30, 50), "50개씩 30건 → 개수 다시 고를 수 있게 보임");
+assert(pagerHidden(12, 50), "50개씩 12건 → 숨김");
 
 // 서버 조회 — 범위 밖이면 마지막 페이지를 다시 읽음
 {

@@ -7,7 +7,7 @@
 //     다른 쿼리(?tab=·검색어·필터)는 그대로 둡니다. 규칙·계산은 lib/paging.
 //   · PC(768px 이상): "‹ 1 2 3 … 12 ›" + 오른쪽 "전체 234건 중 21–40" + 개수 선택.
 //     휴대폰: "‹ 이전 · 2 / 12 · 다음 ›".
-//   · 0건이면 아무것도 그리지 않습니다(목록 쪽 빈 화면 문구를 그대로 보여 주세요).
+//   · 0건이거나 20개 이하로 한 페이지에 다 들어가면 그리지 않습니다(빈 화면 문구는 목록 쪽 그대로).
 //   · 번호는 링크(<a>) — 키보드 Tab·Enter, 새 탭 열기 됨. aria-label "2페이지",
 //     지금 페이지는 aria-current="page".
 //   · 서버 목록(서버 컴포넌트가 searchParams 로 그 페이지만 조회 — lib/paging fetchPage)용.
@@ -21,7 +21,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useTransition } from "react";
+import { useCallback, useEffect, useRef, useTransition } from "react";
 import {
   DEFAULT_PAGE_SIZE,
   PAGE_SIZES,
@@ -29,6 +29,7 @@ import {
   lastPageOf,
   pageHref,
   pageItems,
+  pagerHidden,
   parsePageParams,
   shownRange,
   type PageSize,
@@ -61,7 +62,8 @@ export default function Pager({
   const sp = useSearchParams();
   const router = useRouter();
   const [pending, startTransition] = useTransition();
-  if (total <= 0) return null;
+  // 0건이거나 20개 이하로 한 페이지에 다 들어가면 숨김(lib/paging pagerHidden).
+  if (pagerHidden(total, size)) return null;
 
   const spString = sp?.toString() ?? "";
   const last = lastPageOf(total, size);
@@ -199,4 +201,20 @@ export function useUrlPageSlice<T>(rows: readonly T[]): {
   const page = Math.min(asked, lastPageOf(rows.length, size));
   const offset = (page - 1) * size;
   return { rows: rows.slice(offset, offset + size), total: rows.length, page, size, offset };
+}
+
+// 화면 안 상태(검색 칸·체크 등 주소에 없는 필터)가 바뀌면 주소에서 page 를 지워 1페이지로.
+//   key 에 그 필터 값들을 이어 붙여 넘깁니다. 처음 그릴 때는 아무것도 안 함. size 는 그대로.
+export function useResetPageOn(key: string) {
+  const list = useListFilter();
+  const prev = useRef(key);
+  const setRef = useRef(list.set);
+  useEffect(() => {
+    setRef.current = list.set;
+  });
+  useEffect(() => {
+    if (key === prev.current) return;
+    prev.current = key;
+    if (new URLSearchParams(window.location.search).has("page")) setRef.current({});
+  }, [key]);
 }

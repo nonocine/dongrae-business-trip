@@ -54,6 +54,13 @@ export function rangeOf(page: number, size: number): { from: number; to: number 
   return { from, to: from + size - 1 };
 }
 
+// 페이지 넘김 줄을 숨길지 — 0건이거나, 기본 개수(20) 이하이면서 한 페이지에 다 들어갈 때.
+//   (10개씩 보고 있다면 15건이어도 2쪽이라 보여 주고, 50개씩 보며 30건이면 개수를 다시
+//    고를 수 있게 남겨 둡니다.)
+export function pagerHidden(total: number, size: number): boolean {
+  return total <= 0 || (total <= DEFAULT_PAGE_SIZE && total <= size);
+}
+
 // "전체 234건 중 21–40" 의 21·40.
 export function shownRange(total: number, page: number, size: number): { first: number; last: number } {
   if (total <= 0) return { first: 0, last: 0 };
