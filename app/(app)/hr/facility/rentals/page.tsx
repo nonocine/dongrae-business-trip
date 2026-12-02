@@ -9,6 +9,7 @@ import {
   type RentalStatusFilter,
   type RentalFacilityFilter,
 } from "@/lib/rental";
+import { parsePageParams } from "@/lib/paging";
 import { loadRentalPage } from "@/app/(app)/hr/facility/rentals/actions";
 import RentalReservationsView from "@/app/(app)/hr/facility/rentals/RentalReservationsView";
 
@@ -27,6 +28,7 @@ export default async function FacilityRentalsPage({
     type?: string;
     status?: string;
     page?: string;
+    size?: string;
   }>;
 }) {
   const access = await resolveFacilityAccess();
@@ -52,9 +54,10 @@ export default async function FacilityRentalsPage({
   const status: RentalStatusFilter = isRentalStatusFilter(sp.status)
     ? sp.status
     : "confirmed";
-  const page = Math.max(1, Number(sp.page) || 1);
+  // 페이지 — ?page·?size(10/20/50, 기본 20). lib/paging 규칙.
+  const { page, size } = parsePageParams(sp);
 
-  const data = await loadRentalPage({ month, facility, type, status, page });
+  const data = await loadRentalPage({ month, facility, type, status, page, size });
 
   return (
     <div className="space-y-4">

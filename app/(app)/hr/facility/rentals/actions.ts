@@ -4,9 +4,7 @@ import { revalidatePath } from "next/cache";
 import { requireFacilityAccess } from "@/lib/facilityAccess";
 import { runRentalSync, readRentalLastSyncAt } from "@/lib/rentalSync";
 import {
-  isConfirmed,
   rentalFacility,
-  RENTAL_PAGE_SIZE,
   type RentalPageData,
   type RentalRow,
   type RentalSummaryBreakdown,
@@ -14,7 +12,13 @@ import {
   type RentalStatusFilter,
   type RentalFacilityFilter,
 } from "@/lib/rental";
-import { fetchAllRentalsInMonth, summarizeRentals } from "@/lib/rentalData";
+import {
+  RENTAL_SUMMARY_COLUMNS,
+  fetchAllRentalsInMonth,
+  fetchRentalListPage,
+  summarizeRentals,
+} from "@/lib/rentalData";
+import type { PageSize } from "@/lib/paging";
 import {
   formatRentalSyncSummary,
   syncRentalToBusinessResults,
@@ -51,13 +55,27 @@ export async function loadRentalPage(params: {
   type: RentalTypeFilter;
   status: RentalStatusFilter;
   page: number;
+  size: PageSize;
 }): Promise<RentalPageData> {
   await requireFacilityAccess();
 
-  const all = await fetchAllRentalsInMonth(params.month, params.type);
+  // 2026-12 — 목록은 그 페이지만(DB 조건: 월·구분·시설·확정), 요약은 그대로 그 달 전체
+  //   (집계 칸만 읽어 가볍게). 두 조회를 함께 돌립니다.
+  const [all, list, lastSyncAt] = await Promise.all([
+    fetchAllRentalsInMonth(params.month, params.type, RENTAL_SUMMARY_COLUMNS),
+    fetchRentalListPage(
+      {
+        month: params.month,
+        type: params.type,
+        facility: params.facility,
+        confirmedOnly: params.status === "confirmed",
+      },
+      { page: params.page, size: params.size }
+    ),
+    readRentalLastSyncAt(),
+  ]);
 
-  // 시설별로 한 번 갈라 요약 세 개를 만듭니다(행을 이미 다 받아놨으므로 추가
-  //   조회 없음). '전체' 탭의 selected 는 센터+온나 합이라 all 로 계산합니다.
+  // 요약 — 시설별로 한 번 갈라 세 개. '전체' 탭의 selected 는 센터+온나 합이라 all 로.
   const centerRows: RentalRow[] = [];
   const onnaRows: RentalRow[] = [];
   for (const r of all) {
@@ -76,25 +94,13 @@ export async function loadRentalPage(params: {
     onna: summarizeRentals(onnaRows),
   };
 
-  const visible =
-    params.status === "confirmed"
-      ? inFacility.filter((r) => isConfirmed(r))
-      : inFacility;
-
-  const totalPages = Math.max(1, Math.ceil(visible.length / RENTAL_PAGE_SIZE));
-  const page = Math.min(Math.max(1, params.page), totalPages);
-  const rows = visible.slice(
-    (page - 1) * RENTAL_PAGE_SIZE,
-    page * RENTAL_PAGE_SIZE
-  );
-
   return {
-    rows,
+    rows: list.rows,
     summary,
-    filtered: visible.length,
-    page,
-    totalPages,
-    lastSyncAt: await readRentalLastSyncAt(),
+    filtered: list.total,
+    page: list.page,
+    size: list.size,
+    lastSyncAt,
   };
 }
 

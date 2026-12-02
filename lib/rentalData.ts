@@ -7,7 +7,9 @@ import {
   type RentalRow,
   type RentalSummary,
   type RentalTypeFilter,
+  ONNA_SPACE_PREFIX,
 } from "@/lib/rental";
+import { fetchPage, type PageResult, type PageSize } from "@/lib/paging";
 
 // =====================================================================
 // 대관예약 조회 — 화면(hr/facility/rentals/actions.loadRentalPage)과 MCP 가
@@ -32,7 +34,9 @@ const COLUMNS =
 //   (날짜 → 시작시각 → 예약번호)로 완전 결정적 순서를 만듭니다.
 export async function fetchAllRentalsInMonth(
   month: string,
-  type: RentalTypeFilter
+  type: RentalTypeFilter,
+  // 요약만 필요할 때는 집계에 쓰는 칸만(2026-12 — 대관 화면 요약). 기본은 화면 목록 칸 전부.
+  columns: string = COLUMNS
 ): Promise<RentalRow[]> {
   const range = rentalMonthRange(month);
   const out: RentalRow[] = [];
@@ -40,7 +44,7 @@ export async function fetchAllRentalsInMonth(
   for (let from = 0; ; from += FETCH_PAGE) {
     let q = supabaseAdmin
       .from(RENTAL_TABLE)
-      .select(COLUMNS)
+      .select(columns)
       // 홈페이지에서 삭제된 예약(lib/rentalSync 가 표시)은 화면·MCP 어디서도 안 셉니다.
       .is("removed_at", null)
       .order("reservation_date", { ascending: true })
@@ -90,4 +94,44 @@ export function summarizeRentals(rows: RentalRow[]): RentalSummary {
   }
 
   return { confirmed, personTotal, personDisabled, pending, cancelled };
+}
+
+// 요약(건수·인원·시설 구분)에 쓰는 칸만 — 월 전체를 읽어도 가볍게.
+export const RENTAL_SUMMARY_COLUMNS = "reservation_no, space_name, status, person_total, person_disabled";
+
+// 화면 목록 한 페이지 — 2026-12 Pager. 월·구분·시설·상태를 DB 조건으로 걸고 그 페이지만 읽습니다.
+//   시설은 lib/rental rentalFacility 와 같은 규칙(공간 이름이 "온나"로 시작하면 온나).
+//   상태 '확정만'은 isConfirmed 와 같은 status = 'Y'(DB 값이 Y·C·N 으로 정리돼 있음).
+//   정렬은 예전 목록 그대로(날짜 → 시작시각 → 예약번호).
+export async function fetchRentalListPage(
+  params: {
+    month: string;
+    type: RentalTypeFilter;
+    facility: "all" | "center" | "onna";
+    confirmedOnly: boolean;
+  },
+  pageParams: { page: number; size: PageSize }
+): Promise<PageResult<RentalRow>> {
+  const range = rentalMonthRange(params.month);
+  return fetchPage<RentalRow>(pageParams, (from, to) => {
+    let q = supabaseAdmin
+      .from(RENTAL_TABLE)
+      .select(COLUMNS, { count: "exact" })
+      .is("removed_at", null);
+    if (range) q = q.gte("reservation_date", range.start).lt("reservation_date", range.end);
+    if (params.type !== "all") q = q.eq("reservation_type", params.type);
+    if (params.facility === "onna") q = q.like("space_name", `${ONNA_SPACE_PREFIX}%`);
+    else if (params.facility === "center")
+      q = q.or(`space_name.is.null,space_name.not.like.${ONNA_SPACE_PREFIX}*`);
+    if (params.confirmedOnly) q = q.eq("status", "Y");
+    return q
+      .order("reservation_date", { ascending: true })
+      .order("start_time", { ascending: true, nullsFirst: true })
+      .order("reservation_no", { ascending: true })
+      .range(from, to) as unknown as PromiseLike<{
+      data: RentalRow[] | null;
+      count: number | null;
+      error: { message: string; code?: string } | null;
+    }>;
+  });
 }

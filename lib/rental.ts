@@ -72,6 +72,8 @@ export type RentalApiItem = Record<string, unknown>;
 // =====================================================================
 
 const ONNA_PREFIX = "온나";
+// DB 조건(lib/rentalData fetchRentalListPage)에서도 같은 값을 씁니다.
+export const ONNA_SPACE_PREFIX = ONNA_PREFIX;
 
 export type RentalFacility = "center" | "onna";
 
@@ -131,16 +133,15 @@ export type RentalSummaryBreakdown = {
 //   1인 1건씩 쌓입니다) 전부 한 번에 그리면 화면이 버벅입니다.
 //   ※ 서버 액션 파일("use server")은 async 함수만 export 할 수 있어 이 상수와
 //     아래 타입을 여기 둡니다.
-export const RENTAL_PAGE_SIZE = 100;
 
 // 조회 화면이 한 번에 받는 것 — 요약·현재 페이지 행·마지막 동기화 시각.
 export type RentalPageData = {
-  rows: RentalRow[]; // 현재 페이지에 그릴 행만
+  rows: RentalRow[]; // 현재 페이지에 그릴 행만(서버가 그 페이지만 읽음)
   summary: RentalSummaryBreakdown;
   // 상태 필터를 적용한 뒤의 전체 건수(페이지 계산용)
   filtered: number;
   page: number;
-  totalPages: number;
+  size: number;
   lastSyncAt: string | null;
 };
 

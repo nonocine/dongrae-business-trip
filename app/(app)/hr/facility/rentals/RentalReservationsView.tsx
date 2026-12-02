@@ -30,7 +30,6 @@ import {
   rentalTypeLabel,
   RENTAL_FACILITY_LABELS,
   RENTAL_FACILITY_TAB_LABELS,
-  RENTAL_PAGE_SIZE,
   type RentalPageData,
   type RentalRow,
   type RentalStatusFilter,
@@ -39,6 +38,7 @@ import {
 } from "@/lib/rental";
 import { syncRentalsNow } from "./actions";
 import UrlTabs from "@/app/components/UrlTabs";
+import Pager from "@/app/components/Pager";
 
 // 표 스타일 — 운행기록·증명서 대장과 같은 값을 씁니다.
 const thCls =
@@ -143,7 +143,6 @@ export default function RentalReservationsView({
     facility?: RentalFacilityFilter;
     type?: RentalTypeFilter;
     status?: RentalStatusFilter;
-    page?: number;
   }) {
     const q = new URLSearchParams();
     // month 를 빈 값으로 두면 전체 기간. 파라미터를 아예 지우면 기본(이번 달)로
@@ -152,11 +151,13 @@ export default function RentalReservationsView({
     q.set("facility", next.facility ?? facility);
     q.set("type", next.type ?? type);
     q.set("status", next.status ?? status);
-    const page = next.page ?? 1;
-    if (page > 1) q.set("page", String(page));
+    // 필터를 바꾸면 1페이지(page 를 넣지 않음). 한 페이지 개수(?size)는 그대로.
+    const cur = new URLSearchParams(window.location.search);
+    const size = cur.get("size");
+    if (size) q.set("size", size);
     // 보고 있던 화면 탭(?tab=)은 유지 — 요약 탭에서 월을 바꿨는데 목록으로
     //   튕기지 않게.
-    const tab = new URLSearchParams(window.location.search).get("tab");
+    const tab = cur.get("tab");
     if (tab) q.set("tab", tab);
     startTransition(() => {
       router.push(`${BASE_PATH}?${q.toString()}`);
@@ -192,9 +193,8 @@ export default function RentalReservationsView({
     })();
   }
 
-  const { rows, summary, filtered, page, totalPages, lastSyncAt } = data;
+  const { rows, summary, filtered, page, size, lastSyncAt } = data;
   const label = rentalMonthLabel(month);
-  const busy = pending || syncing;
   const showSplit = facility === "all";
   const onnaTab = facility === "onna";
   const sel = summary.selected;
@@ -331,8 +331,6 @@ export default function RentalReservationsView({
 
                 <p className="mt-3 text-xs text-ink-muted">
                   {n(filtered)}건
-                  {filtered > RENTAL_PAGE_SIZE &&
-                    ` · ${page}/${totalPages}페이지`}
                   {status === "confirmed" && " (확정만)"}
                 </p>
 
@@ -434,27 +432,7 @@ export default function RentalReservationsView({
                   </div>
                 )}
 
-                {totalPages > 1 && (
-                  <div className="mt-3 flex items-center justify-center gap-2 border-t border-line pt-3">
-                    <Button
-                      variant="secondary"
-                      onClick={() => goto({ page: page - 1 })}
-                      disabled={page <= 1 || busy}
-                    >
-                      이전
-                    </Button>
-                    <span className="text-xs text-ink-muted">
-                      {page} / {totalPages}
-                    </span>
-                    <Button
-                      variant="secondary"
-                      onClick={() => goto({ page: page + 1 })}
-                      disabled={page >= totalPages || busy}
-                    >
-                      다음
-                    </Button>
-                  </div>
-                )}
+                <Pager total={filtered} page={page} size={size} ariaLabel="대관 예약 목록 페이지" />
               </section>
             ),
           },
