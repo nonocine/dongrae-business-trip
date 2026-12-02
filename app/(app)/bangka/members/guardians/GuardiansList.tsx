@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import Pager, { useUrlPageSlice } from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import { InviteStatusBadge } from "@/app/(app)/bangka/members/GuardianInvite";
 import {
@@ -42,6 +43,8 @@ export default function GuardiansList({
   guardians: BkGuardianRow[];
   statusFilter: string;
 }) {
+  // 목록 페이지 넘김(2026-12) — 받은 보호자 명단을 ?page 로 나눔(상태를 바꾸면 1페이지).
+  const pg = useUrlPageSlice(guardians);
   const router = useRouter();
 
   return (
@@ -53,7 +56,13 @@ export default function GuardiansList({
             value={statusFilter}
             onChange={(e) => {
               const v = e.target.value;
-              router.push(`/bangka/members/guardians${v === "all" ? "" : `?status=${v}`}`);
+              // 상태를 바꾸면 1페이지, 한 페이지 개수(?size)는 그대로.
+              const q = new URLSearchParams();
+              if (v !== "all") q.set("status", v);
+              const size = new URLSearchParams(window.location.search).get("size");
+              if (size) q.set("size", size);
+              const qs = q.toString();
+              router.push(`/bangka/members/guardians${qs ? `?${qs}` : ""}`);
             }}
             className={inputCls}
           >
@@ -85,7 +94,7 @@ export default function GuardiansList({
               </tr>
             </thead>
             <tbody>
-              {guardians.map((g) => (
+              {pg.rows.map((g) => (
                 <tr
                   key={g.id}
                   className={`${tableRowCls} cursor-pointer`}
@@ -136,6 +145,7 @@ export default function GuardiansList({
             </tbody>
           </table>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="보호자 목록 페이지" />
       </div>
     </div>
   );

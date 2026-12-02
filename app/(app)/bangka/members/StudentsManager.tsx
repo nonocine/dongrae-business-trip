@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Pager, { useUrlPageSlice } from "@/app/components/Pager";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -59,6 +60,8 @@ export default function StudentsManager({
   const router = useRouter();
   const [editing, setEditing] = useState<BkStudentInput | null>(null);
   const [leaving, setLeaving] = useState<BkStudentRow | null>(null);
+  // 목록 페이지 넘김(2026-12) — 반·상태로 거른 명단을 ?page 로 나눔(필터를 바꾸면 1페이지).
+  const pg = useUrlPageSlice(students);
 
   function setFilter(key: "class" | "status", value: string) {
     const sp = new URLSearchParams();
@@ -66,6 +69,9 @@ export default function StudentsManager({
     const s = key === "status" ? value : statusFilter;
     if (c !== "all") sp.set("class", c);
     if (s !== "active") sp.set("status", s);
+    // 필터를 바꾸면 1페이지, 한 페이지 개수(?size)는 그대로.
+    const size = new URLSearchParams(window.location.search).get("size");
+    if (size) sp.set("size", size);
     const qs = sp.toString();
     router.push(`/bangka/members${qs ? `?${qs}` : ""}`);
   }
@@ -149,7 +155,7 @@ export default function StudentsManager({
               </tr>
             </thead>
             <tbody>
-              {students.map((s) => (
+              {pg.rows.map((s) => (
                 <StudentRow
                   key={s.id}
                   s={s}
@@ -171,6 +177,7 @@ export default function StudentsManager({
             </tbody>
           </table>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="학생 목록 페이지" />
       </div>
     </div>
   );
