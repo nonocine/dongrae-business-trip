@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, useTransition } from "react";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import {
   RECIPIENT_TYPES,
@@ -74,6 +75,9 @@ export default function AwardsTab({ rows, staff }: { rows: OrgAward[]; staff: St
     () => (year == null ? rows : rows.filter((r) => yearOf(r.awarded_on) === year)),
     [rows, year],
   );
+  // 페이지 넘김(2026-12) — 받은 목록을 ?page 로 나눔(연도를 바꾸면 1페이지). 번호는 전체 순번.
+  const pg = useUrlPageSlice(visible);
+  useResetPageOn(String(year));
 
   const formTop = useRef<HTMLDivElement>(null);
   const openEdit = (r: OrgAward) => {
@@ -138,14 +142,14 @@ export default function AwardsTab({ rows, staff }: { rows: OrgAward[]; staff: St
               </tr>
             </thead>
             <tbody>
-              {visible.map((r, i) => (
+              {pg.rows.map((r, i) => (
                 <tr
                   key={r.id}
                   className={`${tableRowCls} ${rowLinkCls} align-top`}
                   onClick={() => openEdit(r)}
                   title="눌러서 상세·첨부 보기"
                 >
-                  <td className="py-2 text-center tabular-nums text-ink-muted">{String(i + 1).padStart(2, "0")}</td>
+                  <td className="py-2 text-center tabular-nums text-ink-muted">{String(pg.offset + i + 1).padStart(2, "0")}</td>
                   <td className="py-2 font-medium text-ink">
                     {r.award_name}
                     {r.related_program && <div className="text-xs font-normal text-ink-hint">{r.related_program}</div>}
@@ -178,6 +182,7 @@ export default function AwardsTab({ rows, staff }: { rows: OrgAward[]; staff: St
             </tbody>
           </table>
         </div>
+          <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="수상 목록 페이지" />
       </section>
 
       <ExportPanel kind="awards" years={years} />

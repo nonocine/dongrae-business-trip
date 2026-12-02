@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState, useTransition } from "react";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import {
   AGREEMENT_STATUSES,
@@ -137,6 +138,9 @@ export default function AgreementsTab({
     () => (year == null ? rows : rows.filter((r) => yearOf(r.agreed_on) === year)),
     [rows, year],
   );
+  // 페이지 넘김(2026-12) — 받은 목록을 ?page 로 나눔(연도를 바꾸면 1페이지). 번호는 전체 순번.
+  const pg = useUrlPageSlice(visible);
+  useResetPageOn(String(year));
   const alertCount = rows.filter((r) => agreementBadge(r, today).tone === "warn").length;
 
   const formTop = useRef<HTMLDivElement>(null);
@@ -207,7 +211,7 @@ export default function AgreementsTab({
               </tr>
             </thead>
             <tbody>
-              {visible.map((r, i) => {
+              {pg.rows.map((r, i) => {
                 const b = agreementBadge(r, today);
                 return (
                   <tr
@@ -216,7 +220,7 @@ export default function AgreementsTab({
                     onClick={() => openEdit(r)}
                     title="눌러서 상세·첨부 보기"
                   >
-                    <td className="py-2 text-center tabular-nums text-ink-muted">{String(i + 1).padStart(2, "0")}</td>
+                    <td className="py-2 text-center tabular-nums text-ink-muted">{String(pg.offset + i + 1).padStart(2, "0")}</td>
                     <td className="py-2 font-medium text-ink">
                       {r.partner_name}
                       {r.business_partner_id && (
@@ -260,6 +264,7 @@ export default function AgreementsTab({
             </tbody>
           </table>
         </div>
+          <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="협약 목록 페이지" />
       </section>
 
       <ExportPanel kind="agreements" years={years} />
