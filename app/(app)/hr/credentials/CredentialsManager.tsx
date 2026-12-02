@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useUrlTab } from "@/app/components/UrlTabs";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import Tabs from "@/app/components/Tabs";
 import {
   CREDENTIAL_CATEGORIES,
@@ -175,6 +176,10 @@ export default function CredentialsManager({
       );
     });
   }, [rows, filter, q]);
+  // 분류 탭 안 목록 페이지 넘김(2026-12) — 받은 목록을 ?page 로 나눔. 검색을 바꾸면 1페이지
+  //   (분류 탭은 UrlTabs 가 page 를 지움).
+  const pg = useUrlPageSlice(shownRows);
+  useResetPageOn(q);
 
   const counts = useMemo(() => {
     // 분야가 늘어도 여기를 손댈 일이 없도록 상수에서 만듭니다
@@ -373,7 +378,7 @@ export default function CredentialsManager({
           </p>
         ) : (
           <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-            {shownRows.map((r) => {
+            {pg.rows.map((r) => {
               const plain = shown[r.id];
               return (
                 <li
@@ -470,6 +475,7 @@ export default function CredentialsManager({
             })}
           </ul>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="비밀번호 목록 페이지" />
 
         {Object.keys(shown).length > 0 && (
           <p className="mt-3 text-[11px] text-ink-hint">
