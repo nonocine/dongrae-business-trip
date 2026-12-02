@@ -1,6 +1,7 @@
 "use client";
 
 import { useUrlTab } from "@/app/components/UrlTabs";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useMemo, useState, useTransition } from "react";
 import {
   listPartners,
@@ -193,6 +194,9 @@ export default function PartnersManager({
       return true;
     });
   }, [visible, tab, query]);
+  // 목록 페이지 넘김(2026-12) — 받은 거래처를 ?page 로 나눔. 검색을 바꾸면 1페이지(분류 탭은 UrlTabs 가 지움).
+  const pg = useUrlPageSlice(filtered);
+  useResetPageOn(query);
 
   async function reload() {
     setPartners(await listPartners());
@@ -1152,7 +1156,7 @@ ${l.occurred_on} ${l.content}
           </p>
         ) : (
           <ul className="space-y-2">
-            {filtered.map((p) => {
+            {pg.rows.map((p) => {
               const head = primaryContact(p.contacts);
               // 최근 거래 이력 한 줄 — 목록에서 "이 업체와 뭘 했더라"를 바로 봅니다.
               const lastLog = latestTransactionLog(p.logs);
@@ -1219,6 +1223,7 @@ ${l.occurred_on} ${l.content}
             })}
           </ul>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="거래처 목록 페이지" />
       </section>
     </div>
   );
