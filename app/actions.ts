@@ -1,5 +1,6 @@
 "use server";
 
+import { fetchPage, parsePageParams } from "@/lib/paging";
 import { cookies } from "next/headers";
 import { hashPassword, verifyPassword } from "@/lib/password";
 import { redirect } from "next/navigation";
@@ -1389,6 +1390,70 @@ export async function listActivities(opts?: {
   return (data ?? []).map((row) =>
     normalizeActivity(row as Record<string, unknown>)
   );
+}
+
+// 활동일지 목록 한 페이지 — 2026-12 페이지 넘김(?kind·?month·?page·?size).
+//   정렬·본인 범위는 listActivities 와 같고(직원은 본인 것만), 그 페이지만 읽습니다.
+//   월 선택 칸에 쓸 '활동이 있는 달' 목록은 시작일 한 칸만 따로 읽습니다.
+export async function listActivityPage(
+  opts: { month?: string; kind?: string; page?: string; size?: string },
+): Promise<{
+  rows: Activity[];
+  total: number;
+  page: number;
+  size: number;
+  months: string[];
+}> {
+  const session = await getSession();
+  const pp = parsePageParams({ page: opts.page, size: opts.size });
+  if (!session) return { rows: [], total: 0, page: 1, size: pp.size, months: [] };
+  const kind = (ACTIVITY_KINDS as readonly string[]).includes(opts.kind ?? "") ? (opts.kind as string) : "";
+  const month = opts.month && /^\d{4}-\d{2}$/.test(opts.month) ? opts.month : "";
+
+  const mine = <T,>(q: T): T =>
+    session.kind === "employee"
+      ? ((q as unknown as { eq: (c: string, v: string) => unknown }).eq("author", session.name) as T)
+      : q;
+
+  const [res, monthRows] = await Promise.all([
+    fetchPage<Record<string, unknown>>(pp, (from, to) => {
+      let q = mine(
+        supabaseAdmin
+          .from("activities")
+          .select("*", { count: "exact" })
+          .order("start_date", { ascending: false, nullsFirst: false })
+          .order("created_at", { ascending: false })
+          .order("id", { ascending: false }),
+      );
+      if (kind) q = q.eq("activity_type", kind);
+      if (month) {
+        const [y, m] = month.split("-").map(Number);
+        const end = new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 10);
+        q = q.gte("start_date", `${month}-01`).lt("start_date", end);
+      }
+      return q.range(from, to) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        count: number | null;
+        error: { message: string; code?: string } | null;
+      }>;
+    }),
+    mine(supabaseAdmin.from("activities").select("start_date").not("start_date", "is", null)),
+  ]);
+  if (monthRows.error) throw new Error(monthRows.error.message);
+  const months = [
+    ...new Set(
+      ((monthRows.data ?? []) as { start_date: string | null }[])
+        .map((r) => (r.start_date ?? "").slice(0, 7))
+        .filter((v) => /^\d{4}-\d{2}$/.test(v)),
+    ),
+  ].sort().reverse();
+  return {
+    rows: res.rows.map((row) => normalizeActivity(row)),
+    total: res.total,
+    page: res.page,
+    size: res.size,
+    months,
+  };
 }
 
 export async function getActivity(id: string): Promise<Activity | null> {

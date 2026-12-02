@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import Pager, { useListFilter } from "@/app/components/Pager";
 import {
   ACTIVITY_BADGE_CLASS,
   ACTIVITY_ICON,
@@ -33,28 +33,27 @@ function locationOf(a: Activity): string {
 const inputCls =
   "block w-full rounded-lg border border-line bg-card px-3 py-1.5 text-sm text-ink-body shadow-sm focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy";
 
-export default function ActivityList({ activities }: { activities: Activity[] }) {
-  const [kindFilter, setKindFilter] = useState<ActivityKind | "">("");
-  const [monthFilter, setMonthFilter] = useState("");
-
-  const months = useMemo(() => {
-    const set = new Set<string>();
-    for (const a of activities) {
-      if (a.start_date) set.add(a.start_date.slice(0, 7));
-    }
-    return [...set].sort().reverse();
-  }, [activities]);
-
-  const filtered = useMemo(() => {
-    return activities.filter((a) => {
-      if (kindFilter && a.kind !== kindFilter) return false;
-      if (monthFilter) {
-        const m = a.start_date?.slice(0, 7);
-        if (m !== monthFilter) return false;
-      }
-      return true;
-    });
-  }, [activities, kindFilter, monthFilter]);
+// 2026-12 페이지 넘김 — 서버가 유형·월 조건의 그 페이지만 보냅니다(activities). 유형·월을 바꾸면
+//   주소(?kind ?month)를 바꾸고 1페이지로. 아래 Pager 로 넘김.
+export default function ActivityList({
+  activities,
+  total,
+  page,
+  size,
+  months,
+  kindFilter,
+  monthFilter,
+}: {
+  activities: Activity[];
+  total: number;
+  page: number;
+  size: number;
+  months: string[];
+  kindFilter: string;
+  monthFilter: string;
+}) {
+  const list = useListFilter();
+  const filtered = activities;
 
   return (
     <>
@@ -62,10 +61,8 @@ export default function ActivityList({ activities }: { activities: Activity[] })
         <div>
           <label className="text-xs font-medium text-ink-muted">유형</label>
           <select
-            value={kindFilter}
-            onChange={(e) =>
-              setKindFilter(e.target.value as ActivityKind | "")
-            }
+            value={kindFilter as ActivityKind | ""}
+            onChange={(e) => list.set({ kind: e.target.value || null }, "push")}
             className={`mt-1 ${inputCls}`}
           >
             <option value="">전체 유형</option>
@@ -80,7 +77,7 @@ export default function ActivityList({ activities }: { activities: Activity[] })
           <label className="text-xs font-medium text-ink-muted">월</label>
           <select
             value={monthFilter}
-            onChange={(e) => setMonthFilter(e.target.value)}
+            onChange={(e) => list.set({ month: e.target.value || null }, "push")}
             className={`mt-1 ${inputCls}`}
           >
             <option value="">전체 월</option>
@@ -94,7 +91,7 @@ export default function ActivityList({ activities }: { activities: Activity[] })
       </section>
 
       <p className="text-xs text-ink-muted">
-        총 <strong className="text-ink">{filtered.length}</strong>건
+        총 <strong className="text-ink">{total.toLocaleString("ko-KR")}</strong>건
       </p>
 
       {filtered.length === 0 ? (
@@ -153,6 +150,7 @@ export default function ActivityList({ activities }: { activities: Activity[] })
           ))}
         </ul>
       )}
+      <Pager total={total} page={page} size={size} ariaLabel="활동일지 페이지" />
     </>
   );
 }

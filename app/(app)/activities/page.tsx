@@ -4,7 +4,7 @@ import ActivityList from "@/app/components/ActivityList";
 import {
   enforcePasswordChange,
   getSession,
-  listActivities,
+  listActivityPage,
 } from "@/app/actions";
 import { cardCls } from "@/lib/ui";
 
@@ -12,13 +12,19 @@ export const dynamic = "force-dynamic";
 
 // 활동일지 목록 — 기존 메인(/)에 있던 활동 목록을 분리한 페이지.
 //   * 첫 화면은 대시보드로 바뀌었고, 활동 목록은 헤더 네비("활동일지")로 접근합니다.
-export default async function ActivitiesPage() {
+//   2026-12 — 유형·월·페이지가 주소(?kind ?month ?page ?size)에 남고 서버가 그 페이지만 읽습니다.
+export default async function ActivitiesPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ kind?: string; month?: string; page?: string; size?: string }>;
+}) {
   // 임시 비밀번호 사용자는 비번 변경 페이지로 강제 이동
   await enforcePasswordChange();
   const session = await getSession();
   if (!session) redirect("/");
 
-  const activities = await listActivities();
+  const sp = await searchParams;
+  const list = await listActivityPage(sp);
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-5 sm:py-6">
@@ -39,7 +45,15 @@ export default async function ActivitiesPage() {
         활동 작성
       </Link>
 
-      <ActivityList activities={activities} />
+      <ActivityList
+        activities={list.rows}
+        total={list.total}
+        page={list.page}
+        size={list.size}
+        months={list.months}
+        kindFilter={sp.kind ?? ""}
+        monthFilter={sp.month ?? ""}
+      />
     </div>
   );
 }
