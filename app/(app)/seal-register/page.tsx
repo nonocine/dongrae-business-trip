@@ -14,6 +14,8 @@ import { SEAL_DOC_TYPES, SEAL_RECORD_ONLY_TYPES, certDateLabel, normalizeAnyDocT
 import { kstTodayYmd } from "@/lib/trainings";
 import { btnPrimary, btnSecondary, inputCls, labelCls, linkCls, tableHeadCls, tableRowCls } from "@/lib/ui";
 import { SealRequestList, tap } from "@/app/(app)/seal-register/parts";
+import Pager from "@/app/components/Pager";
+import { parsePageParams } from "@/lib/paging";
 
 export const dynamic = "force-dynamic";
 
@@ -24,7 +26,7 @@ type Tab = "mine" | "pending" | "ledger";
 export default async function SealRegisterPage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string; year?: string; type?: string }>;
+  searchParams: Promise<{ tab?: string; year?: string; type?: string; page?: string; size?: string }>;
 }) {
   await enforcePasswordChange();
   const a = await resolveSealRegisterAccess();
@@ -34,15 +36,22 @@ export default async function SealRegisterPage({
   const tab: Tab = a.isApprover && (sp.tab === "pending" || sp.tab === "ledger") ? sp.tab : "mine";
   const year = Number.isInteger(Number(sp.year)) && Number(sp.year) >= 2000 ? Number(sp.year) : thisYear;
   const docType = normalizeAnyDocType(sp.type);
+  // 2026-12 페이지 넘김 — 결재함·전체 대장은 그 페이지만(?page·?size). 탭·연도·종류를 바꾸면 1페이지.
+  const pp = parsePageParams(sp);
 
   const [mine, pending] = await Promise.all([
     tab === "mine" ? listMySealRequests(a) : Promise.resolve([]),
-    a.isApprover ? listPendingSealRequests(a) : Promise.resolve([]),
+    // 결재함 배지는 건수만 필요 — 다른 탭에서는 1건만 읽어 전체 건수를 씁니다.
+    a.isApprover
+      ? listPendingSealRequests(a, tab === "pending" ? pp : { page: 1, size: 10 })
+      : Promise.resolve(null),
   ]);
-  const [ledger, years, counter] =
+  const [ledgerPage, years, counter] =
     tab === "ledger"
-      ? await Promise.all([listSealLedger(a, { year, docType }), listSealYears(thisYear), getSealCounter(year)])
-      : [[], [], null];
+      ? await Promise.all([listSealLedger(a, { year, docType }, pp), listSealYears(thisYear), getSealCounter(year)])
+      : [null, [], null];
+  const ledger = ledgerPage?.rows ?? [];
+  const pendingTotal = pending?.total ?? 0;
 
   return (
     <div className="mx-auto w-full max-w-5xl px-4 py-6">
@@ -74,19 +83,26 @@ export default async function SealRegisterPage({
           className="mb-4"
           items={[
             { key: "mine", label: "내 신청", href: "/seal-register" },
-            { key: "pending", label: "결재함", href: "/seal-register?tab=pending", badge: pending.length },
+            { key: "pending", label: "결재함", href: "/seal-register?tab=pending", badge: pendingTotal },
             { key: "ledger", label: "전체 대장", href: "/seal-register?tab=ledger" },
           ]}
         />
       )}
 
       {tab === "mine" && <SealRequestList items={mine} empty="아직 신청이 없습니다. [+ 새 신청]으로 시작하세요." />}
-      {tab === "pending" && <SealRequestList items={pending} showRequester empty="결재할 신청이 없습니다." />}
+      {tab === "pending" && (
+        <>
+          <SealRequestList items={pending?.rows ?? []} showRequester empty="결재할 신청이 없습니다." />
+          {pending && <Pager total={pending.total} page={pending.page} size={pending.size} ariaLabel="결재함 페이지" />}
+        </>
+      )}
 
       {tab === "ledger" && (
         <section className="space-y-3">
           <form method="get" className="flex flex-wrap items-end gap-2">
             <input type="hidden" name="tab" value="ledger" />
+            {/* 한 페이지 개수는 그대로, 페이지는 1로(page 를 보내지 않음). */}
+            {sp.size && <input type="hidden" name="size" value={sp.size} />}
             <label className="min-w-0">
               <span className={labelCls}>연도</span>
               <select name="year" defaultValue={String(year)} className={`${inputCls} h-11 text-base sm:h-auto sm:text-sm`}>
@@ -114,7 +130,7 @@ export default async function SealRegisterPage({
           </form>
 
           <p className="break-keep text-xs text-ink-muted">
-            {year}년 발급 {ledger.length}건{docType ? `(${sealDocTypeLabel(docType)})` : ""} · 취소 {ledger.filter((l) => l.canceledAt).length}건(결번)
+            {year}년 발급 {ledgerPage?.total ?? 0}건{docType ? `(${sealDocTypeLabel(docType)})` : ""} · 취소 {ledgerPage?.canceled ?? 0}건(결번)
             {counter?.startSeq ? ` · 시작 번호 ${counter.startSeq}(그 앞은 종이 발급분)` : ""}
           </p>
 
@@ -190,6 +206,9 @@ export default async function SealRegisterPage({
                   </tbody>
                 </table>
               </div>
+              {ledgerPage && (
+                <Pager total={ledgerPage.total} page={ledgerPage.page} size={ledgerPage.size} ariaLabel="전체 대장 페이지" />
+              )}
             </>
           )}
         </section>

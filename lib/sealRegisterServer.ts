@@ -8,6 +8,7 @@
 //   * 서버 전용 모듈("use server" 아님).
 // =====================================================================
 
+import { fetchPage, type PageResult, type PageSize } from "@/lib/paging";
 import { getSession } from "@/app/actions";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import {
@@ -130,15 +131,29 @@ export async function listMySealRequests(a: SealAccess): Promise<SealRequestSumm
 }
 
 // 결재함 — 관장·부장. 본인 신청은 결재할 수 없어 뺍니다.
-export async function listPendingSealRequests(a: SealAccess): Promise<SealRequestSummary[]> {
-  if (!a.isApprover) return [];
-  const { data, error } = await supabaseAdmin
-    .from("seal_requests")
-    .select(REQ_COLS)
-    .eq("status", "pending")
-    .order("updated_at", { ascending: true });
-  if (error) throw new Error(error.message);
-  return summarize(((data ?? []) as Raw[]).filter((r) => str(r.requester_driver_id) !== a.driverId));
+//   2026-12 페이지 넘김 — 본인 신청 빼기를 DB 조건으로 옮기고 그 페이지만 읽습니다(오래된 순 그대로).
+export async function listPendingSealRequests(
+  a: SealAccess,
+  pageParams: { page: number; size: PageSize },
+): Promise<PageResult<SealRequestSummary>> {
+  if (!a.isApprover) return { rows: [], total: 0, page: 1, size: pageParams.size, lastPage: 1 };
+  const r = await fetchPage<Raw>(pageParams, (from, to) => {
+    let q = supabaseAdmin
+      .from("seal_requests")
+      .select(REQ_COLS, { count: "exact" })
+      .eq("status", "pending");
+    // 신청자 칸이 빈(옛) 신청도 결재함에 보이게 — 예전 화면 필터와 같은 결과.
+    if (a.driverId) q = q.or(`requester_driver_id.is.null,requester_driver_id.neq.${a.driverId}`);
+    return q
+      .order("updated_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to) as unknown as PromiseLike<{
+      data: Raw[] | null;
+      count: number | null;
+      error: { message: string; code?: string } | null;
+    }>;
+  });
+  return { ...r, rows: await summarize(r.rows) };
 }
 
 export async function countPendingSealRequests(a: SealAccess | null): Promise<number> {
@@ -149,23 +164,39 @@ export async function countPendingSealRequests(a: SealAccess | null): Promise<nu
 }
 
 // 전체 대장 — 관장·부장. 발급된 줄만, 발급번호순(취소 = 결번 표시).
+//   2026-12 페이지 넘김 — 그 페이지만 읽고, 위 요약의 발급·취소 건수는 따로 셉니다.
 export async function listSealLedger(
   a: SealAccess,
   filter: { year: number; docType: string | null },
-): Promise<SealLedgerRow[]> {
-  if (!a.isApprover) return [];
-  let q = supabaseAdmin
-    .from("seal_recipients")
-    .select(
-      "id, request_id, recipient_name, issue_year, issue_seq, issued_at, snapshot, canceled_at, canceled_by_name, cancel_reason, seal_requests!inner(doc_type, title, cert_date, requester_name)",
-    )
-    .eq("issue_year", filter.year)
-    .not("issue_seq", "is", null)
-    .order("issue_seq", { ascending: true });
-  if (filter.docType) q = q.eq("seal_requests.doc_type", filter.docType);
-  const { data, error } = await q;
-  if (error) throw new Error(error.message);
-  return ((data ?? []) as Raw[]).map((r) => {
+  pageParams: { page: number; size: PageSize },
+): Promise<PageResult<SealLedgerRow> & { canceled: number }> {
+  if (!a.isApprover) return { rows: [], total: 0, page: 1, size: pageParams.size, lastPage: 1, canceled: 0 };
+  const base = (cols: string, opts: { count: "exact"; head?: boolean }) => {
+    let q = supabaseAdmin
+      .from("seal_recipients")
+      .select(cols, opts)
+      .eq("issue_year", filter.year)
+      .not("issue_seq", "is", null);
+    if (filter.docType) q = q.eq("seal_requests.doc_type", filter.docType);
+    return q;
+  };
+  const [r, canceledRes] = await Promise.all([
+    fetchPage<Raw>(pageParams, (from, to) =>
+      base(
+        "id, request_id, recipient_name, issue_year, issue_seq, issued_at, snapshot, canceled_at, canceled_by_name, cancel_reason, seal_requests!inner(doc_type, title, cert_date, requester_name)",
+        { count: "exact" },
+      )
+        .order("issue_seq", { ascending: true })
+        .range(from, to) as unknown as PromiseLike<{
+        data: Raw[] | null;
+        count: number | null;
+        error: { message: string; code?: string } | null;
+      }>,
+    ),
+    base("id, seal_requests!inner(doc_type)", { count: "exact", head: true }).not("canceled_at", "is", null),
+  ]);
+  if (canceledRes.error) throw new Error(canceledRes.error.message);
+  const rows = r.rows.map((r) => {
     const req = (Array.isArray(r.seal_requests) ? r.seal_requests[0] : r.seal_requests) as Raw | null;
     const snap = (r.snapshot ?? {}) as Raw;
     const year = Number(r.issue_year);
@@ -188,6 +219,7 @@ export async function listSealLedger(
       canceledBy: strOrNull(r.canceled_by_name),
     };
   });
+  return { ...r, rows, canceled: canceledRes.count ?? 0 };
 }
 
 // 대장 연도 고르기 — 번호 줄이 있는 해 + 올해
