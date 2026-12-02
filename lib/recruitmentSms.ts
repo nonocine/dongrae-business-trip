@@ -159,14 +159,16 @@ export function kstMonthDayHour(iso: string): string {
 }
 
 // 지원서 처음 제출 때 자동 접수 안내(2026-12 문구).
+//   문자는 본인 휴대폰으로만 가므로 접수번호 전체(recruitment_applicants.applicant_number)를 넣습니다.
+//   (접수 확인 메일은 전달·노출 가능성이 있어 끝 4자리만 — apply/actions.ts)
 export function receiptSmsText(input: {
   name: string;
-  last4: string;
+  applicantNumber: string;
   applicationEnd: string;
   myUrl: string; // 내 지원서 주소
 }): string {
   return (
-    `${smsHead("접수")}${input.name.trim() || "지원자"}님 지원서가 접수되었습니다(접수번호 끝 ${input.last4}). ` +
+    `${smsHead("접수")}${input.name.trim() || "지원자"}님 지원서가 접수되었습니다. 접수번호 ${input.applicantNumber.trim()}. ` +
     `${kstMonthDayHour(input.applicationEnd)}까지 수정할 수 있어요: ${input.myUrl}`
   );
 }

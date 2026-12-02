@@ -52,9 +52,9 @@ assert("skip" in bulkSmsText("final_result", { name: "a", status: "screening_pas
 assert(kstShortDateTime("2026-12-16T06:00:00.000Z") === "12/16 15:00", "마감 KST 표기");
 assert(kstMonthDayHour("2026-12-16T06:00:00.000Z") === "12월 16일 15시", "마감 '월 일 시' 표기");
 assert(kstMonthDayHour("2026-12-16T06:30:00.000Z") === "12월 16일 15시 30분", "분이 있으면 분까지");
-const rc = receiptSmsText({ name: "홍길동", last4: "1234", applicationEnd: "2026-12-16T06:00:00.000Z", myUrl: "https://x/recruitment/t/my" });
+const rc = receiptSmsText({ name: "홍길동", applicantNumber: "20261234", applicationEnd: "2026-12-16T06:00:00.000Z", myUrl: "https://x/recruitment/t/my" });
 assert(
-  rc === "[동래구청소년센터] 채용 접수 안내 — 홍길동님 지원서가 접수되었습니다(접수번호 끝 1234). 12월 16일 15시까지 수정할 수 있어요: https://x/recruitment/t/my",
+  rc === "[동래구청소년센터] 채용 접수 안내 — 홍길동님 지원서가 접수되었습니다. 접수번호 20261234. 12월 16일 15시까지 수정할 수 있어요: https://x/recruitment/t/my",
   "접수 안내 문구"
 );
 assert(judgeLoginSmsText({ name: "김위원", title: "t", url: "https://x/recruitment/t/judge-login" }).includes("judge-login"), "위원 로그인 문구");

@@ -872,7 +872,7 @@ export async function submitApplication(
           to: phone,
           text: receiptSmsText({
             name,
-            last4: applicantNumberLast4(person.applicant_number),
+            applicantNumber: person.applicant_number,
             applicationEnd: posting.application_end,
             myUrl: recruitmentMyUrl(slug),
           }),
