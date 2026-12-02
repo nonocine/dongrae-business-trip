@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import {
   badgeNavy,
@@ -304,6 +305,9 @@ function ReportersTab({
           a.name.localeCompare(b.name, "ko"),
       );
   }, [reporters, search, yearCounts]);
+  // 기자 목록 페이지 넘김(2026-12) — 정렬에 기사 수 집계를 써서 화면에서 ?page 로 나눔. 검색을 바꾸면 1페이지.
+  const pg = useUrlPageSlice(rows);
+  useResetPageOn(search);
 
   const selected = reporters.find((r) => r.id === selectedId) ?? null;
   const pendingCount = reporters.filter((r) => r.pending_email).length;
@@ -389,7 +393,7 @@ function ReportersTab({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {pg.rows.map((r) => (
                   <tr
                     key={r.id}
                     tabIndex={0}
@@ -418,6 +422,7 @@ function ReportersTab({
             </table>
           </div>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="기자 목록 페이지" />
       </section>
 
       {selected && (
