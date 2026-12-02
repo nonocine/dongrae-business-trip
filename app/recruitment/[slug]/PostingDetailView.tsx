@@ -4,6 +4,7 @@ import { splitRecruitmentFields } from "@/lib/ui";
 import {
   kstDateTimeDow,
   kstDeadlineLong,
+  parseDetailText,
 } from "@/lib/recruitmentPublicFormat";
 import { recruitmentPostingUrl } from "@/lib/siteUrl";
 import {
@@ -79,7 +80,7 @@ export default function PostingDetailView({
   const sections: { key: string; title: string; body: string | null; open?: boolean; tone?: SectionTone }[] = [
     { key: "qual", title: "자격요건", body: posting.qualifications, open: true },
     { key: "ideal", title: "🙌 이런 분은 환영해요", body: posting.ideal_profile, open: true, tone: "welcome" as const },
-    { key: "skip", title: "🙏 이런 분은 지원하지 말아 주세요", body: posting.please_skip, open: true, tone: "skip" as const },
+    { key: "skip", title: "🙏 이런 분은 지원하지 말아 주세요 (플리즈)", body: posting.please_skip, open: true, tone: "skip" as const },
     { key: "disq", title: "🙅 지원 불가", body: posting.disqualifications, open: true, tone: "danger" as const },
     { key: "pref", title: "우대사항", body: posting.preferred },
     { key: "salary", title: "임금", body: posting.salary_info },
@@ -218,16 +219,16 @@ export default function PostingDetailView({
                       TONE[s.tone ?? "plain"].title
                     }`}
                   >
-                    <span>{s.title}</span>
+                    <span className="break-keep [text-wrap:pretty]">{s.title}</span>
                     <Icon name="chevronDown" size={20} className="shrink-0 text-[#8B95A1] transition group-open:rotate-180" />
                   </summary>
                   <div className="px-5 pb-5">
                     {s.tone === "danger" && (
-                      <p className="mb-2 text-sm text-[#D22030]">
+                      <p className="mb-2 break-keep text-sm text-[#D22030] [text-wrap:pretty]">
                         아래에 해당하면 지원할 수 없어요. 확인되면 합격·임용이 취소될 수 있어요.
                       </p>
                     )}
-                    <p className="whitespace-pre-wrap break-keep text-[15px] leading-[1.6] text-[#333D4B]">{s.body}</p>
+                    <DetailBody text={s.body} />
                   </div>
                 </details>
               ))}
@@ -305,6 +306,54 @@ export function InProgressCard({ href, editing, savedAgo }: { href: string; edit
       >
         이어서 쓰기
       </Link>
+    </div>
+  );
+}
+
+// 상세 카드 본문 — 줄마다 한 항목(작은 점 + 내어쓰기), 짧은 소제목은 굵게, 긴 안내 문장은 문단, 빈 줄은 간격.
+//   한글은 어절 단위 줄바꿈(keep-all) + text-wrap: pretty(지원하는 브라우저만) — 끝 한 단어만 넘어가는 일 줄이기.
+function DetailBody({ text }: { text: string | null }) {
+  const blocks = parseDetailText(text);
+  const groups: ({ kind: "list"; items: { text: string; sub: boolean }[] } | Exclude<ReturnType<typeof parseDetailText>[number], { kind: "item" }>)[] = [];
+  for (const b of blocks) {
+    if (b.kind === "item") {
+      const last = groups[groups.length - 1];
+      if (last && last.kind === "list") last.items.push({ text: b.text, sub: b.sub });
+      else groups.push({ kind: "list", items: [{ text: b.text, sub: b.sub }] });
+    } else groups.push(b);
+  }
+  const wrap = "break-keep [text-wrap:pretty]";
+  return (
+    <div className="text-[15px] leading-[1.6] text-[#333D4B]">
+      {groups.map((g, i) => {
+        const gapBefore = i > 0 && groups[i - 1].kind === "gap";
+        const top = i === 0 ? "" : gapBefore ? "mt-3" : "mt-1.5";
+        if (g.kind === "gap") return null;
+        if (g.kind === "heading")
+          return (
+            <p key={i} className={`${top} font-bold text-[#191F28] ${wrap}`}>
+              {g.text}
+            </p>
+          );
+        if (g.kind === "para")
+          return (
+            <p key={i} className={`${top} ${wrap}`}>
+              {g.text}
+            </p>
+          );
+        return (
+          <ul key={i} className={`${top} flex flex-col gap-1`}>
+            {g.items.map((it, k) => (
+              <li key={k} className={`flex gap-2 ${it.sub ? "pl-4" : ""}`}>
+                <span aria-hidden="true" className="w-2 shrink-0 select-none text-[#8B95A1]">
+                  •
+                </span>
+                <span className={`min-w-0 flex-1 ${wrap}`}>{it.text}</span>
+              </li>
+            ))}
+          </ul>
+        );
+      })}
     </div>
   );
 }

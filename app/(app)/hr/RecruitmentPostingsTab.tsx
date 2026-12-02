@@ -739,7 +739,7 @@ function PostingForm({
 
         <div className="sm:col-span-2">
           <label className={labelCls}>
-            🙏 이런 분은 지원하지 말아 주세요{" "}
+            🙏 이런 분은 지원하지 말아 주세요 (플리즈){" "}
             <span className="font-normal text-ink-hint">— 선택</span>
           </label>
           <AutoGrowTextarea

@@ -68,3 +68,52 @@ export function agoLabel(iso: string | null | undefined, now: number): string {
   if (h < 24) return `${h}시간 전`;
   return `${Math.floor(h / 24)}일 전`;
 }
+
+// =====================================================================
+// 공고 상세 여러 줄 글 → 표시 블록(2026-12).
+//   · 줄마다 한 항목(item) — 앞의 머리 기호(-, *, •, ·, ㆍ, 1. 2), ①…, 가.)는 떼고 점으로 통일.
+//   · 기호 뒤가 짧은 소제목(콜론·닫는 괄호로 끝나거나 다음 줄이 들여쓰기됨)은 heading(점 없이 굵게).
+//   · 기호 없는 긴 안내 문장은 para(점 없는 일반 문단). 기호 없는 짧은 줄은 item.
+//   · 빈 줄은 gap(문단 간격, 연달아 와도 하나). 들여쓴 줄은 sub(한 단계 안쪽 항목).
+// =====================================================================
+export type DetailBlock =
+  | { kind: "item"; text: string; sub: boolean }
+  | { kind: "heading"; text: string }
+  | { kind: "para"; text: string }
+  | { kind: "gap" };
+
+const MARKER_RE = /^([-*•·ㆍ∙▪◦‣]|\d{1,2}[.)]|[①-⑳]|[가-하][.)])\s*/;
+const HEADING_MAX = 30;
+const PARA_MIN = 25;
+
+export function parseDetailText(text: string | null | undefined): DetailBlock[] {
+  const lines = (text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const out: DetailBlock[] = [];
+  lines.forEach((raw, i) => {
+    const line = raw.replace(/\s+$/, "");
+    if (!line.trim()) {
+      if (out.length && out[out.length - 1].kind !== "gap") out.push({ kind: "gap" });
+      return;
+    }
+    const indented = /^[ \t　]/.test(line);
+    const body = line.trim();
+    const m = body.match(MARKER_RE);
+    const rest = (m ? body.slice(m[0].length) : body).trim();
+    if (!rest) return;
+    const next = lines.slice(i + 1).find((l) => l.trim());
+    const nextIndented = !!next && /^[ \t　]/.test(next);
+    const looksHeading =
+      rest.length <= HEADING_MAX && (/[:：]$/.test(rest) || /[)）]$/.test(rest) || (nextIndented && !indented));
+    if (looksHeading && (m || /[:：]$/.test(rest))) {
+      out.push({ kind: "heading", text: rest });
+      return;
+    }
+    if (!m && !indented && rest.length >= PARA_MIN && /[.!?。]$|[요다]$/.test(rest)) {
+      out.push({ kind: "para", text: rest });
+      return;
+    }
+    out.push({ kind: "item", text: rest, sub: indented });
+  });
+  while (out.length && out[out.length - 1].kind === "gap") out.pop();
+  return out;
+}

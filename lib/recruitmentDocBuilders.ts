@@ -1225,7 +1225,7 @@ export type AnnouncementPosting = {
   qualifications: string | null; // 필수
   disqualifications?: string | null; // 지원 불가(결격사유) — 비어 있으면 줄 생략
   ideal_profile?: string | null; // 이런 분은 환영해요 — 비어 있으면 줄 생략
-  please_skip?: string | null; // 이런 분은 지원하지 말아 주세요 — 비어 있으면 줄 생략
+  please_skip?: string | null; // 이런 분은 지원하지 말아 주세요 (플리즈) — 비어 있으면 줄 생략
   preferred: string | null; // 우대
   salary_grade: string | null; // 기준급수(없으면 빈칸)
   work_contract_period: string | null;
@@ -1520,7 +1520,7 @@ export async function buildAnnouncementDoc(
     // 자격요건 다음 세 줄 — 적었을 때만, 공고 화면과 같은 순서(글자만, 이모지 없음).
     ...extraQualRows([
       ["이런 분은 환영해요", p.ideal_profile],
-      ["이런 분은 지원하지 말아 주세요", p.please_skip],
+      ["이런 분은 지원하지 말아 주세요 (플리즈)", p.please_skip],
       ["지원 불가", p.disqualifications],
     ]),
   ]);
