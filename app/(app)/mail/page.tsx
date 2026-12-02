@@ -15,6 +15,8 @@ export default async function MailPage({
     q?: string;
     unread?: string;
     category?: string;
+    page?: string;
+    size?: string;
   }>;
 }) {
   await enforcePasswordChange();
@@ -28,6 +30,8 @@ export default async function MailPage({
     q: query.q,
     unreadOnly,
     category: query.category,
+    page: query.page,
+    size: query.size,
   });
 
   return (

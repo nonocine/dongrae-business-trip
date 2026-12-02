@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Pager from "@/app/components/Pager";
 import {
   badgeNeutral,
   badgeWarning,
@@ -82,7 +83,6 @@ function formatReceived(iso: string | null): string {
 }
 
 // 페이지당 건수 — 비품관리(app/hr/facility/assets)와 같은 20건/페이지 방식입니다.
-const PAGE_SIZE = 20;
 
 const attachChipCls =
   "flex max-w-full items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-left text-xs text-ink-body hover:bg-surface";
@@ -201,21 +201,17 @@ export default function MailInbox({
     null | "trash" | "purge"
   >(null);
 
-  // --- 페이지네이션(20건/페이지) — 비품관리와 같은 방식 ---
-  //   목록은 서버(getMailList)에서 이미 필터·검색·안읽음이 적용된 채 내려옵니다.
-  //   그 결과를 20건씩 잘라 보여주므로 페이지 계산은 항상 "필터된 전체 건수" 기준입니다.
-  const [page, setPage] = useState(1);
-  // 필터·검색·안읽음이 바뀌면(=URL 이 바뀌면) 1페이지로 되돌립니다.
-  //   props 가 바뀌는 렌더에서 곧바로 보정합니다 — effect 로 맞추면 한 프레임 동안
-  //   옛 페이지가 보이고 렌더가 한 번 더 돕니다.
+  // --- 페이지 넘김(2026-12) — 서버가 그 페이지만 보냅니다(?page·?size, 기본 20개씩, lib/paging).
+  //   아래 Pager 링크로 넘기고, 필터·검색·안읽음을 바꾸면 주소에서 page 를 지워 1페이지로.
+  //   필터나 페이지가 바뀌면(=다른 목록) 선택·펼친 첨부를 비웁니다 — 안 보이는 메일이
+  //   선택된 채 남아 일괄 처리되지 않게.
   const filterKey = `${filters.status}|${filters.assignee}|${filters.q}|${
     filters.unreadOnly ? 1 : 0
-  }|${filters.category}`;
+  }|${filters.category}|${view.page}|${view.size}`;
   const [seenFilterKey, setSeenFilterKey] = useState(filterKey);
   if (filterKey !== seenFilterKey) {
     setSeenFilterKey(filterKey);
-    setPage(1);
-    // 펼쳐 둔 첨부도 접습니다 — 목록이 통째로 바뀌므로 남겨 둘 이유가 없습니다.
+    setSelected(new Set());
     setAttachFor(null);
   }
   const open = detail !== null;
@@ -223,14 +219,11 @@ export default function MailInbox({
   // 보낸메일함은 mail_replies 를 봅니다 — 받은 메일 목록과 행 모양이 다릅니다.
   const sentView = filters.status === MAIL_SENT_FILTER;
 
-  // 페이지 계산은 지금 보고 있는 폴더의 길이 기준입니다.
-  const rowCount = sentView ? view.sent.length : view.items.length;
-  const totalPages = Math.max(1, Math.ceil(rowCount / PAGE_SIZE));
-  const safePage = Math.min(page, totalPages);
-  const pageOffset = (safePage - 1) * PAGE_SIZE;
   // 이 페이지에 보이는 메일 — 선택·일괄 처리는 모두 이 목록을 기준으로 합니다.
-  const pageItems = view.items.slice(pageOffset, pageOffset + PAGE_SIZE);
-  const pageSent = view.sent.slice(pageOffset, pageOffset + PAGE_SIZE);
+  //   pageOffset: 이 페이지 첫 줄의 전체 순번(상세의 "n / 전체" 표시용).
+  const pageOffset = (view.page - 1) * view.size;
+  const pageItems = view.items;
+  const pageSent = view.sent;
 
   // 재첨부 합계 — 화면 안내용입니다. 실제 차단은 서버에서도 다시 합니다
   //   (actions.ts collectOutgoingAttachments).
@@ -270,13 +263,6 @@ export default function MailInbox({
         ? new Set()
         : new Set(pageItems.map((i) => i.id)),
     );
-  }
-
-  // 페이지 이동 — 선택은 비웁니다(안 보이는 건이 선택된 채 남지 않게).
-  function goPage(p: number) {
-    setPage(p);
-    setSelected(new Set());
-    setAttachFor(null); // 페이지를 넘기면 펼쳐 둔 첨부도 접습니다.
   }
 
   // 일괄 액션 공통 — 성공하면 선택을 비우고 목록을 새로고침합니다.
@@ -360,6 +346,9 @@ export default function MailInbox({
     if (merged.q) params.set("q", merged.q);
     if (merged.unreadOnly) params.set("unread", "1");
     if (merged.category) params.set("category", merged.category);
+    // 한 페이지 개수(?size)는 그대로, 페이지는 1로(page 를 넣지 않음).
+    const size = new URLSearchParams(window.location.search).get("size");
+    if (size) params.set("size", size);
     const qs = params.toString();
     router.push(qs ? `/mail?${qs}` : "/mail");
   }
@@ -367,8 +356,7 @@ export default function MailInbox({
   function openIndex(index: number) {
     const item = view.items[index];
     if (!item) return;
-    // 이전/다음으로 페이지 경계를 넘었으면 뒤의 목록도 그 페이지로 따라갑니다.
-    setPage(Math.floor(index / PAGE_SIZE) + 1);
+    // 이전/다음은 지금 페이지 안에서만(다른 페이지는 아래 페이지 넘김으로).
     setMsg(null);
     setLoadingId(item.id);
     setReplyOpen(false);
@@ -804,10 +792,9 @@ export default function MailInbox({
       {sentView ? (
         <SentMailbox
           items={pageSent}
-          total={view.sent.length}
-          page={safePage}
-          totalPages={totalPages}
-          onPage={goPage}
+          total={view.total}
+          page={view.page}
+          size={view.size}
           onOpenOrigin={openMailById}
           busy={pending}
         />
@@ -819,9 +806,7 @@ export default function MailInbox({
             {trashView ? "휴지통" : "받은 메일"}
           </h2>
           <span className="text-xs text-ink-muted">
-            최근 {view.items.length}건
-            {view.items.length > PAGE_SIZE &&
-              ` · ${safePage}/${totalPages}페이지`}
+            {view.total.toLocaleString("ko-KR")}건
           </span>
         </div>
         {trashView && (
@@ -1129,8 +1114,7 @@ export default function MailInbox({
           )}
         </div>
 
-        {/* 20건 이하면 렌더되지 않습니다(1페이지). */}
-        <Pagination page={safePage} totalPages={totalPages} onChange={goPage} />
+        <Pager total={view.total} page={view.page} size={view.size} ariaLabel="받은 메일 페이지" />
       </section>
       )}
 
@@ -1264,7 +1248,7 @@ export default function MailInbox({
               </div>
               {activeIndex != null && (
                 <p className="mt-1 text-[11px] text-ink-hint">
-                  {activeIndex + 1} / {view.items.length}
+                  {pageOffset + activeIndex + 1} / {view.total}
                 </p>
               )}
             </div>
@@ -1810,16 +1794,14 @@ function SentMailbox({
   items,
   total,
   page,
-  totalPages,
-  onPage,
+  size,
   onOpenOrigin,
   busy,
 }: {
   items: MailSentItem[];
   total: number;
   page: number;
-  totalPages: number;
-  onPage: (p: number) => void;
+  size: number;
   onOpenOrigin: (mailId: string) => void;
   busy: boolean;
 }) {
@@ -1830,7 +1812,7 @@ function SentMailbox({
       <div className="flex items-center justify-between gap-3">
         <h2 className={sectionTitleCls("yellow")}>보낸메일함</h2>
         <span className="text-xs text-ink-muted">
-          {total}건{total > PAGE_SIZE && ` · ${page}/${totalPages}페이지`}
+          {total.toLocaleString("ko-KR")}건
         </span>
       </div>
       <p className="mt-2 text-xs text-ink-muted">
@@ -1928,81 +1910,7 @@ function SentMailbox({
         )}
       </div>
 
-      <Pagination page={page} totalPages={totalPages} onChange={onPage} />
+      <Pager total={total} page={page} size={size} ariaLabel="보낸메일함 페이지" />
     </section>
   );
-}
-
-function Pagination({
-  page,
-  totalPages,
-  onChange,
-}: {
-  page: number;
-  totalPages: number;
-  onChange: (p: number) => void;
-}) {
-  if (totalPages <= 1) return null;
-  const pages = pageList(page, totalPages);
-  return (
-    <div className="mt-4 flex flex-wrap items-center justify-center gap-1">
-      <PBtn disabled={page <= 1} onClick={() => onChange(page - 1)}>
-        ‹
-      </PBtn>
-      {pages.map((p, i) =>
-        p === "…" ? (
-          <span key={`e${i}`} className="px-1 text-xs text-ink-hint">
-            …
-          </span>
-        ) : (
-          <PBtn key={p} active={p === page} onClick={() => onChange(p)}>
-            {p}
-          </PBtn>
-        ),
-      )}
-      <PBtn disabled={page >= totalPages} onClick={() => onChange(page + 1)}>
-        ›
-      </PBtn>
-    </div>
-  );
-}
-
-function PBtn({
-  children,
-  active,
-  disabled,
-  onClick,
-}: {
-  children: React.ReactNode;
-  active?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className={`min-w-[30px] rounded-md border px-2 py-1 text-xs ${
-        active
-          ? "border-navy bg-navy text-white"
-          : "border-line text-ink-body hover:bg-surface"
-      } disabled:opacity-40`}
-    >
-      {children}
-    </button>
-  );
-}
-
-// 1 … 4 5 6 … 20 형태의 페이지 번호 목록(총 7페이지 이하면 전부 나열).
-function pageList(page: number, total: number): (number | "…")[] {
-  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
-  const out: (number | "…")[] = [1];
-  const start = Math.max(2, page - 1);
-  const end = Math.min(total - 1, page + 1);
-  if (start > 2) out.push("…");
-  for (let i = start; i <= end; i++) out.push(i);
-  if (end < total - 1) out.push("…");
-  out.push(total);
-  return out;
 }

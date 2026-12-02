@@ -53,8 +53,9 @@ import {
 } from "@/lib/mailReply";
 import { readAttachmentBytes } from "@/lib/mailAttachment";
 import { ETC_OR_FILTER, loadMailStats } from "@/lib/mailStats";
+import { fetchPage, parsePageParams, type PageResult, type PageSize } from "@/lib/paging";
 
-const LIST_LIMIT = 300;
+// 2026-12 — 최근 300건 제한을 없애고 서버 페이지 조회(?page·?size, 기본 20개씩 — lib/paging).
 
 function tableMissing(error: { code?: string; message?: string } | null) {
   return error?.code === "42P01" || error?.message?.includes("schema cache");
@@ -67,7 +68,7 @@ function toStatus(v: unknown): MailStatus {
 // 목록 조회 컬럼 — 상세는 select("*") 라 따로 두지 않습니다.
 //   ★ 0단계에서 attachments 를 추가했습니다. 목록 행의 📎 에서 상세를 열지 않고
 //     바로 파일명을 보고 내려받기 위해서입니다. 첨부 '본체' 가 아니라 메타
-//     (이름·크기·경로)만 담긴 jsonb 라 300행을 실어도 수십 KB 수준입니다.
+//     (이름·크기·경로)만 담긴 jsonb 라 한 페이지(최대 50행)를 실어도 몇 KB 수준입니다.
 const LIST_COLUMNS =
   "id,from_name,from_email,subject,received_at,has_attachments,attachments,assignee_name,status,ai_summary,ai_category,ai_suggested_assignee,ai_processed_at,opened_at,deleted_at";
 
@@ -150,23 +151,35 @@ function toSentItem(raw: Record<string, unknown>): MailSentItem {
 //   ★ 실패건(status != 'sent')도 함께 내려줍니다. 실패가 조용히 묻히면
 //     아무도 재시도하지 않습니다 — 지금까지 이력이 상세 모달 안에만 있어서
 //     실제로 그런 상태였습니다.
-async function loadSentList(q: string): Promise<MailSentItem[]> {
-  let query = supabaseAdmin
-    .from("mail_replies")
-    .select("*, mail_messages(subject, from_name, from_email)")
-    .order("sent_at", { ascending: false })
-    .limit(LIST_LIMIT);
+async function loadSentList(
+  q: string,
+  pageParams: { page: number; size: PageSize },
+): Promise<PageResult<MailSentItem>> {
   const safe = q.replace(/[,()]/g, " ").trim();
-  if (safe)
-    query = query.or(
-      `subject.ilike.%${safe}%,to_email.ilike.%${safe}%,sent_by.ilike.%${safe}%`,
-    );
-  const { data, error } = await query;
-  if (error) {
-    if (tableMissing(error)) return [];
-    throw new Error(error.message);
+  try {
+    const r = await fetchPage<Record<string, unknown>>(pageParams, (from, to) => {
+      let query = supabaseAdmin
+        .from("mail_replies")
+        .select("*, mail_messages(subject, from_name, from_email)", { count: "exact" })
+        .order("sent_at", { ascending: false })
+        .order("id", { ascending: false });
+      if (safe)
+        query = query.or(
+          `subject.ilike.%${safe}%,to_email.ilike.%${safe}%,sent_by.ilike.%${safe}%`,
+        );
+      return query.range(from, to) as unknown as PromiseLike<{
+        data: Record<string, unknown>[] | null;
+        count: number | null;
+        error: { message: string; code?: string } | null;
+      }>;
+    });
+    return { ...r, rows: r.rows.map(toSentItem) };
+  } catch (e) {
+    if (e instanceof Error && tableMissing({ message: e.message })) {
+      return { rows: [], total: 0, page: 1, size: pageParams.size, lastPage: 1 };
+    }
+    throw e;
   }
-  return ((data ?? []) as Record<string, unknown>[]).map(toSentItem);
 }
 
 export async function getMailList(filters?: {
@@ -175,15 +188,15 @@ export async function getMailList(filters?: {
   q?: string;
   unreadOnly?: boolean;
   category?: string;
+  page?: string | number;
+  size?: string | number;
 }): Promise<MailListView> {
   await requireMailAccess();
 
-  let query = supabaseAdmin
-    .from("mail_messages")
-    .select(LIST_COLUMNS)
-    .order("received_at", { ascending: false, nullsFirst: false })
-    .limit(LIST_LIMIT);
-
+  const pageParams = parsePageParams({
+    page: filters?.page ? String(filters.page) : undefined,
+    size: filters?.size ? String(filters.size) : undefined,
+  });
   // status 필터의 특수값 "trash" 는 삭제된 메일만 보여줍니다.
   // 그 외에는 항상 삭제된 메일을 제외합니다(기본 목록에서 숨김).
   const status = filters?.status ?? "";
@@ -192,42 +205,62 @@ export async function getMailList(filters?: {
   //   ·담당자 명단)는 화면 위쪽이 계속 쓰므로 그대로 둡니다.
   const sentView = status === MAIL_SENT_FILTER;
   const trashView = status === MAIL_TRASH_FILTER;
-  query = trashView
-    ? query.not("deleted_at", "is", null)
-    : query.is("deleted_at", null);
-  if (isMailStatus(status)) query = query.eq("status", status);
-  // "안읽음만" — 상세를 아직 아무도 열지 않은 메일(opened_at IS NULL).
-  if (filters?.unreadOnly) query = query.is("opened_at", null);
-  const assignee = (filters?.assignee ?? "").trim();
-  if (assignee === "__none__") query = query.eq("assignee_name", "");
-  else if (assignee) query = query.eq("assignee_name", assignee);
+  // 그 페이지만 읽도록(lib/paging fetchPage) — 같은 조건 쿼리를 다시 만들 수 있게 함수로.
+  const buildInbox = (from: number, to: number) => {
+    let query = supabaseAdmin
+      .from("mail_messages")
+      .select(LIST_COLUMNS, { count: "exact" })
+      .order("received_at", { ascending: false, nullsFirst: false })
+      .order("id", { ascending: false });
 
-  // AI 분류 인덱스 — 다른 필터와 AND 로 겹칩니다(예: 회계 + 안읽음만).
-  //   ※ 검색어도 or() 를 쓰지만 PostgREST 는 or 파라미터를 각각 AND 로 묶으므로
-  //     "기타 + 검색어" 도 교집합으로 동작합니다.
-  const category = (filters?.category ?? "").trim();
-  if (isMailCategory(category))
-    query =
-      category === MAIL_CATEGORY_ETC
-        ? query.or(ETC_OR_FILTER)
-        : query.eq("ai_category", category);
+    query = trashView
+      ? query.not("deleted_at", "is", null)
+      : query.is("deleted_at", null);
+    if (isMailStatus(status)) query = query.eq("status", status);
+    // "안읽음만" — 상세를 아직 아무도 열지 않은 메일(opened_at IS NULL).
+    if (filters?.unreadOnly) query = query.is("opened_at", null);
+    const assignee = (filters?.assignee ?? "").trim();
+    if (assignee === "__none__") query = query.eq("assignee_name", "");
+    else if (assignee) query = query.eq("assignee_name", assignee);
 
-  const q = (filters?.q ?? "").trim();
-  if (q) {
-    // 제목·보낸사람(이름/주소) 부분일치. 쉼표는 or() 문법을 깨뜨리므로 제거합니다.
-    const safe = q.replace(/[,()]/g, " ").trim();
-    if (safe)
-      query = query.or(
-        `subject.ilike.%${safe}%,from_name.ilike.%${safe}%,from_email.ilike.%${safe}%`,
-      );
-  }
+    // AI 분류 인덱스 — 다른 필터와 AND 로 겹칩니다(예: 회계 + 안읽음만).
+    //   ※ 검색어도 or() 를 쓰지만 PostgREST 는 or 파라미터를 각각 AND 로 묶으므로
+    //     "기타 + 검색어" 도 교집합으로 동작합니다.
+    const category = (filters?.category ?? "").trim();
+    if (isMailCategory(category))
+      query =
+        category === MAIL_CATEGORY_ETC
+          ? query.or(ETC_OR_FILTER)
+          : query.eq("ai_category", category);
+
+    const q = (filters?.q ?? "").trim();
+    if (q) {
+      // 제목·보낸사람(이름/주소) 부분일치. 쉼표는 or() 문법을 깨뜨리므로 제거합니다.
+      const safe = q.replace(/[,()]/g, " ").trim();
+      if (safe)
+        query = query.or(
+          `subject.ilike.%${safe}%,from_name.ilike.%${safe}%,from_email.ilike.%${safe}%`,
+        );
+    }
+    return query.range(from, to);
+  };
 
   const [listQuery, assignedQuery, staff, stats, sentItems] =
     await Promise.all([
       // 보낸메일함에서는 받은 메일 쿼리를 돌리지 않습니다(빈 결과로 대체).
       sentView
-        ? Promise.resolve({ data: [], error: null, count: null })
-        : query,
+        ? Promise.resolve(null)
+        : fetchPage<Record<string, unknown>>(pageParams, (from, to) =>
+            buildInbox(from, to) as unknown as PromiseLike<{
+              data: Record<string, unknown>[] | null;
+              count: number | null;
+              error: { message: string; code?: string } | null;
+            }>,
+          ).catch((e: unknown) => {
+            // 표가 아직 없으면(설치 전) 아래에서 '미설정' 화면.
+            if (e instanceof Error && tableMissing({ message: e.message })) return "missing" as const;
+            throw e;
+          }),
       supabaseAdmin
         .from("mail_messages")
         .select("assignee_name")
@@ -236,14 +269,17 @@ export async function getMailList(filters?: {
       // 미처리 건수·분류 배지·수집 시각 — lib/mailStats(MCP 와 같은 쿼리).
       loadMailStats(),
       // 보낸메일함일 때만 실제로 읽습니다.
-      sentView ? loadSentList(filters?.q ?? "") : Promise.resolve([]),
+      sentView ? loadSentList(filters?.q ?? "", pageParams) : Promise.resolve(null),
     ]);
 
-  if (tableMissing(listQuery.error)) {
+  if (listQuery === "missing") {
     return {
       configured: false,
       items: [],
       sent: [],
+      total: 0,
+      page: 1,
+      size: pageParams.size,
       unreadCount: 0,
       categoryUnopened: {},
       unopenedCount: 0,
@@ -254,7 +290,7 @@ export async function getMailList(filters?: {
       fetchStale: false,
     };
   }
-  if (listQuery.error) throw new Error(listQuery.error.message);
+  const shown = sentView ? sentItems : listQuery;
 
   const used = new Set<string>();
   for (const r of assignedQuery.data ?? []) {
@@ -264,8 +300,12 @@ export async function getMailList(filters?: {
 
   return {
     configured: true,
-    items: ((listQuery.data ?? []) as Record<string, unknown>[]).map(toListItem),
-    sent: sentItems,
+    items: listQuery ? listQuery.rows.map(toListItem) : [],
+    sent: sentItems ? sentItems.rows : [],
+    // 지금 보는 폴더(받은·휴지통 또는 보낸메일함)의 조건에 맞는 전체 건수와 실제 페이지.
+    total: shown?.total ?? 0,
+    page: shown?.page ?? 1,
+    size: shown?.size ?? pageParams.size,
     unreadCount: stats.unreadCount,
     categoryUnopened: stats.categoryUnopened,
     unopenedCount: stats.unopenedCount,

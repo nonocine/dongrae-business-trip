@@ -221,6 +221,10 @@ export type MailListView = {
   // 보낸메일함(status=sent)일 때만 채워집니다. 그 외에는 빈 배열이고,
   //   반대로 sent 뷰에서는 items 가 빈 배열입니다.
   sent: MailSentItem[];
+  // 2026-12 서버 페이지 조회 — items/sent 는 지금 페이지 몫. total 은 지금 폴더의 조건에 맞는 전체 건수.
+  total: number;
+  page: number;
+  size: number;
   unreadCount: number; // 미처리(status=unread) 건수 — 안읽음(opened_at)과 다른 축
   // 분류 인덱스 배지용 — "안읽음(opened_at IS NULL)" 건수.
   //   ★ 상태·담당자·검색 필터와 무관하게 항상 같은 값입니다(삭제된 메일만 제외).
