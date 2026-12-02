@@ -1,7 +1,9 @@
 "use client";
 
-import { useMemo, useState, useTransition, useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useRef, useState, useTransition, useEffect } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import Pager, { useListFilter } from "@/app/components/Pager";
+import { lastPageOf, parsePageParams, rangeOf } from "@/lib/paging";
 import {
   createInstructor,
   searchInstructors,
@@ -105,6 +107,28 @@ export default function InstructorsManager({
         (digits && (i.phone ?? "").includes(digits))
     );
   }, [instructors, q, showInactive, onlyCrime, onlyInvite]);
+
+  // 페이지 넘김(2026-12) — ?page·?size(lib/paging). 강사 목록은 '성범죄경력 만료·초대 필요'처럼
+  //   여러 칸을 보고 고르는 필터가 화면에 있어(DB 조건으로 못 옮김) 전체 명단을 받아
+  //   걸러진 결과를 페이지로 나눕니다(지금 45명 규모). 검색·필터가 바뀌면 1페이지로.
+  const sp = useSearchParams();
+  const { page: askedPage, size } = parsePageParams(sp);
+  const last = lastPageOf(filtered.length, size);
+  const page = Math.min(askedPage, last);
+  const { from } = rangeOf(page, size);
+  const shown = filtered.slice(from, from + size);
+  const list = useListFilter();
+  const filterKey = `${q}|${showInactive}|${onlyCrime}|${onlyInvite}`;
+  const firstKey = useRef(filterKey);
+  const resetRef = useRef(list.set);
+  useEffect(() => {
+    resetRef.current = list.set;
+  });
+  useEffect(() => {
+    if (filterKey === firstKey.current) return;
+    firstKey.current = filterKey;
+    if (new URLSearchParams(window.location.search).has("page")) resetRef.current({});
+  }, [filterKey]);
 
   return (
     <div className="space-y-5">
@@ -216,7 +240,7 @@ export default function InstructorsManager({
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((i) => (
+                {shown.map((i) => (
                   <tr
                     key={i.id}
                     onClick={
@@ -293,6 +317,7 @@ export default function InstructorsManager({
             </table>
           </div>
         )}
+        <Pager total={filtered.length} page={page} size={size} ariaLabel="강사 목록 페이지" />
       </section>
 
       {open && canManage && (
