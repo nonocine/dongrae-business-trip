@@ -57,6 +57,7 @@ import {
 } from "@/lib/ui";
 import Tabs from "@/app/components/Tabs";
 import UrlTabs from "@/app/components/UrlTabs";
+import Pager, { useUrlPageSlice } from "@/app/components/Pager";
 import { formatBkPhone, normalizeBkPhone } from "@/lib/bangka";
 
 const inputCls =
@@ -78,6 +79,10 @@ export default function ClubDashboard({
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(
     null
   );
+  // 동아리·동아리샘 목록 페이지 넘김(2026-12) — 집계(현황 탭)에 전체가 필요해 받은 목록을
+  //   ?page·?size 로 나눔. 두 목록은 다른 탭이라 탭을 바꾸면 1페이지.
+  const clubsPage = useUrlPageSlice(data.clubs);
+  const teachersPage = useUrlPageSlice(data.teachers);
   const confirmed = data.clubs.filter(
     (club) => club.reportStatus === "confirmed"
   ).length;
@@ -96,6 +101,7 @@ export default function ClubDashboard({
     const q = new URLSearchParams(window.location.search);
     q.set("year", String(date.getFullYear()));
     q.set("month", String(date.getMonth() + 1));
+    q.delete("page"); // 달이 바뀌면 1페이지.
     router.push(`/hr/clubs?${q.toString()}`);
   }
 
@@ -314,7 +320,7 @@ export default function ClubDashboard({
                       </p>
                     )}
                     <div className="space-y-3">
-                      {data.clubs.map((club) => (
+                      {clubsPage.rows.map((club) => (
                         <ClubCard
                           key={club.id}
                           club={club}
@@ -326,6 +332,7 @@ export default function ClubDashboard({
                         />
                       ))}
                     </div>
+                    <Pager total={clubsPage.total} page={clubsPage.page} size={clubsPage.size} ariaLabel="동아리 목록 페이지" />
                     </div>
                   </section>
                 )}
@@ -368,7 +375,7 @@ export default function ClubDashboard({
                   }
                 />
                 <TeacherList
-                  teachers={data.teachers}
+                  teachers={teachersPage.rows}
                   pending={pending}
                   canPurge={canPurge}
                   onPurged={(text) => {
@@ -397,6 +404,7 @@ export default function ClubDashboard({
                     )
                   }
                 />
+                <Pager total={teachersPage.total} page={teachersPage.page} size={teachersPage.size} ariaLabel="동아리샘 목록 페이지" />
               </>
             ),
           },
