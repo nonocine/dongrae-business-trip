@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState, useTransition } from "react";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { useRouter } from "next/navigation";
 import {
   issueCareerCertificate,
@@ -95,6 +96,9 @@ export default function CertificateLedger({
     () => (year === "all" ? issues : issues.filter((i) => String(i.issue_year) === year)),
     [issues, year]
   );
+  // 대장 페이지 넘김(2026-12) — 받은 발급 기록을 ?page 로 나눔. 연도를 바꾸면 1페이지.
+  const pg = useUrlPageSlice(rows);
+  useResetPageOn(year);
 
   function doReissue(rec: CertificateIssue) {
     setMsg(null);
@@ -245,7 +249,7 @@ export default function CertificateLedger({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r) => (
+                {pg.rows.map((r) => (
                   <tr key={r.id} className="border-b border-line/60">
                     <td className={`${tdCls} font-mono text-xs`}>
                       {r.snapshot?.issueLabel ??
@@ -287,6 +291,7 @@ export default function CertificateLedger({
             </table>
           </div>
         )}
+        <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="증명서 발급대장 페이지" />
       </section>
 
       {open && (
