@@ -70,6 +70,9 @@ type Options<K extends string> = {
   param?: string;
   hashMap?: Partial<Record<string, K>>;
   navigation?: "client" | "server";
+  // 탭을 바꿀 때 목록 페이지(?page)를 지울지 — 기본 true. 같은 목록 안에서 한 줄을 고르는
+  //   용도(예: 지원자 상세 ?app=)라 돌아왔을 때 보던 페이지가 남아야 하면 false.
+  resetPage?: boolean;
 };
 
 // 주소 ↔ 선택 탭. 탭 줄 없이 상태만 필요할 때(다른 부품에서 탭을 바꾸는 버튼 등)
@@ -80,6 +83,7 @@ export function useUrlTab<K extends string>({
   param = "tab",
   hashMap,
   navigation = "client",
+  resetPage = true,
 }: Options<K>) {
   const router = useRouter();
   const pathname = usePathname() ?? "";
@@ -118,11 +122,11 @@ export function useUrlTab<K extends string>({
       else q.set(param, key);
       // 페이지 번호(Pager ?page=)는 탭이 바뀌면 의미가 없습니다(다른 목록) — 1페이지로.
       //   ?size=(한 페이지 개수)는 보는 사람 취향이라 그대로 둡니다.
-      q.delete("page");
+      if (resetPage) q.delete("page");
       const qs = q.toString();
       return `${pathname}${qs ? `?${qs}` : ""}${hash}`;
     },
-    [spString, fallback, param, pathname],
+    [spString, fallback, param, pathname, resetPage],
   );
 
   const go = useCallback(

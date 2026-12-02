@@ -49,6 +49,7 @@ export default function Pager({
   sizes = PAGE_SIZES,
   ariaLabel = "목록 페이지",
   className = "",
+  param = "page",
 }: {
   total: number;
   page: number; // 서버가 실제로 보여 준 페이지(범위 밖이면 마지막)
@@ -57,6 +58,8 @@ export default function Pager({
   sizes?: readonly number[];
   ariaLabel?: string;
   className?: string;
+  // 페이지 주소 이름 — 한 화면에 목록이 둘 이상 동시에 보이면 두 번째 목록은 다른 이름(예: "dpage").
+  param?: string;
 }) {
   const pathname = usePathname() ?? "";
   const sp = useSearchParams();
@@ -68,7 +71,7 @@ export default function Pager({
   const spString = sp?.toString() ?? "";
   const last = lastPageOf(total, size);
   const cur = Math.min(Math.max(1, page), last);
-  const href = (p: number) => pageHref(pathname, spString, { page: p }, defaultSize);
+  const href = (p: number) => pageHref(pathname, spString, { page: p }, defaultSize, param);
   const { first, last: lastRow } = shownRange(total, cur, size);
 
   const prev =
@@ -147,7 +150,7 @@ export default function Pager({
               const s = Number(e.target.value);
               // 개수가 바뀌면 지금 보던 첫 줄이 들어 있는 페이지로.
               const p = Math.floor((first - 1) / s) + 1;
-              const url = pageHref(pathname, spString, { page: p, size: s }, defaultSize);
+              const url = pageHref(pathname, spString, { page: p, size: s }, defaultSize, param);
               startTransition(() => router.push(url, { scroll: false }));
             }}
             className="h-8 rounded-lg border border-line bg-card px-2 text-xs text-ink-body"
@@ -189,7 +192,7 @@ export function useListFilter() {
 //   필요해 서버가 한 번에 내려보내는 화면(사업실적 등)이나, DB 조건으로 못 옮기는 화면 필터가
 //   있는 목록용. 범위 밖 page 는 마지막 페이지로. 함께 <Pager total page size /> 를 그립니다.
 //   offset: 이 페이지 첫 줄의 전체 순번(0부터) — "연번" 표시용.
-export function useUrlPageSlice<T>(rows: readonly T[]): {
+export function useUrlPageSlice<T>(rows: readonly T[], param: string = "page"): {
   rows: T[];
   total: number;
   page: number;
@@ -197,7 +200,7 @@ export function useUrlPageSlice<T>(rows: readonly T[]): {
   offset: number;
 } {
   const sp = useSearchParams();
-  const { page: asked, size } = parsePageParams(sp);
+  const { page: asked, size } = parsePageParams(sp, undefined, param);
   const page = Math.min(asked, lastPageOf(rows.length, size));
   const offset = (page - 1) * size;
   return { rows: rows.slice(offset, offset + size), total: rows.length, page, size, offset };

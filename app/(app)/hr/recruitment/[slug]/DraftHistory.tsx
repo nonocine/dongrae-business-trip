@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import { cardCls, noticeError, noticeSuccess } from "@/lib/ui";
+import Pager, { useUrlPageSlice } from "@/app/components/Pager";
 import { fmtKstDateTime } from "@/lib/datetime";
 import { SNAPSHOT_KIND_LABEL } from "@/lib/recruitmentDraftHistory";
 import {
@@ -116,6 +117,8 @@ export function DraftApplicationsPanel({
   canRestore: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
+  // 지원자 목록과 한 화면에 함께 보이므로 페이지 이름은 ?dpage.
+  const pg = useUrlPageSlice(drafts, "dpage");
   if (drafts.length === 0) return null;
   return (
     <section className={`${cardCls} mt-5`}>
@@ -125,7 +128,7 @@ export function DraftApplicationsPanel({
         복구할 수 있습니다{canRestore ? "" : "(복구는 관장·부장만)"}.
       </p>
       <ul className="mt-3 divide-y divide-line">
-        {drafts.map((d) => (
+        {pg.rows.map((d) => (
           <li key={d.application_id} className="py-2">
             <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span>
@@ -149,6 +152,7 @@ export function DraftApplicationsPanel({
           </li>
         ))}
       </ul>
+      <Pager total={pg.total} page={pg.page} size={pg.size} param="dpage" ariaLabel="작성 중 지원서 페이지" />
     </section>
   );
 }

@@ -39,6 +39,7 @@ import {
 } from "./actions";
 import Tabs from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
+import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { BulkSmsButton, SmsHistoryCard } from "./RecruitmentSms";
 import { DraftHistoryCard } from "./DraftHistory";
 import { ReopenCard } from "./ReopenCard";
@@ -129,6 +130,8 @@ export default function ScreeningDashboard({
     keys: appKeys,
     defaultKey: "",
     param: "app",
+    // 상세를 열었다 닫아도 보던 목록 페이지가 남게.
+    resetPage: false,
   });
 
   // 지원자별 점수 집계 — 한 번만 계산해서 모든 탭에서 재사용.
@@ -454,6 +457,10 @@ function ApplicantListView({
     }
     return arr;
   }, [applicants, aggregated, sort]);
+  // 페이지 넘김(2026-12) — 점수 평균 정렬이 화면 계산이라 받은 명단을 정렬한 뒤 ?page·?size 로 나눔.
+  //   정렬을 바꾸면 1페이지. 번호(idx)는 전체 순번.
+  const pg = useUrlPageSlice(sorted);
+  useResetPageOn(sort);
 
   if (applicants.length === 0) {
     return (
@@ -505,7 +512,8 @@ function ApplicantListView({
             </tr>
           </thead>
           <tbody className="divide-y divide-line">
-            {sorted.map((a, idx) => {
+            {pg.rows.map((a, i) => {
+              const idx = pg.offset + i;
               const ag = aggregated.get(a.application_id);
               return (
                 <tr key={a.application_id} className="hover:bg-surface">
@@ -575,6 +583,7 @@ function ApplicantListView({
           </tbody>
         </table>
       </div>
+      <Pager total={pg.total} page={pg.page} size={pg.size} ariaLabel="지원자 목록 페이지" />
     </section>
   );
 }

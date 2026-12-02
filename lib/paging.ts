@@ -34,9 +34,11 @@ function readParam(sp: RawParams, key: string): string | undefined {
 // 주소 → { page, size }. 이상한 값은 기본값으로.
 export function parsePageParams(
   sp: RawParams,
-  defaultSize: PageSize = DEFAULT_PAGE_SIZE
+  defaultSize: PageSize = DEFAULT_PAGE_SIZE,
+  // 한 화면에 목록이 둘 이상 동시에 보일 때 두 번째 목록의 페이지 이름(예: "dpage").
+  pageParam: string = PAGE_PARAM
 ): { page: number; size: PageSize } {
-  const p = Number(readParam(sp, PAGE_PARAM));
+  const p = Number(readParam(sp, pageParam));
   const s = Number(readParam(sp, SIZE_PARAM));
   return {
     page: Number.isInteger(p) && p >= 1 ? p : 1,
@@ -91,12 +93,13 @@ export function pageHref(
   pathname: string,
   current: URLSearchParams | string,
   next: { page?: number; size?: number },
-  defaultSize: PageSize = DEFAULT_PAGE_SIZE
+  defaultSize: PageSize = DEFAULT_PAGE_SIZE,
+  pageParam: string = PAGE_PARAM
 ): string {
   const q = new URLSearchParams(typeof current === "string" ? current : current.toString());
   if (next.page !== undefined) {
-    if (next.page <= 1) q.delete(PAGE_PARAM);
-    else q.set(PAGE_PARAM, String(next.page));
+    if (next.page <= 1) q.delete(pageParam);
+    else q.set(pageParam, String(next.page));
   }
   if (next.size !== undefined) {
     if (next.size === defaultSize) q.delete(SIZE_PARAM);
