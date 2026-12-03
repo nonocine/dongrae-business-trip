@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import type { AdminDashboardData } from "@/app/(app)/admin/dashboardData";
 import { pendingTaskTotal, type PendingTask } from "@/lib/pendingTasks";
+import ErpQuickActions from "@/app/(app)/admin/erp/ErpQuickActions";
 
 // =====================================================================
 // 관리자 대시보드 구역 카드(서버 컴포넌트, 표시 전용).
@@ -233,6 +234,61 @@ export function SystemSection({ d, now }: { d: AdminDashboardData; now: number }
           text={sensitive7d == null ? "확인 실패" : `${sensitive7d}건`}
           bad={sensitive7d == null}
         />
+      </div>
+    </Section>
+  );
+}
+
+// 자주 쓰는 관리 작업(2026-12 기능 찾기 쉽게) -------------------------------------
+//   화면 안 깊이 있던 관리 동작을 한 카드에. 버튼은 /admin/erp 와 같은 서버 액션(ErpQuickActions),
+//   나머지는 상태 한 줄 + 해당 화면으로 가는 링크.
+export function FrequentTasksSection({ d, now }: { d: AdminDashboardData; now: number }) {
+  const { erp, backup, sensitive7d } = d.system;
+  const erpBad = !erp || erp.failed24h > 0 || !erp.lastAt || now - new Date(erp.lastAt).getTime() > 26 * HOUR;
+  const backupBad =
+    !backup || backup.status !== "success" || now - new Date(backup.startedAt).getTime() > 8 * 24 * HOUR;
+  return (
+    <Section title="자주 쓰는 관리 작업">
+      <div className="space-y-3 rounded-xl border border-line bg-card p-4 shadow-sm">
+        <div>
+          <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+            <p className="text-sm font-semibold text-ink">ERP 동기화 · 기관방문 과거 자료</p>
+            <Link href="/admin/erp" className="text-xs text-ink-muted hover:underline">
+              ERP 연동 상태 자세히 →
+            </Link>
+          </div>
+          <p className="mb-2 text-xs text-ink-muted">
+            <span
+              aria-hidden
+              className={`mr-1 inline-block h-2 w-2 rounded-full ${erpBad ? "bg-stamp" : "bg-ink-hint/40"}`}
+            />
+            {erp ? `최근 동기화 ${fmtKst(erp.lastAt)} · 24시간 오류 ${erp.failed24h}건` : "동기화 상태를 확인하지 못했습니다"}
+            {" · "}자동: 매일 07·12·18시
+          </p>
+          <ErpQuickActions backfill />
+        </div>
+        <div className="grid grid-cols-1 gap-2 border-t border-line pt-3 sm:grid-cols-2">
+          <StatusRow
+            href="/hr/backup"
+            label="백업 상태"
+            text={backup ? `${fmtKst(backup.startedAt)} · ${backup.status === "success" ? "성공" : backup.status}` : "기록 없음"}
+            bad={backupBad}
+          />
+          <StatusRow
+            href="/admin/sensitive"
+            label="민감정보 열람 기록"
+            text={sensitive7d == null ? "확인 실패" : `최근 7일 ${sensitive7d}건`}
+            bad={sensitive7d == null}
+          />
+          <StatusRow href="/hr?tab=records" label="권한·직무 지정" text="직원 인사관리에서 권한등급·직무 부여" bad={false} />
+          <StatusRow
+            href="/hr/facility/institution-visits?status=needs_check"
+            label="기관방문 대장"
+            text="결과 확인 · 통계 · 과거 자료"
+            bad={false}
+          />
+        </div>
+        <p className="text-[11px] text-ink-hint">다른 기능은 맨 위 🔍 기능 찾기(Ctrl+K)에서 이름이나 초성으로 찾을 수 있습니다.</p>
       </div>
     </Section>
   );

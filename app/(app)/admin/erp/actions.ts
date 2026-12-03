@@ -269,6 +269,10 @@ export async function syncErpNow(): Promise<
     await gate();
     const s = await runErpSync("manual");
     revalidatePath("/admin/erp");
+    // 같은 버튼이 기관방문 대장·대관예약·관리자 대시보드에도 있습니다(ErpQuickActions).
+    revalidatePath("/hr/facility/institution-visits");
+    revalidatePath("/hr/facility/rentals");
+    revalidatePath("/admin");
     return {
       ok: true,
       results: s.results.map(({ api, ok, fetched, upserted, removed, error }) => ({ api, ok, fetched, upserted, removed, error })),

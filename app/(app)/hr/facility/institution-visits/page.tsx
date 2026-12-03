@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { resolveFacilityAccess } from "@/lib/facilityAccess";
+import { isManagerAdmin } from "@/app/actions";
+import ErpQuickActions from "@/app/(app)/admin/erp/ErpQuickActions";
 import { listInstitutionVisits, rentalVisitDates, type InstitutionVisitListRow } from "@/lib/erp/institutionView";
 import { erpLastSyncedAt } from "@/lib/erp/view";
 import { dayLabel, kstTodayYmd } from "@/lib/erp/duty";
@@ -65,7 +67,7 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
   } catch (e) {
     loadError = e instanceof Error ? e.message : "불러오지 못했습니다.";
   }
-  const syncedAt = await erpLastSyncedAt("institutions");
+  const [syncedAt, manager] = await Promise.all([erpLastSyncedAt("institutions"), isManagerAdmin()]);
   const years = visitYears(rows, today);
 
   // --- 목록 필터 ---
@@ -280,6 +282,8 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
 
   return (
     <div className="space-y-3">
+      {/* 관장·master — /admin/erp 와 같은 서버 액션(기능 찾기 쉽게, 2026-12). */}
+      {manager && <ErpQuickActions backfill focus="institutions" />}
       <UrlTabs
         ariaLabel="기관방문"
         idPrefix="visits"

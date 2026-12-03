@@ -8,6 +8,8 @@ import { MENU_HOME, type MenuTree } from "@/lib/menuTree";
 import { findActive } from "@/lib/menuActive";
 import { goToHash, useLocationHash } from "@/lib/useLocationHash";
 import AppBackButton from "@/app/components/AppBackButton";
+import HeaderSearch from "@/app/components/HeaderSearch";
+import type { SearchEntry } from "@/lib/menuSearch";
 
 type SessionKind = "employee" | null;
 
@@ -18,7 +20,10 @@ export default function HeaderClient({
   canAccessAdmin,
   tree,
   pendingCount = 0,
+  searchEntries = [],
 }: {
+  // 상단 돋보기 검색 대상(lib/menuSearch) — 서버가 권한으로 거른 목록.
+  searchEntries?: SearchEntry[];
   // 확인할 일 건수(lib/pendingTasks) — 0 이면 배지 없음. 누르면 메인(맨 위 카드)으로.
   pendingCount?: number;
   kind: SessionKind;
@@ -110,6 +115,7 @@ export default function HeaderClient({
         <div className="ml-auto flex items-center gap-2">
           {loggedIn && (
             <>
+              <HeaderSearch entries={searchEntries} />
               {pendingCount > 0 && (
                 <Link
                   href="/"

@@ -23,6 +23,7 @@ import {
 } from "../lib/menu";
 import { buildMenuTree } from "../lib/menuTree";
 import { findActive } from "../lib/menuActive";
+import { SEARCH_SHORTCUTS, buildSearchIndex, searchEntries } from "../lib/menuSearch";
 
 function assert(cond: boolean, message: string) {
   if (!cond) throw new Error(message);
@@ -299,6 +300,43 @@ assert(
   );
 }
 
+// --- 12) 상단 검색 — 관리 동작 찾기·초성·권한 ----------------------------------------
+{
+  const boss: MenuContext = { ...ctx(true, [], true), isManagerAdmin: true, canSendSms: true };
+  const staff = ctx(false, []);
+  const bi = buildSearchIndex(boss);
+  const si = buildSearchIndex(staff);
+  const top = (idx: typeof bi, q: string) => searchEntries(idx, q, 5).map((e) => e.href);
+  assert(
+    top(bi, "기관방문 과거 자료").some((h) => h === "/admin/erp" || h.startsWith("/hr/facility/institution-visits")),
+    "'기관방문 과거 자료' 로 ERP 연동 상태나 기관방문 대장이 나와야 합니다.",
+  );
+  assert(top(bi, "ㄱㄱㅂㅁ").some((h) => h.startsWith("/hr/facility/institution-visits")), "초성 ㄱㄱㅂㅁ 로 기관방문 대장이 나와야 합니다.");
+  assert(top(bi, "ERP 동기화")[0] === "/admin/erp", "'ERP 동기화' 첫 결과는 /admin/erp 여야 합니다.");
+  assert(top(bi, "급여대장 출력 순서")[0]?.startsWith("/hr/salary"), "'급여대장 출력 순서' 는 급여 화면이어야 합니다.");
+  assert(top(bi, "직인").includes("/hr/seal") && top(bi, "직인").includes("/seal-register"), "'직인' 으로 기관 직인·직인사용대장이 나와야 합니다.");
+  assert(top(bi, "문자 보내기")[0] === "/sms", "'문자 보내기' 는 /sms 여야 합니다.");
+  assert(top(bi, "연차 사용촉진")[0] === "/hr/leave-plans", "'연차 사용촉진' 은 /hr/leave-plans 여야 합니다.");
+  assert(top(bi, "백업")[0] === "/hr/backup", "'백업' 은 /hr/backup 이어야 합니다.");
+  assert(top(bi, "ㅇㅊ ㅊㅈ")[0] === "/hr/leave-plans", "초성 'ㅇㅊ ㅊㅈ' 은 연차 사용촉진이어야 합니다.");
+  // 권한 — 일반 직원에게는 관리 동작이 보이지 않습니다(브라우저로 내려가지도 않음).
+  const hrefsOf = (idx: typeof si) => new Set(idx.map((e) => e.href));
+  for (const h of ["/admin/erp", "/hr/backup", "/admin/sensitive", "/hr/seal", "/sms", "/admin?tab=accounts"]) {
+    assert(!hrefsOf(si).has(h), `일반 직원 검색 대상에 ${h} 가 있으면 안 됩니다.`);
+  }
+  assert(top(si, "백업").length === 0 && top(si, "기관방문 과거").length === 0, "일반 직원에게 백업·과거 자료 가져오기가 검색되면 안 됩니다.");
+  // 시설관리 직무만 — 기관방문 결과 확인·통계는 보이고, 과거 자료 가져오기(관장·master)는 안 보임.
+  const fac = buildSearchIndex(ctx(false, ["facility"]));
+  assert(fac.some((e) => e.key === "act-visit-check") && !fac.some((e) => e.key === "act-visit-backfill"), "시설관리 직무 검색 권한이 어긋납니다.");
+  // 부장(M0, 관리자 대시보드 아님) — managerAdmin 동작은 안 보임.
+  const bujang = buildSearchIndex(ctx(true, [], true));
+  assert(!bujang.some((e) => e.href === "/admin/erp"), "M0(관장 아님)에게 ERP 동기화가 검색되면 안 됩니다.");
+  // 바로가기 key 는 메뉴 key 와도 겹치지 않아야 합니다(React key).
+  const allKeys = [...MENU_ITEMS.map((i) => i.key), ...SEARCH_SHORTCUTS.map((s) => s.key)];
+  assert(new Set(allKeys).size === allKeys.length, "검색 바로가기 key 가 중복됩니다.");
+  assert(SEARCH_SHORTCUTS.every((s) => s.href.startsWith("/")), "검색 바로가기 경로가 비었습니다.");
+}
+
 console.log(`✓ isM0 || 직무 항목 ${M0_OR_ROLE.length}개 — 직무 없는 M0 도 보임`);
 console.log("✓ 직무 전용 항목은 M0 의 담당 업무에 끼어들지 않음");
 console.log("✓ 직무 없는 일반 직원 — 공통만, 담당 업무·관리자 영역 없음");
@@ -308,4 +346,5 @@ console.log("✓ 내 정보 — 공통 바로 위, 4개 항목, 주소 그대로
 console.log("✓ 이전 기능 — 관장에게만, 직원 메뉴에서 숨김");
 console.log("✓ 공통 소제목 4개 — 순서·소속·권한 그대로, 트리에 실림");
 console.log("✓ /profile/hr 해시별 선택 표시 — 탭에 맞는 '내 정보' 항목 하나");
+console.log("✓ 상단 검색 — 관리 동작·초성 검색, 권한 없는 항목 제외");
 console.log("\n메뉴 노출 조건 검증 통과");

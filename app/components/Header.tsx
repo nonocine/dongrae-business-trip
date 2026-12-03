@@ -3,6 +3,7 @@ import HeaderClient from "@/app/components/HeaderClient";
 import { getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
 import { pendingTaskTotal } from "@/lib/pendingTasks";
 import { buildMenuTree, type MenuTree } from "@/lib/menuTree";
+import { buildSearchIndex, type SearchEntry } from "@/lib/menuSearch";
 
 export default async function Header() {
   const session = await getSession();
@@ -25,10 +26,13 @@ export default async function Header() {
   let tree: MenuTree | null = null;
   // 확인할 일 건수 — 프로필 옆 빨간 숫자 배지(대상자 아니면 0 → 안 그림).
   let pendingCount = 0;
+  // 상단 돋보기 검색 대상 — 권한으로 여기(서버)서 거릅니다. 권한 없는 항목은 브라우저로 안 내려갑니다.
+  let searchEntries: SearchEntry[] = [];
   if (session) {
     const [{ ctx, badges }, tasks] = await Promise.all([getShellData(), getMyPendingTasks()]);
     tree = buildMenuTree(ctx, badges);
     pendingCount = pendingTaskTotal(tasks);
+    searchEntries = buildSearchIndex(ctx);
   }
 
   return (
@@ -38,6 +42,7 @@ export default async function Header() {
       canAccessAdmin={canAccessAdmin}
       tree={tree}
       pendingCount={pendingCount}
+      searchEntries={searchEntries}
     />
   );
 }

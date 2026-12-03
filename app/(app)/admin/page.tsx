@@ -4,6 +4,7 @@ import AdminDashboard from "@/app/(app)/admin/AdminDashboard";
 import PromotionAlerts from "@/app/(app)/admin/PromotionAlerts";
 import {
   DeadlineCards,
+  FrequentTasksSection,
   HrSection,
   Section,
   ShortcutSection,
@@ -64,6 +65,7 @@ export default async function AdminPage() {
             content: (
               <>
                 <TodaySection d={data} tasks={tasks} />
+                <FrequentTasksSection d={data} now={now} />
                 <Section title="기한 알림">
                   <div className="space-y-3">
                     <PromotionAlerts />

@@ -1,5 +1,7 @@
 import { redirect } from "next/navigation";
 import { resolveFacilityAccess } from "@/lib/facilityAccess";
+import { isManagerAdmin } from "@/app/actions";
+import ErpQuickActions from "@/app/(app)/admin/erp/ErpQuickActions";
 import { kstTodayYmd } from "@/lib/trainings";
 import {
   isRentalTypeFilter,
@@ -57,12 +59,17 @@ export default async function FacilityRentalsPage({
   // 페이지 — ?page·?size(10/20/50, 기본 20). lib/paging 규칙.
   const { page, size } = parsePageParams(sp);
 
-  const data = await loadRentalPage({ month, facility, type, status, page, size });
+  const [data, manager] = await Promise.all([
+    loadRentalPage({ month, facility, type, status, page, size }),
+    isManagerAdmin(),
+  ]);
 
   return (
     <div className="space-y-4">
+      {/* 관장·master — /admin/erp 의 [지금 동기화]와 같은 서버 액션(기능 찾기 쉽게, 2026-12). */}
+      {manager && <ErpQuickActions focus="rentals" />}
       <p className="text-xs text-ink-muted">
-        홈페이지 대관·청소년 공간 예약입니다. 하루 1회 자동으로 가져오며 조회만
+        홈페이지 대관·청소년 공간 예약입니다. ERP 에서 하루 3번(07·12·18시) 자동으로 가져오며 조회만
         할 수 있습니다 —{" "}
         <span className="font-semibold">
           예약 작성·수정·취소는 홈페이지에서

@@ -871,17 +871,22 @@ function meetsDataCondition(item: MenuItem, ctx: MenuContext): boolean {
 
 export function canSeeMenuItem(item: MenuItem, ctx: MenuContext): boolean {
   if (!meetsDataCondition(item, ctx)) return false;
-  switch (item.show.kind) {
+  return meetsVisibility(item.show, ctx);
+}
+
+// 권한 조건 하나만 판정 — 메뉴 항목과 검색용 바로가기(lib/menuSearch)가 같은 규칙을 씁니다.
+export function meetsVisibility(show: MenuVisibility, ctx: MenuContext): boolean {
+  switch (show.kind) {
     case "everyone":
       return true;
     case "m0":
       return ctx.isM0;
     case "role":
-      return hasRole(ctx, item.show.role);
+      return hasRole(ctx, show.role);
     case "m0OrRole":
-      return ctx.isM0 || hasRole(ctx, item.show.role);
+      return ctx.isM0 || hasRole(ctx, show.role);
     case "m0OrAnyRole":
-      return ctx.isM0 || item.show.roles.some((r) => hasRole(ctx, r));
+      return ctx.isM0 || show.roles.some((r) => hasRole(ctx, r));
     case "personnel":
       return ctx.isPersonnel === true;
     case "personnelStaff":
@@ -889,9 +894,9 @@ export function canSeeMenuItem(item: MenuItem, ctx: MenuContext): boolean {
     case "m0Personnel":
       return ctx.isM0 && ctx.isPersonnel === true;
     case "roleOrPersonnel":
-      return hasRole(ctx, item.show.role) || (ctx.isPersonnel === true && !ctx.isM0);
+      return hasRole(ctx, show.role) || (ctx.isPersonnel === true && !ctx.isM0);
     case "m0OrRoleOrPersonnel":
-      return ctx.isM0 || hasRole(ctx, item.show.role) || ctx.isPersonnel === true;
+      return ctx.isM0 || hasRole(ctx, show.role) || ctx.isPersonnel === true;
     case "managerAdmin":
       return ctx.isManagerAdmin === true;
     case "smsSender":

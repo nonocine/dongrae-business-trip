@@ -16,6 +16,7 @@ import {
   type ErpLinkRow,
   type ErpStatusData,
 } from "@/app/(app)/admin/erp/actions";
+import { BACKFILL_CONFIRM, ERP_API_LABEL } from "@/app/(app)/admin/erp/ErpQuickActions";
 import {
   badgeDanger,
   badgeNeutral,
@@ -30,18 +31,8 @@ import {
 const thCls = "px-2 py-2 text-left text-xs font-semibold text-navy whitespace-nowrap";
 const tdCls = "px-2 py-2 align-middle text-sm text-ink-body";
 
-const API_LABEL: Record<string, string> = {
-  employees: "직원",
-  leaveBalances: "휴가 잔여",
-  codes: "예산·수입 코드",
-  duties: "근무(출장·휴가 등)",
-  schedules: "일정",
-  rentals: "대관",
-  documents: "문서",
-  transactions: "거래내역(회계)",
-  expenditures: "지출결의(회계)",
-  institutions: "기관방문 신청(홈페이지)",
-};
+// 라벨·확인 문구는 바로 실행 버튼(ErpQuickActions)과 같은 것을 씁니다.
+const API_LABEL = ERP_API_LABEL;
 
 function kst(iso: string | null | undefined): string {
   if (!iso) return "-";
@@ -81,13 +72,7 @@ export default function ErpStatusBoard({ data }: { data: ErpStatusData }) {
   }
 
   function backfillVisits() {
-    if (
-      !window.confirm(
-        "홈페이지 기관방문 신청을 첫 신청부터 전부 가져옵니다.\n" +
-          "과거 신청은 슬랙 알림·공지 없이 저장만 하고, 이미 있는 신청은 홈페이지 내용만 갱신합니다(정리한 칸은 그대로).\n\n진행할까요?",
-      )
-    )
-      return;
+    if (!window.confirm(BACKFILL_CONFIRM)) return;
     setMsg(null);
     start(async () => {
       const r = await backfillInstitutionVisits();
