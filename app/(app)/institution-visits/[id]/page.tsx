@@ -4,8 +4,10 @@ import { enforcePasswordChange } from "@/app/actions";
 import { resolveErpViewer, erpLastSyncedAt } from "@/lib/erp/view";
 import { getInstitutionVisit } from "@/lib/erp/institutionView";
 import { dayLabel, kstTodayYmd } from "@/lib/erp/duty";
-import { badgeDanger, badgeNeutral, cardCls } from "@/lib/ui";
+import { badgeDanger, badgeNeutral, badgeSuccess, badgeWarning, cardCls } from "@/lib/ui";
 import ApplicantTelReveal from "@/app/(app)/institution-visits/ApplicantTelReveal";
+import VisitLedgerForm from "@/app/(app)/institution-visits/[id]/VisitLedgerForm";
+import { VISIT_STATUS_LABEL } from "@/lib/erp/institutionClassify";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +16,9 @@ export const dynamic = "force-dynamic";
 //   * 전 직원: 기관명·방문일·시간·인원·목적.
 //   * 신청자 이름·연락처: 관장·부장(M0)·시설관리(facility) 직무만 — 서버가 아예 싣지 않습니다.
 //     연락처 전체는 [보기](열람 기록 남김).
-//   * 원본은 홈페이지(ERP). 여기서는 고치지 않습니다.
+//   * 원본은 홈페이지(ERP). 홈페이지 내용은 여기서 고치지 않습니다.
+//   * 기관방문 대장 정리 칸(방문 상태·실제 인원·목적 분류·기관 유형·메모) — 관장·부장·시설관리만 수정.
+//     전 직원에게는 방문 상태만 보입니다.
 // =====================================================================
 
 function kstDateTime(iso: string | null): string {
@@ -59,7 +63,11 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h3 className="text-lg font-bold text-ink">{v.institutionName}</h3>
           {v.removed && <span className={badgeDanger}>홈페이지에서 삭제됨</span>}
-          {!v.removed && past && <span className={badgeNeutral}>지난 방문</span>}
+          {!v.removed && past && v.visitStatus === "scheduled" && <span className={badgeWarning}>확인 필요</span>}
+          {v.visitStatus !== "scheduled" && (
+            <span className={v.visitStatus === "visited" ? badgeSuccess : badgeNeutral}>{VISIT_STATUS_LABEL[v.visitStatus]}</span>
+          )}
+          {v.testCandidate && v.canSeeApplicant && <span className={badgeWarning}>시험 신청 후보</span>}
         </div>
         <dl>
           {row("방문일", v.visitDate ? dayLabel(v.visitDate) : "-")}
@@ -79,6 +87,32 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
             {row("이름", v.applicantName ?? "-")}
             {row("연락처", v.hasTel ? <ApplicantTelReveal visitId={v.id} mask={v.applicantTelMask} /> : "-")}
           </dl>
+        </section>
+      )}
+
+      {v.canSeeApplicant && (
+        <section className={`${cardCls} mt-3`}>
+          <h3 className="mb-1 text-sm font-bold text-navy">기관방문 대장 정리</h3>
+          <p className="mb-3 text-[11px] text-ink-hint">
+            관장·부장·시설관리 담당자가 정리합니다. 홈페이지 동기화는 이 칸을 덮어쓰지 않습니다.
+            {v.reviewedAt && ` · 마지막 정리 ${v.reviewedBy ?? ""} ${kstDateTime(v.reviewedAt)}`}
+            {v.categoryGuessed && " · 목적 분류·기관 유형은 자동 추정값입니다."}
+          </p>
+          <VisitLedgerForm
+            visitId={v.id}
+            initial={{
+              visitStatus: v.visitStatus,
+              personsActual: v.personsActual,
+              purposeCategory: v.purposeCategory,
+              orgType: v.orgType,
+              staffNote: v.staffNote,
+            }}
+            personsAuto={v.personsAuto}
+            personsText={v.persons}
+            testCandidate={v.testCandidate}
+            past={past && !v.removed}
+            disabledReason={v.ledgerReady ? null : "정리 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 뒤 저장할 수 있습니다)."}
+          />
         </section>
       )}
 

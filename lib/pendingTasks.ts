@@ -14,8 +14,11 @@ import "server-only";
 //     · 근로·연봉계약서 센터장 서명 대기(직원 서명 완료 + 센터장 서명 전) — 관장만(관장 지시).
 //       서명 액션 가드는 M0 이지만 알림은 관장에게만 보냅니다.
 //     · 강사 강의확인증 신청 대기(pending) — 강사관리 권한(M0 또는 saem 직무, requireSaemAccess).
-//     · 연차 사용촉진 기한 경과·D-3 이내 — 대상자 전원(가드: M0·hr·인사 파일 열람).
+//     · 연차 사용촉진 기한 경과·D-3 이내 — M0·hr 대상자(가드: M0·hr·인사 파일 열람).
 //       계산은 관리자 대시보드와 같은 promotionAlerts 를 그대로 씁니다.
+//     · 기관방문 결과 확인(방문일이 지났는데 아직 '예정') — M0·facility(시설관리) 직무
+//       (정리 액션 saveInstitutionVisitLedger 가드와 같음). 2026-12 기관방문 대장.
+//   대상자 = M0 또는 hr 직무 또는 facility 직무(facility 만 가진 사람은 기관방문 항목만 받습니다).
 //
 //   쓰는 곳: 메인 화면 '확인할 일' 카드, 헤더 배지, 관리자 대시보드 '결재 대기',
 //            매일 아침 슬랙 DM(/api/cron/pending-digest).
@@ -31,6 +34,7 @@ import { SEAL_APPROVER_RANKS } from "@/lib/sealRegisterServer";
 import { promotionAlerts } from "@/lib/leavePromotionServer";
 import { kstTodayYmd } from "@/lib/erp/duty";
 import { contractsPath } from "@/lib/contractCore";
+import { visitsNeedingCheck } from "@/lib/erp/institutionView";
 
 export type PendingTaskKind =
   | "appointment"
@@ -41,7 +45,8 @@ export type PendingTaskKind =
   | "salaryContractSign"
   | "lectureCertificate"
   | "leavePromotionOverdue"
-  | "leavePromotionSoon";
+  | "leavePromotionSoon"
+  | "institutionVisitCheck";
 
 export type PendingTask = {
   kind: PendingTaskKind;
@@ -72,11 +77,12 @@ export const PENDING_TASK_LABEL: Record<PendingTaskKind, string> = {
   lectureCertificate: "강사 강의확인증 신청 대기",
   leavePromotionOverdue: "연차 사용촉진 기한 경과",
   leavePromotionSoon: "연차 사용촉진 기한 D-3 이내",
+  institutionVisitCheck: "기관방문 결과 확인",
 };
 
-// 대상자 판정 — M0 또는 hr 직무.
+// 대상자 판정 — M0 또는 hr 직무 또는 facility(시설관리) 직무.
 export function isPendingTaskTarget(p: Pick<TaskPerson, "isM0" | "roles">): boolean {
-  return p.isM0 || p.roles.includes("hr");
+  return p.isM0 || p.roles.includes("hr") || p.roles.includes("facility");
 }
 
 type Raw = Record<string, unknown>;
@@ -93,6 +99,8 @@ export type PendingTaskSource = {
   salarySign: { driverId: string; name: string; year: number | null }[];
   lectureCerts: string[];
   promo: { overdue: string[]; soon3: string[] } | null;
+  // 기관방문 — 지난 방문인데 아직 '예정'(기관명 · 방문일).
+  visitChecks: string[];
 };
 
 async function loadAppointmentsPending(): Promise<PendingTaskSource["appointments"]> {
@@ -149,7 +157,7 @@ async function loadLectureCertsPending(): Promise<string[]> {
 
 export async function loadPendingTaskSource(): Promise<PendingTaskSource> {
   const year = Number(kstTodayYmd().slice(0, 4));
-  const [appointments, certs, seals, ic, promo, empSign, salSign, lectureCerts] = await Promise.all([
+  const [appointments, certs, seals, ic, promo, empSign, salSign, lectureCerts, visitChecks] = await Promise.all([
     loadAppointmentsPending(),
     supabaseAdmin.from("certificate_requests").select("employee_name, cert_type").eq("status", "pending").order("requested_at"),
     supabaseAdmin.from("seal_requests").select("requester_driver_id, requester_name, title").eq("status", "pending").order("updated_at"),
@@ -163,6 +171,7 @@ export async function loadPendingTaskSource(): Promise<PendingTaskSource> {
     loadEmployerSignPending("employment_contracts"),
     loadEmployerSignPending("salary_contracts"),
     loadLectureCertsPending(),
+    visitsNeedingCheck(),
   ]);
   const names = await driverNames([...empSign, ...salSign].map((r) => s(r.driver_id)));
   const nm = (id: unknown) => names.get(s(id)) || "(이름 없음)";
@@ -186,6 +195,7 @@ export async function loadPendingTaskSource(): Promise<PendingTaskSource> {
     salarySign: salSign.map((r) => ({ driverId: s(r.driver_id), name: nm(r.driver_id), year: r.year ?? null })),
     lectureCerts,
     promo: promo ? { overdue: promo.overdue.map(promoName), soon3: promo.soon3.map(promoName) } : null,
+    visitChecks: visitChecks.map((v) => `${v.name}(${v.visitDate.slice(5).replace("-", "/")})`),
   };
 }
 
@@ -244,9 +254,13 @@ export function tasksFromSource(p: TaskPerson, src: PendingTaskSource): PendingT
     );
   }
   if (p.isM0 || p.roles.includes("saem")) push("lectureCertificate", src.lectureCerts, "/hr/saems/certificates");
-  if (src.promo) {
+  // 연차 사용촉진 — M0·hr(시설관리 직무만 가진 사람에게는 보내지 않음).
+  if (src.promo && (p.isM0 || p.roles.includes("hr"))) {
     push("leavePromotionOverdue", src.promo.overdue, "/hr/leave-plans");
     push("leavePromotionSoon", src.promo.soon3, "/hr/leave-plans");
+  }
+  if (p.isM0 || p.roles.includes("facility")) {
+    push("institutionVisitCheck", src.visitChecks, "/hr/facility/institution-visits?status=needs_check");
   }
   return out;
 }
@@ -286,7 +300,7 @@ export async function taskPersonOfDriver(d: { id: string; name: string; rank: st
   };
 }
 
-// 재직 중인 대상자 전원(M0 또는 hr 직무) — 크론이 돌며 사람별로 DM.
+// 재직 중인 대상자 전원(M0 또는 hr·facility 직무) — 크론이 돌며 사람별로 DM.
 export async function listPendingTaskTargets(): Promise<TaskPerson[]> {
   const { data, error } = await supabaseAdmin.from("drivers").select("id, name, rank, is_active");
   if (error) throw new Error(error.message);

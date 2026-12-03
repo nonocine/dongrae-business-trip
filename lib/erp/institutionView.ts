@@ -3,10 +3,12 @@ import "server-only";
 // =====================================================================
 // 홈페이지 기관방문 신청 읽기 — erp_institution_visits 만 읽습니다(ERP 호출·쓰기 없음).
 //   * 달력(복무 현황판 /duties·메인): 전 직원 — 기관명·시간·인원·목적만(신청자 정보 없음).
-//   * 목록(시설관리 › 기관방문 신청): facility 직무·M0 — 신청자 이름 + 가림 연락처.
-//   * 상세(/institution-visits/[id]): 전 직원이 열 수 있고, 신청자 이름·연락처 칸은
+//   * 목록(시설관리 › 기관방문): facility 직무·M0 — 신청자 이름 + 가림 연락처 + 정리 칸.
+//   * 상세(/institution-visits/[id]): 전 직원이 열 수 있고, 신청자 이름·연락처 칸과 정리 칸 수정은
 //     facility·M0 에게만. 연락처 전체는 [보기](actions.revealInstitutionApplicantTel)로만.
-//   * 표가 아직 없거나(마이그레이션 전) 읽기에 실패해도 달력·사업실적은 살아 있어야 하므로
+//   * 기관방문 대장(2026-12): 정리 칸(visit_status·실제 인원·목적 분류·기관 유형·메모)을 함께 읽습니다.
+//     정리 칸 SQL(erp_institution_visit_ledger) 적용 전이면 칸 없이 읽고 기본값(예정·자동 추정)으로 채웁니다.
+//   * 표가 아직 없거나(마이그레이션 전) 읽기에 실패해도 달력은 살아 있어야 하므로
 //     그쪽 함수는 빈 값으로 돌려줍니다.
 // =====================================================================
 
@@ -14,10 +16,25 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import type { CalendarDuty } from "@/lib/erp/view";
 import { kstTodayYmd } from "@/lib/erp/duty";
 import { personText, startTimeOf, visitName } from "@/lib/erp/institutionFormat";
+import {
+  guessOrgType,
+  guessPurposeCategory,
+  isOrgType,
+  isPurposeCategory,
+  isTestCandidate,
+  isVisitStatus,
+  needsVisitCheck,
+  parsePersons,
+  type OrgType,
+  type PurposeCategory,
+  type VisitStatus,
+} from "@/lib/erp/institutionClassify";
 import { canRevealApplicantTel, resolveSensitiveActor, type SensitiveActor } from "@/lib/sensitiveServer";
 
 const TABLE = "erp_institution_visits";
 const PUBLIC_COLS = "institution_visit_id, institution_name, visit_date, visit_time_text, person_count_text, purpose, registered_at, removed_at";
+const LEDGER_COLS =
+  "persons_auto, persons_actual, visit_status, purpose_category, org_type, reviewed_by, reviewed_at, staff_note";
 
 export type InstitutionVisitPublic = {
   id: number;
@@ -30,20 +47,39 @@ export type InstitutionVisitPublic = {
   removed: boolean;
 };
 
-export type InstitutionVisitListRow = InstitutionVisitPublic & {
-  applicantName: string | null;
-  applicantTelMask: string | null;
-  past: boolean;
+// 기관방문 대장 정리 칸.
+export type InstitutionVisitLedger = {
+  visitStatus: VisitStatus;
+  personsAuto: number | null;
+  personsActual: number | null;
+  purposeCategory: PurposeCategory;
+  orgType: OrgType;
+  // 저장된 분류가 없어 화면에서 추정한 값인지(아직 아무도 정리하지 않음).
+  categoryGuessed: boolean;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  staffNote: string | null;
+  testCandidate: boolean; // 기관명·목적이 한두 글자 — 시험 신청 '후보'(표시만)
+  needsCheck: boolean; // 지난 방문인데 아직 '예정'
+  ledgerReady: boolean; // 정리 칸 SQL 적용됨(수정 가능)
 };
 
-export type InstitutionVisitDetail = InstitutionVisitPublic & {
-  // canSeeApplicant 가 false 면 둘 다 null(서버에서 아예 싣지 않음).
-  canSeeApplicant: boolean;
-  applicantName: string | null;
-  applicantTelMask: string | null;
-  hasTel: boolean;
-  firstSeenAt: string | null;
-};
+export type InstitutionVisitListRow = InstitutionVisitPublic &
+  InstitutionVisitLedger & {
+    applicantName: string | null;
+    applicantTelMask: string | null;
+    past: boolean;
+  };
+
+export type InstitutionVisitDetail = InstitutionVisitPublic &
+  InstitutionVisitLedger & {
+    // canSeeApplicant 가 false 면 둘 다 null(서버에서 아예 싣지 않음).
+    canSeeApplicant: boolean;
+    applicantName: string | null;
+    applicantTelMask: string | null;
+    hasTel: boolean;
+    firstSeenAt: string | null;
+  };
 
 type Raw = Record<string, unknown>;
 
@@ -60,7 +96,47 @@ function toPublic(r: Raw): InstitutionVisitPublic {
   };
 }
 
-// 신청자 정보(이름·연락처) — 시설관리(facility) 직무·M0.
+const intOrNull = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
+
+function toLedger(r: Raw, ledgerReady: boolean, today: string): InstitutionVisitLedger {
+  const name = (r.institution_name as string | null) ?? null;
+  const purpose = (r.purpose as string | null) ?? null;
+  const status: VisitStatus = isVisitStatus(r.visit_status) ? r.visit_status : "scheduled";
+  const pc = isPurposeCategory(r.purpose_category) ? r.purpose_category : null;
+  const ot = isOrgType(r.org_type) ? r.org_type : null;
+  // 저장된 값이 없으면(과거분 저장 전·SQL 적용 전) 글자에서 바로 뽑아 보여 줍니다.
+  const personsAuto = (ledgerReady ? intOrNull(r.persons_auto) : null) ?? parsePersons(r.person_count_text as string | null);
+  return {
+    visitStatus: status,
+    personsAuto,
+    personsActual: intOrNull(r.persons_actual),
+    purposeCategory: pc ?? guessPurposeCategory(purpose, name),
+    orgType: ot ?? guessOrgType(name, purpose),
+    categoryGuessed: !pc || !ot,
+    reviewedBy: (r.reviewed_by as string | null) ?? null,
+    reviewedAt: (r.reviewed_at as string | null) ?? null,
+    staffNote: (r.staff_note as string | null) ?? null,
+    testCandidate: status !== "test" && isTestCandidate(name, purpose),
+    needsCheck: needsVisitCheck(
+      { visit_status: status, visit_date: (r.visit_date as string | null) ?? null, removed_at: (r.removed_at as string | null) ?? null },
+      today,
+    ),
+    ledgerReady,
+  };
+}
+
+// 정리 칸 SQL 적용 전이면(42703 = 없는 칸) 칸 없이 다시 읽습니다.
+async function selectWithLedger<T>(
+  run: (cols: string) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>,
+  baseCols: string,
+): Promise<{ data: T | null; error: { code?: string; message: string } | null; ledgerReady: boolean }> {
+  const first = await run(`${baseCols}, ${LEDGER_COLS}`);
+  if (first.error?.code !== "42703") return { ...first, ledgerReady: true };
+  const second = await run(baseCols);
+  return { ...second, ledgerReady: false };
+}
+
+// 신청자 정보(이름·연락처)·정리 칸 수정 — 시설관리(facility) 직무·M0.
 export async function resolveVisitApplicantViewer(): Promise<SensitiveActor | null> {
   const a = await resolveSensitiveActor();
   return canRevealApplicantTel(a) ? a : null;
@@ -107,18 +183,30 @@ export async function institutionCalendarItems(start: string, end: string): Prom
 
 // 목록(시설관리) — 다가오는 방문(가까운 순) → 지난 방문(최근 순). 호출부가 권한 확인.
 export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]> {
-  const { data, error } = await supabaseAdmin
-    .from(TABLE)
-    .select(`${PUBLIC_COLS}, applicant_name, applicant_tel_mask`)
-    .order("visit_date", { ascending: false, nullsFirst: false })
-    .order("institution_visit_id", { ascending: false })
-    .limit(3000);
-  if (error) throw new Error(`기관방문 신청을 불러오지 못했습니다: ${error.message}`);
+  const rowsRaw: Raw[] = [];
+  let ledgerReady = true;
+  for (let from = 0; ; from += 1000) {
+    const r = await selectWithLedger<Raw[]>(
+      (cols) =>
+        supabaseAdmin
+          .from(TABLE)
+          .select(cols)
+          .order("visit_date", { ascending: false, nullsFirst: false })
+          .order("institution_visit_id", { ascending: false })
+          .range(from, from + 999) as unknown as PromiseLike<{ data: Raw[] | null; error: { code?: string; message: string } | null }>,
+      `${PUBLIC_COLS}, applicant_name, applicant_tel_mask`,
+    );
+    if (r.error) throw new Error(`기관방문 신청을 불러오지 못했습니다: ${r.error.message}`);
+    ledgerReady = r.ledgerReady;
+    rowsRaw.push(...(r.data ?? []));
+    if (!r.data || r.data.length < 1000) break;
+  }
   const today = kstTodayYmd();
-  const rows = ((data ?? []) as Raw[]).map((r) => {
+  const rows = rowsRaw.map((r) => {
     const v = toPublic(r);
     return {
       ...v,
+      ...toLedger(r, ledgerReady, today),
       applicantName: (r.applicant_name as string | null) ?? null,
       applicantTelMask: (r.applicant_tel_mask as string | null) ?? null,
       past: !!v.visitDate && v.visitDate < today,
@@ -133,16 +221,20 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
 export async function getInstitutionVisit(id: number): Promise<InstitutionVisitDetail | null> {
   if (!Number.isFinite(id) || id <= 0) return null;
   const viewer = await resolveVisitApplicantViewer();
-  const { data, error } = await supabaseAdmin
-    .from(TABLE)
-    .select(`${PUBLIC_COLS}, applicant_name, applicant_tel_mask, applicant_tel_enc, first_seen_at`)
-    .eq("institution_visit_id", id)
-    .maybeSingle();
-  if (error || !data) return null;
-  const r = data as Raw;
+  const r0 = await selectWithLedger<Raw>(
+    (cols) =>
+      supabaseAdmin.from(TABLE).select(cols).eq("institution_visit_id", id).maybeSingle() as unknown as PromiseLike<{
+        data: Raw | null;
+        error: { code?: string; message: string } | null;
+      }>,
+    `${PUBLIC_COLS}, applicant_name, applicant_tel_mask, applicant_tel_enc, first_seen_at`,
+  );
+  if (r0.error || !r0.data) return null;
+  const r = r0.data;
   const can = !!viewer;
   return {
     ...toPublic(r),
+    ...toLedger(r, r0.ledgerReady, kstTodayYmd()),
     canSeeApplicant: can,
     applicantName: can ? ((r.applicant_name as string | null) ?? null) : null,
     applicantTelMask: can ? ((r.applicant_tel_mask as string | null) ?? null) : null,
@@ -151,26 +243,52 @@ export async function getInstitutionVisit(id: number): Promise<InstitutionVisitD
   };
 }
 
-// 사업실적 참고값 — 그 해 월별 기관방문 신청 건수(방문일 기준, 홈페이지에서 삭제된 것 제외).
-//   key "YYYY-M". 실패하면 빈 객체.
-export async function institutionVisitCountsByMonth(year: number): Promise<Record<string, number>> {
+// '확인 필요'(지난 방문인데 아직 예정) — 확인할 일·목록 배지. 실패·SQL 적용 전이면 빈 목록.
+export async function visitsNeedingCheck(): Promise<{ id: number; name: string; visitDate: string }[]> {
   try {
     const { data, error } = await supabaseAdmin
       .from(TABLE)
-      .select("visit_date")
+      .select("institution_visit_id, institution_name, visit_date")
       .is("removed_at", null)
-      .gte("visit_date", `${year}-01-01`)
-      .lte("visit_date", `${year}-12-31`)
-      .limit(5000);
-    if (error) return {};
-    const out: Record<string, number> = {};
-    for (const r of (data ?? []) as { visit_date: string | null }[]) {
-      if (!r.visit_date) continue;
-      const k = `${Number(r.visit_date.slice(0, 4))}-${Number(r.visit_date.slice(5, 7))}`;
-      out[k] = (out[k] ?? 0) + 1;
-    }
-    return out;
+      .eq("visit_status", "scheduled")
+      .lt("visit_date", kstTodayYmd())
+      .order("visit_date", { ascending: true })
+      .limit(500);
+    if (error) return [];
+    return ((data ?? []) as Raw[]).map((r) => ({
+      id: Number(r.institution_visit_id),
+      name: visitName({ institution_name: (r.institution_name as string | null) ?? null }),
+      visitDate: String(r.visit_date),
+    }));
   } catch {
-    return {};
+    return [];
+  }
+}
+
+// 대관 자료 '기관 방문 (방문, 회의, 협약 등)' 예약일 — 통계 탭의 대조(읽기만).
+export async function rentalVisitDates(year: number): Promise<{ date: string; rooms: number; persons: number }[]> {
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("rental_reservations")
+      .select("reservation_date, person_total, program_name")
+      .is("removed_at", null)
+      .eq("status", "Y")
+      .ilike("program_name", "기관%방문%")
+      .gte("reservation_date", `${year}-01-01`)
+      .lte("reservation_date", `${year}-12-31`)
+      .limit(2000);
+    if (error) return [];
+    const byDate = new Map<string, { rooms: number; persons: number }>();
+    for (const r of (data ?? []) as Raw[]) {
+      const d = String(r.reservation_date);
+      const cur = byDate.get(d) ?? { rooms: 0, persons: 0 };
+      cur.rooms += 1;
+      // 한 방문이 여러 공간을 잡으면 공간마다 같은 인원이 적혀 있어 큰 값만 봅니다.
+      cur.persons = Math.max(cur.persons, Number(r.person_total) || 0);
+      byDate.set(d, cur);
+    }
+    return [...byDate.entries()].map(([date, v]) => ({ date, ...v })).sort((a, b) => a.date.localeCompare(b.date));
+  } catch {
+    return [];
   }
 }

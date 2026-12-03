@@ -10,6 +10,7 @@ import { revalidatePath } from "next/cache";
 import { isManagerAdmin } from "@/app/actions";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { runErpSync, type ErpRunResult } from "@/lib/erp/sync";
+import { syncInstitutions } from "@/lib/erp/institutionSync";
 
 async function gate(): Promise<void> {
   if (!(await isManagerAdmin())) throw new Error("관장·master 만 쓸 수 있습니다.");
@@ -275,6 +276,24 @@ export async function syncErpNow(): Promise<
     };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "동기화하지 못했습니다." };
+  }
+}
+
+// [기관방문 과거 자료 전체 가져오기] — 관장·master. ERP institutions 를 기간 없이 첫 신청부터 전부 받아
+//   과거분은 알림·공지 없이 저장만(notify_note='backfill'), 이미 있는 신청은 홈페이지 내용만 갱신.
+//   (lib/erp/institutionSync mode 'backfill')
+export async function backfillInstitutionVisits(): Promise<
+  { ok: true; fetched: number; upserted: number; note: string | null } | { ok: false; message: string }
+> {
+  try {
+    await gate();
+    const r = await syncInstitutions("manual", "backfill");
+    revalidatePath("/admin/erp");
+    revalidatePath("/hr/facility/institution-visits");
+    if (!r.ok) return { ok: false, message: r.error ?? "가져오지 못했습니다." };
+    return { ok: true, fetched: r.fetched, upserted: r.upserted, note: r.error };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "가져오지 못했습니다." };
   }
 }
 

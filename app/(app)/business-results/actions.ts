@@ -39,6 +39,18 @@ import {
   type RentalSnapshot,
 } from "@/lib/businessRentalSync";
 import { RENTAL_TABLE } from "@/lib/rental";
+import {
+  VISIT_SOURCE_TYPE,
+  formatVisitSyncSummary,
+  parseVisitSourceKey,
+  syncVisitsToBusinessResults,
+} from "@/lib/businessVisitSync";
+import { emptyRentalSyncSummary } from "@/lib/businessRentalSync";
+
+// 자동 반입 행(홈페이지 대관·기관방문) — 사람이 숫자·세부행을 고치면 manual_override 로 표시해
+//   다음 동기화가 덮지 않게 합니다(같은 규칙).
+const AUTO_SOURCE_TYPES = new Set<string>([RENTAL_SOURCE_TYPE, VISIT_SOURCE_TYPE]);
+const isAutoSource = (t: unknown) => typeof t === "string" && AUTO_SOURCE_TYPES.has(t);
 import { insertProgramRow, updateProgramRow } from "@/lib/businessProgramAdmin";
 import { canManageBusinessPrograms } from "@/lib/businessProgramAccess";
 
@@ -478,7 +490,7 @@ export async function saveBusinessResult(
         .maybeSingle();
       if (beforeError) throw new Error(beforeError.message);
       const prev = before as Record<string, unknown> | null;
-      if (prev?.source_type === RENTAL_SOURCE_TYPE) {
+      if (prev && isAutoSource(prev.source_type)) {
         for (const key of [
           "report_year",
           "report_month",
@@ -581,7 +593,7 @@ export async function saveResultDetails(
     // 홈페이지 대관 자동 행 — 세부행이 바뀌면 수기 수정으로 표시합니다
     //   (다음 동기화가 사람이 고친 세부행을 덮지 않게).
     let markManual = false;
-    if ((owner as { source_type: string | null }).source_type === RENTAL_SOURCE_TYPE) {
+    if (isAutoSource((owner as { source_type: string | null }).source_type)) {
       const { data: current, error: currentError } = await supabaseAdmin
         .from("business_result_details")
         .select(
@@ -1454,7 +1466,8 @@ async function loadRentalLinks(): Promise<RentalLink[]> {
 }
 
 export type RentalSyncActionResult =
-  | { ok: true; summary: RentalResultSyncSummary; text: string }
+  // visitText — 같은 달 '회의 및 기관방문' 자동 행(기관방문 대장) 결과 한 줄.
+  | { ok: true; summary: RentalResultSyncSummary; text: string; visitText?: string; visitOk?: boolean }
   | { ok: false; message: string };
 
 // [홈페이지 대관 다시 불러오기] — 직원 누구나. 수기 수정·제출 행은 숫자를
@@ -1466,8 +1479,16 @@ export async function resyncRentalResults(
   try {
     await requireUser();
     const summary = await syncRentalToBusinessResults({ year, month });
+    // 같은 달 기관방문 대장 → '회의 및 기관방문' 자동 행도 함께(같은 보호 규칙).
+    const visit = await syncVisitsToBusinessResults({ year, month });
     revalidatePath("/business-results");
-    return { ok: true, summary, text: formatRentalSyncSummary(summary) };
+    return {
+      ok: true,
+      summary,
+      text: formatRentalSyncSummary(summary),
+      visitText: formatVisitSyncSummary(visit),
+      visitOk: visit.errors.length === 0,
+    };
   } catch (e) {
     return actionError(e, "홈페이지 대관을 불러오지 못했습니다.");
   }
@@ -1485,11 +1506,8 @@ export async function convertRentalResultToManual(
       .eq("id", id)
       .maybeSingle();
     if (error) throw new Error(error.message);
-    if (
-      (data as { source_type: string | null } | null)?.source_type !==
-      RENTAL_SOURCE_TYPE
-    )
-      return { ok: false, message: "홈페이지 대관 자동 행이 아닙니다." };
+    if (!isAutoSource((data as { source_type: string | null } | null)?.source_type))
+      return { ok: false, message: "홈페이지 자동 행(대관·기관방문)이 아닙니다." };
     await writeBusinessResultRow(id, {
       manual_override: true,
       updated_by: user.name,
@@ -1520,6 +1538,19 @@ export async function revertRentalResult(
       source_key: string | null;
       status: string;
     } | null;
+    // 기관방문 자동 행 — 표시를 내리고 그 달을 다시 계산.
+    if (row?.source_type === VISIT_SOURCE_TYPE) {
+      const vk = parseVisitSourceKey(row.source_key);
+      if (!vk) return { ok: false, message: "기관방문 자동 행의 연·월을 읽지 못했습니다." };
+      if (row.status === "submitted") return { ok: false, message: "제출된 실적은 되돌릴 수 없습니다." };
+      await writeBusinessResultRow(id, { manual_override: false });
+      const v = await syncVisitsToBusinessResults({ year: vk.year, month: vk.month });
+      revalidatePath("/business-results");
+      if (v.errors.length > 0) return { ok: false, message: v.errors.join(" / ") };
+      const summary = emptyRentalSyncSummary(vk.year, vk.month, false);
+      if (v.action === "deleted") summary.deleted = 1;
+      return { ok: true, summary, text: formatVisitSyncSummary(v) };
+    }
     const key = parseRentalSourceKey(row?.source_key);
     if (!row || row.source_type !== RENTAL_SOURCE_TYPE || !key)
       return { ok: false, message: "홈페이지 대관 자동 행이 아닙니다." };

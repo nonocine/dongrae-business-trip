@@ -416,10 +416,10 @@ export const MENU_ITEMS: MenuItem[] = [
   {
     key: "facility-institution-visits",
     group: "facility",
-    label: "기관방문 신청",
+    label: "기관방문 대장",
     href: "/hr/facility/institution-visits",
     icon: "🏢",
-    desc: "홈페이지 기관방문 신청 조회 (조회 전용)",
+    desc: "홈페이지 기관방문 신청 + 방문 결과 정리·통계",
     show: { kind: "m0OrRole", role: "facility" },
   },
 

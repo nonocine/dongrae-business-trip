@@ -40,7 +40,6 @@ import { fmtKstDateTime } from "@/lib/datetime";
 import Tabs, { type TabItem } from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
 import Pager, { useUrlPageSlice } from "@/app/components/Pager";
-import { isMeetingVisitProgram } from "@/lib/erp/institutionFormat";
 
 type Tab =
   | "overview"
@@ -87,8 +86,11 @@ const promotionCategories = [
 ];
 const number = new Intl.NumberFormat("ko-KR");
 
-// 홈페이지 대관 자동 행(source_type='rental') 표기.
+// 홈페이지 자동 행 표기 — 대관(source_type='rental')·기관방문 대장('institution_visit').
 const RENTAL_SOURCE = "rental";
+const VISIT_SOURCE = "institution_visit";
+const isAutoRow = (r: { source_type: string | null }) => r.source_type === RENTAL_SOURCE || r.source_type === VISIT_SOURCE;
+const autoLabel = (r: { source_type: string | null }) => (r.source_type === VISIT_SOURCE ? "홈페이지 기관방문" : "홈페이지 대관");
 const badgeAuto =
   "rounded-full bg-brand-blue-soft px-2 py-0.5 text-[11px] font-bold text-brand-blue-strong";
 const badgeManual =
@@ -98,7 +100,7 @@ const badgeManual =
 //   다를 때만 비교 문구를 냅니다.
 function rentalSnapshotNote(row: BusinessResult): string | null {
   const snap = row.source_snapshot;
-  if (!snap || row.source_type !== RENTAL_SOURCE) return null;
+  if (!snap || !isAutoRow(row)) return null;
   if (!row.manual_override && row.status !== "submitted") return null;
   const same =
     snap.operating_days === row.operating_days &&
@@ -108,12 +110,16 @@ function rentalSnapshotNote(row: BusinessResult): string | null {
   if (same) return null;
   // 제출된 행은 제출 숫자를 그대로 둡니다(lib/businessRentalSync 규칙 a·d).
   if (!row.manual_override)
-    return `홈페이지 값과 다름: 대관 기준 ${number.format(snap.operating_days)}일 · ${number.format(snap.participants)}명 (제출된 숫자 유지)`;
+    return row.source_type === VISIT_SOURCE
+      ? `기관방문 대장과 다름: 방문함 ${number.format(snap.sessions)}건 · ${number.format(snap.participants)}명 (제출된 숫자 유지)`
+      : `홈페이지 값과 다름: 대관 기준 ${number.format(snap.operating_days)}일 · ${number.format(snap.participants)}명 (제출된 숫자 유지)`;
   // "MM.DD HH:mm" → "MM/DD HH:mm"
   const at = fmtKstDateTime(snap.synced_at ?? row.source_synced_at, {
     year: false,
   }).replace(".", "/");
-  return `홈페이지 값: ${number.format(snap.operating_days)}일 · ${number.format(snap.participants)}명 (${at} 기준)`;
+  return row.source_type === VISIT_SOURCE
+    ? `기관방문 대장 값: 방문함 ${number.format(snap.sessions)}건 · ${number.format(snap.participants)}명 (${at} 기준)`
+    : `홈페이지 값: ${number.format(snap.operating_days)}일 · ${number.format(snap.participants)}명 (${at} 기준)`;
 }
 
 // 홍보내용은 여러 줄입니다(제목·설명 통합, 김민정 9/16). 목록에서는 첫 줄만 보여
@@ -176,7 +182,6 @@ export default function BusinessResultsDashboard({
   endMonth,
   data,
   currentUser,
-  institutionVisitCounts = {},
 }: {
   year: number;
   month: number;
@@ -185,8 +190,6 @@ export default function BusinessResultsDashboard({
   endMonth: number;
   data: BusinessResultsData;
   currentUser: string;
-  // 홈페이지 기관방문 신청 월별 건수(key "YYYY-M", 방문일 기준) — 참고값만.
-  institutionVisitCounts?: Record<string, number>;
 }) {
   const router = useRouter();
   // 화면 탭(주소 ?tab=) — 새로 고침·링크·뒤로가기에도 보던 탭이 남게(화면 탭 정리 2단계).
@@ -422,10 +425,11 @@ export default function BusinessResultsDashboard({
           `수기 실적이 2개 이상인 ${s.skippedMultipleManual}건 건너뜀(정리 필요)`,
       ].filter(Boolean);
       setNotice({
-        ok: s.errors.length === 0,
+        ok: s.errors.length === 0 && res.visitOk !== false,
         text:
           `홈페이지 대관 불러오기: ${parts.length ? parts.join(" · ") : "바뀐 내용 없음"}` +
-          (s.errors.length ? ` · 오류: ${s.errors.join(" / ")}` : ""),
+          (s.errors.length ? ` · 오류: ${s.errors.join(" / ")}` : "") +
+          (res.visitText ? ` / ${res.visitText}` : ""),
       });
       router.refresh();
     });
@@ -435,7 +439,7 @@ export default function BusinessResultsDashboard({
   function convertToManual(row: BusinessResult) {
     if (
       !confirm(
-        `'${row.program_name}' ${row.report_month}월 실적을 수기로 전환할까요?\n이후 홈페이지 대관이 바뀌어도 숫자를 덮지 않습니다.`,
+        `'${row.program_name}' ${row.report_month}월 실적을 수기로 전환할까요?\n이후 ${autoLabel(row)}이(가) 바뀌어도 숫자를 덮지 않습니다.`,
       )
     )
       return;
@@ -454,7 +458,7 @@ export default function BusinessResultsDashboard({
   function revertToRental(row: BusinessResult) {
     if (
       !confirm(
-        `'${row.program_name}' ${row.report_month}월 실적을 홈페이지 대관 값으로 되돌릴까요?\n수기로 고친 숫자와 세부 실적이 홈페이지 값으로 바뀝니다.`,
+        `'${row.program_name}' ${row.report_month}월 실적을 ${autoLabel(row)} 값으로 되돌릴까요?\n수기로 고친 숫자와 세부 실적이 ${autoLabel(row)} 값으로 바뀝니다.`,
       )
     )
       return;
@@ -470,8 +474,10 @@ export default function BusinessResultsDashboard({
         ok: true,
         text:
           res.summary.deleted > 0
-            ? "홈페이지 예약이 모두 취소되어 실적 행을 지웠습니다."
-            : "홈페이지 대관 값으로 되돌렸습니다.",
+            ? row.source_type === VISIT_SOURCE
+              ? "방문함으로 표시된 기관방문이 없어 실적 행을 지웠습니다."
+              : "홈페이지 예약이 모두 취소되어 실적 행을 지웠습니다."
+            : `${autoLabel(row)} 값으로 되돌렸습니다.`,
       });
       router.refresh();
     });
@@ -660,7 +666,7 @@ export default function BusinessResultsDashboard({
                 onClick={resyncRental}
                 title="홈페이지 대관 기록으로 이 달 자동 실적을 다시 계산합니다. 수기로 고친 행과 제출된 행의 숫자는 바꾸지 않습니다."
               >
-                홈페이지 대관 다시 불러오기
+                홈페이지 대관·기관방문 다시 불러오기
               </button>
             )}
             <span className={badgeNeutral}>공동 저장</span>
@@ -1131,12 +1137,12 @@ export default function BusinessResultsDashboard({
                         {r.report_month}월 ·{" "}
                         {r.status === "submitted" ? "제출" : "작성 중"}
                       </span>
-                      {r.source_type === RENTAL_SOURCE && (
+                      {isAutoRow(r) && (
                         <span className={`ml-2 ${badgeAuto}`}>
-                          자동 · 홈페이지 대관
+                          자동 · {autoLabel(r)}
                         </span>
                       )}
-                      {r.source_type === RENTAL_SOURCE && r.manual_override && (
+                      {isAutoRow(r) && r.manual_override && (
                         <span className={`ml-1 ${badgeManual}`}>수기 수정됨</span>
                       )}
                     </div>
@@ -1152,7 +1158,7 @@ export default function BusinessResultsDashboard({
                       >
                         수정
                       </button>
-                      {r.source_type === RENTAL_SOURCE ? (
+                      {isAutoRow(r) ? (
                         // 자동 행 — 삭제 대신 [수기로 전환] / [홈페이지 값으로 되돌리기].
                         r.manual_override ? (
                           r.status !== "submitted" && (
@@ -1162,7 +1168,7 @@ export default function BusinessResultsDashboard({
                               className="rounded-lg border border-line px-3 py-1.5 text-xs font-bold text-ink-muted hover:bg-surface"
                               onClick={() => revertToRental(r)}
                             >
-                              홈페이지 값으로 되돌리기
+                              {r.source_type === VISIT_SOURCE ? "기관방문 대장 값으로 되돌리기" : "홈페이지 값으로 되돌리기"}
                             </button>
                           )
                         ) : (
@@ -1197,14 +1203,6 @@ export default function BusinessResultsDashboard({
                   {rentalSnapshotNote(r) && (
                     <p className="mt-0.5 text-xs text-ink-hint">
                       {rentalSnapshotNote(r)}
-                    </p>
-                  )}
-                  {isMeetingVisitProgram(r.program_name) && (
-                    // 참고값만 — 실적 숫자는 담당자가 입력한 그대로 둡니다.
-                    <p className="mt-0.5 text-xs text-ink-hint">
-                      참고: 홈페이지 기관방문 신청 {r.report_month}월{" "}
-                      {number.format(institutionVisitCounts[`${r.report_year}-${r.report_month}`] ?? 0)}건
-                      (방문일 기준 · 실적 숫자에 자동 반영하지 않음)
                     </p>
                   )}
                 </div>

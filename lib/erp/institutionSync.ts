@@ -20,6 +20,14 @@ import "server-only";
 //       내용이 바뀌면 공지 갱신, 사라지면 공지 내림(expires_at = 지금).
 //     - 첫 연동(성공한 institutions 실행이 한 번도 없을 때)은 저장만 — 알림·공지 없음.
 //     - 방문일이 이미 지난 신청은 알림·공지 없이 표시만.
+//   * 과거 전체 가져오기(mode 'backfill', /admin/erp 버튼 — 2026-12 기관방문 대장):
+//     start_date/end_date 를 둘 다 빼면 ERP 가 첫 신청부터 전부(신청번호 오름차순) 줍니다.
+//     우리가 이미 가진 가장 큰 번호 이하의 새 신청은 알림·공지 없이 저장만(notify_note='backfill'),
+//     그보다 큰 번호(정말 새 신청)는 평소처럼 알림 대기. 이미 있는 신청은 홈페이지 내용만 갱신.
+//     사라진 신청 표시(removed_at)는 하지 않습니다(아침 7시 −30~+180일 범위에서만).
+//   * 기관방문 대장 정리 칸(visit_status·persons_actual·reviewed_* ·staff_note)은 동기화가 건드리지 않습니다.
+//     자동 칸만: persons_auto(인원 글자가 바뀌면 다시 뽑음), purpose_category·org_type(비어 있을 때만 추정).
+//     정리 칸 SQL(erp_institution_visit_ledger) 적용 전이면 자동 칸 없이 예전처럼 동작합니다.
 //   ⚠️ 신청자 이름·연락처는 슬랙·공지·로그·오류 문구에 넣지 않습니다.
 // =====================================================================
 
@@ -37,8 +45,9 @@ import {
   visitSlackText,
   type VisitPublic,
 } from "@/lib/erp/institutionFormat";
+import { guessOrgType, guessPurposeCategory, parsePersons } from "@/lib/erp/institutionClassify";
 
-export type InstitutionsMode = "auto" | "full" | "incremental";
+export type InstitutionsMode = "auto" | "full" | "incremental" | "backfill";
 
 const API = "institutions";
 const TABLE = "erp_institution_visits";
@@ -313,17 +322,52 @@ async function processPending(): Promise<{ sent: number; failed: number }> {
 // --- 본체 -------------------------------------------------------------------
 type Existing = Row & { institution_visit_id: number; removed_at: string | null; notice_id: string | null };
 
-async function loadExisting(ids: number[]): Promise<Map<number, Existing>> {
+const AUTO_COLS = "persons_auto, purpose_category, org_type";
+
+// ledger=false — 정리 칸 SQL 적용 전(칸 없음). 그때는 자동 칸을 쓰지 않습니다.
+async function loadExisting(ids: number[]): Promise<{ map: Map<number, Existing>; ledger: boolean }> {
   const m = new Map<number, Existing>();
+  let ledger = true;
   for (let i = 0; i < ids.length; i += 200) {
-    const { data, error } = await supabaseAdmin
+    const base = `institution_visit_id, ${FIELDS.join(", ")}, applicant_tel_enc, removed_at, notice_id`;
+    let { data, error } = await supabaseAdmin
       .from(TABLE)
-      .select(`institution_visit_id, ${FIELDS.join(", ")}, applicant_tel_enc, removed_at, notice_id`)
+      .select(ledger ? `${base}, ${AUTO_COLS}` : base)
       .in("institution_visit_id", ids.slice(i, i + 200));
+    if (error?.code === "42703" && ledger) {
+      ledger = false;
+      ({ data, error } = await supabaseAdmin.from(TABLE).select(base).in("institution_visit_id", ids.slice(i, i + 200)));
+    }
     if (error) throw new Error(`${TABLE} 읽기 실패(${error.code ?? "?"}): ${error.message}`);
     for (const r of (data ?? []) as unknown as Existing[]) m.set(Number(r.institution_visit_id), r);
   }
-  return m;
+  if (ids.length === 0) ledger = await hasLedgerColumns();
+  return { map: m, ledger };
+}
+
+async function hasLedgerColumns(): Promise<boolean> {
+  const { error } = await supabaseAdmin.from(TABLE).select(AUTO_COLS).limit(1);
+  return !error;
+}
+
+// 새 신청의 자동 칸.
+function autoColumns(cols: Mapped["cols"]): Row {
+  return {
+    persons_auto: parsePersons(cols.person_count_text),
+    purpose_category: guessPurposeCategory(cols.purpose, cols.institution_name),
+    org_type: guessOrgType(cols.institution_name, cols.purpose),
+  };
+}
+
+// 이미 있는 신청의 자동 칸 — 인원 글자가 바뀌었거나 비어 있으면 다시, 분류는 비어 있을 때만.
+function autoPatchFor(ex: Existing, cols: Mapped["cols"]): Row {
+  const p: Row = {};
+  const persons = parsePersons(cols.person_count_text);
+  const textChanged = !sameValue("person_count_text", ex.person_count_text, cols.person_count_text);
+  if ((textChanged || ex.persons_auto == null) && (ex.persons_auto ?? null) !== persons) p.persons_auto = persons;
+  if (ex.purpose_category == null) p.purpose_category = guessPurposeCategory(cols.purpose, cols.institution_name);
+  if (ex.org_type == null) p.org_type = guessOrgType(cols.institution_name, cols.purpose);
+  return p;
 }
 
 export async function syncInstitutions(trigger: ErpSyncTrigger, mode: InstitutionsMode = "auto"): Promise<ErpRunResult> {
@@ -332,16 +376,24 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
     return { api: API, ok: true, fetched: 0, upserted: 0, removed: 0, error: "ERP_API_KEY_INSTITUTIONS 미설정 — 건너뜀", range: null };
   }
   const bootstrap = !(await hadSuccessfulRun());
-  const full = mode === "full" || bootstrap || (mode === "auto" && trigger === "cron" && kstHour() === FULL_SYNC_KST_HOUR);
-  const range = full ? institutionFullRange() : incrementalRange();
+  const backfill = mode === "backfill";
+  const full = !backfill && (mode === "full" || bootstrap || (mode === "auto" && trigger === "cron" && kstHour() === FULL_SYNC_KST_HOUR));
+  const range = backfill ? null : full ? institutionFullRange() : incrementalRange();
 
   return withRun(API, trigger, range, async () => {
     const notes: string[] = [];
     let r: { data: Row[]; truncated: boolean };
-    if (full) {
-      r = await erpGetAll("institutions", { start_date: range.start, end_date: range.end }, { maxPages: PAGE_LIMIT });
+    // 과거 전체 — 이 번호 이하의 새 신청은 지난 신청(알림 없음), 더 크면 정말 새 신청(알림 대기).
+    const backfillMax = backfill ? await maxKnownId() : null;
+    if (backfill) {
+      // 기간을 둘 다 빼면 첫 신청부터 전부(신청번호 오름차순, page_size 500·next_cursor).
+      r = await erpGetAll("institutions", {}, { maxPages: PAGE_LIMIT });
+      notes.push("과거 전체 가져오기");
+    } else if (full) {
+      const fr = range!;
+      r = await erpGetAll("institutions", { start_date: fr.start, end_date: fr.end }, { maxPages: PAGE_LIMIT });
     } else {
-      r = await fetchAfter(range, await maxKnownId());
+      r = await fetchAfter(range!, await maxKnownId());
     }
     if (r.truncated) notes.push("페이지 상한 도달");
 
@@ -350,8 +402,9 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
       const m = mapRow(x);
       if (m) byId.set(m.id, m);
     }
-    const existing = await loadExisting([...byId.keys()]);
+    const { map: existing, ledger } = await loadExisting([...byId.keys()]);
     const now = new Date().toISOString();
+    let backfilled = 0;
 
     const inserts: Row[] = [];
     const seenOnly: number[] = [];
@@ -359,31 +412,44 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
     for (const m of byId.values()) {
       const ex = existing.get(m.id);
       if (!ex) {
+        const past = backfill && !bootstrap && (backfillMax == null || m.id <= backfillMax);
+        if (past) backfilled++;
         inserts.push({
           institution_visit_id: m.id,
           ...m.cols,
           ...telColumns(m),
+          ...(ledger ? autoColumns(m.cols) : {}),
           raw: m.raw,
           first_seen_at: now,
           last_seen_at: now,
           synced_at: now,
           removed_at: null,
-          // 첫 연동은 저장만(이미 있던 과거·미래 신청에 알림·공지를 보내지 않음).
-          notified_at: bootstrap ? now : null,
-          notify_note: bootstrap ? "initial(첫 연동 — 알림 없음)" : null,
+          // 첫 연동·과거 전체 가져오기는 저장만(이미 있던 과거·미래 신청에 알림·공지를 보내지 않음).
+          notified_at: bootstrap || past ? now : null,
+          notify_note: bootstrap ? "initial(첫 연동 — 알림 없음)" : past ? "backfill" : null,
         });
         continue;
       }
-      // 평소 실행은 새 신청만 — 이미 가진 번호는 건너뜁니다(변경 반영은 7시 전체 실행).
-      if (!full) continue;
+      // 평소 실행은 새 신청만 — 이미 가진 번호는 건너뜁니다(변경 반영은 7시 전체 실행·과거 전체 가져오기).
+      if (!full && !backfill) continue;
       const fieldsChanged = FIELDS.some((c) => !sameValue(c, ex[c], m.cols[c]));
       const telChanged = !sameTel(ex.applicant_tel_enc, m.tel);
       const revived = ex.removed_at != null;
+      const autoPatch = ledger ? autoPatchFor(ex, m.cols) : {};
       if (!fieldsChanged && !telChanged && !revived) {
-        seenOnly.push(m.id);
+        if (Object.keys(autoPatch).length) {
+          const { error } = await supabaseAdmin
+            .from(TABLE)
+            .update({ ...autoPatch, last_seen_at: now, synced_at: now })
+            .eq("institution_visit_id", m.id);
+          if (error) throw new Error(`${TABLE} 자동 칸 채우기 실패(${error.code ?? "?"}): ${error.message}`);
+        } else {
+          seenOnly.push(m.id);
+        }
         continue;
       }
-      const patch: Row = { ...m.cols, raw: m.raw, last_seen_at: now, synced_at: now, removed_at: null };
+      // 홈페이지 내용만 — 정리 칸(visit_status·persons_actual·메모 등)은 보내지 않습니다.
+      const patch: Row = { ...m.cols, ...autoPatch, raw: m.raw, last_seen_at: now, synced_at: now, removed_at: null };
       if (telChanged) Object.assign(patch, telColumns(m));
       const { error } = await supabaseAdmin.from(TABLE).update(patch).eq("institution_visit_id", m.id);
       if (error) throw new Error(`${TABLE} 갱신 실패(${error.code ?? "?"}): ${error.message}`);
@@ -412,7 +478,7 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
 
     // 사라진 신청 — 전체 실행에서만, 응답이 다 왔을 때만(잘못 지우지 않게).
     let removed = 0;
-    if (full && !r.truncated) {
+    if (full && range && !r.truncated) {
       const gone: { id: number; notice: string | null }[] = [];
       for (let from = 0; ; from += 1000) {
         const { data, error } = await supabaseAdmin
@@ -446,6 +512,8 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
       notes.push("사라진 건 처리 생략");
     }
 
+    if (backfill) notes.push(`과거분 저장 ${backfilled}건(알림 없음)`);
+    if (!ledger) notes.push("정리 칸 SQL 적용 전 — 자동 분류 생략");
     if (bootstrap) {
       notes.push(`첫 연동 — 알림 없이 저장 ${inserts.length}건`);
     } else {

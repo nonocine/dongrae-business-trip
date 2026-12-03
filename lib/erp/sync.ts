@@ -26,6 +26,8 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { erpGet, erpGetAll, type ErpApi } from "@/lib/erp/client";
 import { withRun, type ErpRunResult, type ErpSyncTrigger } from "@/lib/erp/runLog";
 import { syncInstitutions, type InstitutionsMode } from "@/lib/erp/institutionSync";
+import { syncVisitsToBusinessResults } from "@/lib/businessVisitSync";
+import { kstCurrentAndPreviousMonth } from "@/lib/businessRentalSync";
 
 export type { ErpRunResult, ErpSyncTrigger } from "@/lib/erp/runLog";
 export type ErpSyncApi = ErpApi;
@@ -533,6 +535,16 @@ export async function runErpSync(
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     results.push({ api: "institutions", ok: false, fetched: 0, upserted: 0, removed: 0, error: msg.slice(0, 500), range: null });
+  }
+  // 기관방문 대장 → 사업실적 '회의 및 기관방문' 자동 행(이번 달·지난달). 직원이 방문함으로 바꿀 때도
+  //   바로 계산하지만, 홈페이지 인원 글자가 바뀐 경우 등을 위해 동기화 때 한 번 더(제출·수기 행은 숫자 보존).
+  for (const { year, month } of kstCurrentAndPreviousMonth()) {
+    try {
+      const v = await syncVisitsToBusinessResults({ year, month });
+      if (v.errors.length) console.warn("[erp-sync] 기관방문 실적:", v.errors.join(" / "));
+    } catch (e) {
+      console.warn("[erp-sync] 기관방문 실적 실패:", e instanceof Error ? e.message : String(e));
+    }
   }
   let link: ErpLinkSummary | null = null;
   let linkError: string | null = null;

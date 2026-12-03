@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import {
   addPriorErpAccount,
   applyErpMerge,
+  backfillInstitutionVisits,
   linkErpEmployee,
   promoteErpAccount,
   removePriorErpAccount,
@@ -79,6 +80,26 @@ export default function ErpStatusBoard({ data }: { data: ErpStatusData }) {
     });
   }
 
+  function backfillVisits() {
+    if (
+      !window.confirm(
+        "홈페이지 기관방문 신청을 첫 신청부터 전부 가져옵니다.\n" +
+          "과거 신청은 슬랙 알림·공지 없이 저장만 하고, 이미 있는 신청은 홈페이지 내용만 갱신합니다(정리한 칸은 그대로).\n\n진행할까요?",
+      )
+    )
+      return;
+    setMsg(null);
+    start(async () => {
+      const r = await backfillInstitutionVisits();
+      setMsg(
+        r.ok
+          ? { ok: true, text: `기관방문 과거 자료: ${r.fetched}건 받음 · ${r.upserted}건 저장·갱신${r.note ? ` (${r.note})` : ""}` }
+          : { ok: false, text: `기관방문 과거 자료 가져오기 실패: ${r.message}` },
+      );
+      router.refresh();
+    });
+  }
+
   return (
     <div className="space-y-5">
       <section className={cardCls}>
@@ -86,9 +107,20 @@ export default function ErpStatusBoard({ data }: { data: ErpStatusData }) {
           <p className="text-xs text-ink-hint">
             ERP 가 원본이고 동업자씨는 받아 적기만 합니다. 자동 동기화: 매일 07:00 · 12:00 · 18:00(한국시간).
           </p>
-          <button type="button" className={btnPrimary} disabled={pending} onClick={syncNow}>
-            {pending ? "동기화 중…(최대 몇 분)" : "지금 동기화"}
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="inline-flex h-10 items-center rounded-lg border border-line bg-card px-4 text-sm font-medium text-ink-body hover:bg-surface disabled:opacity-60 sm:h-[38px]"
+              disabled={pending}
+              onClick={backfillVisits}
+              title="ERP 기관방문 신청을 기간 없이 첫 신청부터 전부 받습니다(알림 없음)"
+            >
+              기관방문 과거 자료 전체 가져오기
+            </button>
+            <button type="button" className={btnPrimary} disabled={pending} onClick={syncNow}>
+              {pending ? "처리 중…(최대 몇 분)" : "지금 동기화"}
+            </button>
+          </div>
         </div>
         {msg && <p className={`mt-3 ${msg.ok ? noticeSuccess : noticeError}`}>{msg.text}</p>}
         <div className="mt-3 overflow-x-auto">
