@@ -22,6 +22,11 @@ export type PurposeCategory = (typeof PURPOSE_CATEGORIES)[number];
 export const ORG_TYPES = ["학교", "대학", "청소년기관", "행정기관", "복지기관", "민간·기업", "기타"] as const;
 export type OrgType = (typeof ORG_TYPES)[number];
 
+// 사업실적 청소년/기타 구분 — 대관 실적과 같은 기준(김혜지 팀장 결정: 청소년 = 초·중·고·학교밖·대학생).
+//   기관 유형 '학교'·'대학' → 청소년, 나머지 → 기타. 사업실적 자동 행·통계 탭·엑셀이 모두 이 함수를 씁니다.
+export const YOUTH_ORG_TYPES: readonly OrgType[] = ["학교", "대학"];
+export const isYouthOrgType = (v: string | null | undefined): boolean => v != null && (YOUTH_ORG_TYPES as readonly string[]).includes(v);
+
 export const isVisitStatus = (v: unknown): v is VisitStatus => (VISIT_STATUSES as readonly unknown[]).includes(v);
 export const isPurposeCategory = (v: unknown): v is PurposeCategory => (PURPOSE_CATEGORIES as readonly unknown[]).includes(v);
 export const isOrgType = (v: unknown): v is OrgType => (ORG_TYPES as readonly unknown[]).includes(v);

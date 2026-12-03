@@ -7,7 +7,7 @@
 // =====================================================================
 
 import ExcelJS from "exceljs";
-import { VISIT_STATUS_LABEL, visitPersons, type OrgType, type PurposeCategory, type VisitStatus } from "@/lib/erp/institutionClassify";
+import { isYouthOrgType, VISIT_STATUS_LABEL, visitPersons, type OrgType, type PurposeCategory, type VisitStatus } from "@/lib/erp/institutionClassify";
 import type { VisitYearStats } from "@/lib/erp/institutionStats";
 
 const NAVY = "FF1F3A5F";
@@ -44,14 +44,14 @@ export async function buildInstitutionVisitWorkbook(input: { title: string; stat
 
   // --- 시트 1 ---
   const ws = wb.addWorksheet("연간 통계");
-  ws.columns = [{ width: 18 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }];
+  ws.columns = [{ width: 18 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }, { width: 12 }];
   ws.addRow([input.title]).font = { bold: true, size: 13 };
-  ws.addRow(["기준: 방문함만 실적 · 미확인(지난 방문인데 예정) 따로 · 시험 신청·취소 제외"]).font = { size: 9, color: { argb: "FF666666" } };
+  ws.addRow(["기준: 방문함만 실적 · 미확인(지난 방문인데 예정) 따로 · 시험 신청·취소 제외 · 청소년 = 기관 유형 학교·대학(사업실적과 같음)"]).font = { size: 9, color: { argb: "FF666666" } };
   ws.addRow([]);
-  ws.addRow(["월", "방문(건)", "인원(명)", "미확인(건)", "예정(건)"]);
+  ws.addRow(["월", "방문(건)", "인원(명)", "청소년(명)", "기타(명)", "미확인(건)", "예정(건)"]);
   header(ws, ws.rowCount);
-  for (const m of stats.months) ws.addRow([`${m.month}월`, m.visits, m.persons, m.unconfirmed, m.scheduled]);
-  const total = ws.addRow(["합계", stats.visited, stats.visitedPersons, stats.unconfirmed, stats.upcoming]);
+  for (const m of stats.months) ws.addRow([`${m.month}월`, m.visits, m.persons, m.youth, m.other, m.unconfirmed, m.scheduled]);
+  const total = ws.addRow(["합계", stats.visited, stats.visitedPersons, stats.youthPersons, stats.otherPersons, stats.unconfirmed, stats.upcoming]);
   total.font = { bold: true };
   total.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOTAL_FILL } };
   ws.addRow([]);
@@ -73,7 +73,7 @@ export async function buildInstitutionVisitWorkbook(input: { title: string; stat
   header(ws, ws.rowCount);
   for (const x of stats.topInstitutions) ws.addRow([x.name, x.count, x.persons]);
   ws.getColumn(1).width = 34;
-  for (const c of [2, 3, 4, 5]) ws.getColumn(c).numFmt = "#,##0";
+  for (const c of [2, 3, 4, 5, 6, 7]) ws.getColumn(c).numFmt = "#,##0";
 
   // --- 시트 2 ---
   const ds = wb.addWorksheet("상세 목록");
@@ -83,6 +83,7 @@ export async function buildInstitutionVisitWorkbook(input: { title: string; stat
     { header: "시간", key: "time", width: 14 },
     { header: "기관명", key: "name", width: 32 },
     { header: "기관 유형", key: "org", width: 11 },
+    { header: "구분", key: "youth", width: 8 },
     { header: "목적 분류", key: "cat", width: 10 },
     { header: "상태", key: "status", width: 10 },
     { header: "신청 인원(글자)", key: "ptext", width: 14 },
@@ -100,6 +101,7 @@ export async function buildInstitutionVisitWorkbook(input: { title: string; stat
       time: r.visitTime ?? "",
       name: r.institutionName,
       org: r.orgType,
+      youth: isYouthOrgType(r.orgType) ? "청소년" : "기타",
       cat: r.purposeCategory,
       status: r.needsCheck ? "확인 필요" : VISIT_STATUS_LABEL[r.visitStatus],
       ptext: r.personsText ?? "",

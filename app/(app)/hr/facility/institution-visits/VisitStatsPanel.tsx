@@ -55,10 +55,10 @@ export default function VisitStatsPanel({
         </div>
         <p className="mb-2 text-[11px] text-ink-hint">
           실적 기준은 &lsquo;방문함&rsquo;만입니다. 방문일이 지났는데 아직 &lsquo;예정&rsquo;인 신청은 미확인으로 따로 셉니다. 시험 신청·취소는 뺍니다.
-          방문률 = 방문함 ÷ (방문일이 지난 신청 중 시험·취소 제외).
+          방문률 = 방문함 ÷ (방문일이 지난 신청 중 시험·취소 제외). 청소년 = 기관 유형 학교·대학(사업실적·대관 실적과 같은 기준), 나머지는 기타.
         </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-          {card("방문함", `${fmt.format(stats.visited)}건`, `${fmt.format(stats.visitedPersons)}명`)}
+          {card("방문함", `${fmt.format(stats.visited)}건`, `${fmt.format(stats.visitedPersons)}명(청소년 ${fmt.format(stats.youthPersons)} · 기타 ${fmt.format(stats.otherPersons)})`)}
           {card("미확인", `${fmt.format(stats.unconfirmed)}건`, "지난 방문 · 상태 정리 필요")}
           {card("방문률", pct(stats.visitRate), `노쇼 ${stats.noShow} · 미확인 ${stats.unconfirmed} 포함 분모`)}
           {card("신청", `${fmt.format(stats.applications)}건`, `예정 ${stats.upcoming} · 취소 ${stats.cancelled} · 시험 ${stats.test}`)}
@@ -68,12 +68,14 @@ export default function VisitStatsPanel({
       <section className={cardCls}>
         <h3 className="mb-2 text-sm font-bold text-navy">{stats.year}년 월별</h3>
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[520px] text-sm">
+          <table className="w-full min-w-[620px] text-sm">
             <thead>
               <tr className={tableHeadCls}>
                 <th className="px-2 py-1.5 text-left">월</th>
                 <th className="px-2 py-1.5 text-right">방문(건)</th>
                 <th className="px-2 py-1.5 text-right">인원(명)</th>
+                <th className="px-2 py-1.5 text-right">청소년</th>
+                <th className="px-2 py-1.5 text-right">기타</th>
                 <th className="px-2 py-1.5 text-right">미확인</th>
                 <th className="px-2 py-1.5 text-right">예정</th>
                 <th className="w-[40%] px-2 py-1.5 text-left">막대</th>
@@ -85,6 +87,8 @@ export default function VisitStatsPanel({
                   <td className="px-2 py-1.5">{m.month}월</td>
                   <td className="px-2 py-1.5 text-right font-semibold">{m.visits || ""}</td>
                   <td className="px-2 py-1.5 text-right">{m.persons ? fmt.format(m.persons) : ""}</td>
+                  <td className="px-2 py-1.5 text-right text-ink-muted">{m.youth ? fmt.format(m.youth) : ""}</td>
+                  <td className="px-2 py-1.5 text-right text-ink-muted">{m.other ? fmt.format(m.other) : ""}</td>
                   <td className="px-2 py-1.5 text-right text-warning">{m.unconfirmed || ""}</td>
                   <td className="px-2 py-1.5 text-right text-ink-hint">{m.scheduled || ""}</td>
                   <td className="px-2 py-1.5">
@@ -99,6 +103,8 @@ export default function VisitStatsPanel({
                 <td className="px-2 py-1.5">합계</td>
                 <td className="px-2 py-1.5 text-right">{fmt.format(stats.visited)}</td>
                 <td className="px-2 py-1.5 text-right">{fmt.format(stats.visitedPersons)}</td>
+                <td className="px-2 py-1.5 text-right">{fmt.format(stats.youthPersons)}</td>
+                <td className="px-2 py-1.5 text-right">{fmt.format(stats.otherPersons)}</td>
                 <td className="px-2 py-1.5 text-right text-warning">{stats.unconfirmed || ""}</td>
                 <td className="px-2 py-1.5 text-right text-ink-hint">{stats.upcoming || ""}</td>
                 <td className="px-2 py-1.5 text-[11px] font-normal text-ink-hint">■ 방문함 ■ 미확인</td>

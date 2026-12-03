@@ -5,9 +5,11 @@
 //   · 미확인 = 방문일이 지났는데 아직 '예정' — 따로 셉니다(실적에 넣지 않음).
 //   · 시험 신청(test)·취소(cancelled)·홈페이지에서 삭제된 신청은 뺍니다.
 //   · 방문률 = 방문함 ÷ (방문일이 지난 신청 중 시험·취소 제외 = 방문함 + 노쇼 + 미확인).
+//   · 청소년/기타 인원 = 사업실적과 같은 기준(isYouthOrgType: 학교·대학 → 청소년).
 // =====================================================================
 
 import {
+  isYouthOrgType,
   ORG_TYPES,
   PURPOSE_CATEGORIES,
   visitPersons,
@@ -29,13 +31,15 @@ export type StatsVisit = {
   needsCheck: boolean;
 };
 
-export type MonthStat = { month: number; visits: number; persons: number; unconfirmed: number; scheduled: number };
+export type MonthStat = { month: number; visits: number; persons: number; youth: number; other: number; unconfirmed: number; scheduled: number };
 
 export type VisitYearStats = {
   year: number;
   applications: number; // 그 해 신청(시험·삭제 제외, 취소 포함)
   visited: number;
   visitedPersons: number;
+  youthPersons: number; // 방문함 인원 중 청소년(학교·대학)
+  otherPersons: number;
   unconfirmed: number;
   noShow: number;
   cancelled: number;
@@ -58,12 +62,14 @@ export function visitYears(rows: Pick<StatsVisit, "visitDate">[], today: string)
 
 export function computeVisitStats(all: StatsVisit[], year: number, today: string): VisitYearStats {
   const rows = all.filter((r) => !r.removed && r.visitDate && Number(r.visitDate.slice(0, 4)) === year);
-  const months: MonthStat[] = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, visits: 0, persons: 0, unconfirmed: 0, scheduled: 0 }));
+  const months: MonthStat[] = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, visits: 0, persons: 0, youth: 0, other: 0, unconfirmed: 0, scheduled: 0 }));
   const purpose = new Map<PurposeCategory, { count: number; persons: number }>();
   const org = new Map<OrgType, { count: number; persons: number }>();
   const inst = new Map<string, { name: string; count: number; persons: number }>();
   let visited = 0,
     visitedPersons = 0,
+    youthPersons = 0,
+    otherPersons = 0,
     unconfirmed = 0,
     noShow = 0,
     cancelled = 0,
@@ -100,6 +106,13 @@ export function computeVisitStats(all: StatsVisit[], year: number, today: string
     visitedPersons += n;
     m.visits++;
     m.persons += n;
+    if (isYouthOrgType(r.orgType)) {
+      youthPersons += n;
+      m.youth += n;
+    } else {
+      otherPersons += n;
+      m.other += n;
+    }
     const p = purpose.get(r.purposeCategory) ?? { count: 0, persons: 0 };
     p.count++;
     p.persons += n;
@@ -121,6 +134,8 @@ export function computeVisitStats(all: StatsVisit[], year: number, today: string
     applications: rows.length - test,
     visited,
     visitedPersons,
+    youthPersons,
+    otherPersons,
     unconfirmed,
     noShow,
     cancelled,

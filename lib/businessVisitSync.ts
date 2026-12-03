@@ -5,7 +5,8 @@
 //     · 대상: erp_institution_visits 중 visit_status='visited'(방문함), 홈페이지에서 삭제된 것 제외.
 //     · 인원: persons_actual(직원이 고친 실제 인원) → 없으면 persons_auto(글자에서 뽑은 값) → 그것도
 //       없으면 글자를 바로 읽은 값 → 0.
-//     · 구분: 기관 유형 '학교' 는 청소년, 나머지는 기타(성인) — 직원이 행을 고치면 그 값을 존중.
+//     · 구분: 기관 유형 '학교'·'대학' 은 청소년, 나머지는 기타 — 대관 실적과 같은 기준(isYouthOrgType).
+//       직원이 행을 고치면 그 값을 존중.
 //     · 한 방문 = 1회(세부행 '회차'), 운영일수 = 방문한 날짜 수.
 //   ★ 행 처리 규칙 — 같은 사업·연·월에 행을 2개 만들지 않는다.
 //     a. 자동 행 + 제출(submitted) 또는 사람이 고침(manual_override) → 숫자 그대로, snapshot 만.
@@ -25,7 +26,7 @@ import {
   type ResultDetailInput,
 } from "@/lib/businessResultsWrite";
 import { isMeetingVisitProgram } from "@/lib/erp/institutionFormat";
-import { parsePersons, visitPersons } from "@/lib/erp/institutionClassify";
+import { isYouthOrgType, parsePersons, visitPersons } from "@/lib/erp/institutionClassify";
 import type { RentalSnapshot } from "@/lib/businessRentalSync";
 
 export const VISIT_SOURCE_TYPE = "institution_visit";
@@ -80,7 +81,7 @@ export function aggregateVisits(rows: VisitRow[]): VisitAggregate {
   let other = 0;
   const details: ResultDetailInput[] = sorted.map((r, i) => {
     const n = r.persons_actual != null || r.persons_auto != null ? visitPersons(r) : (parsePersons(r.person_count_text) ?? 0);
-    const isYouth = r.org_type === "학교";
+    const isYouth = isYouthOrgType(r.org_type);
     if (isYouth) youth += n;
     else other += n;
     const name = (r.institution_name ?? "").trim() || "(기관명 없음)";
