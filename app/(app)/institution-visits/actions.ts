@@ -8,7 +8,7 @@
 
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { isOrgType, isPurposeCategory, isVisitStatus } from "@/lib/erp/institutionClassify";
+import { isOrgType, isPurposeCategory, isVisitStatus, parsePersons } from "@/lib/erp/institutionClassify";
 import { syncVisitsToBusinessResults } from "@/lib/businessVisitSync";
 import {
   canRevealApplicantTel,
@@ -118,4 +118,83 @@ export async function saveInstitutionVisitLedger(
   revalidatePath(`/institution-visits/${id}`);
   revalidatePath("/hr/facility/institution-visits");
   return { ok: true, resultNote };
+}
+
+// =====================================================================
+// 기관방문 대장 — 목록에서 상태 일괄 처리(2026-12). M0·facility 만.
+//   [방문함으로][취소로][노쇼로][시험으로] + 줄마다 상태 선택 상자(같은 액션, id 1개).
+//   * 상태만 바꿉니다. 실제 인원(persons_actual)은 건드리지 않으므로 비어 있으면 글자에서
+//     읽은 인원(persons_auto)이 그대로 쓰입니다. persons_auto 가 비어 있으면 글자에서 뽑아 채웁니다.
+//   * 수정자·시각(reviewed_by/at) 기록. 바뀐 방문 달마다 사업실적 자동 행 다시 계산.
+// =====================================================================
+const BULK_MAX = 200;
+
+export async function bulkSetInstitutionVisitStatus(
+  visitIds: number[],
+  visitStatus: string
+): Promise<{ ok: true; updated: number; resultNote: string | null } | { ok: false; message: string }> {
+  const actor = await resolveSensitiveActor();
+  if (!actor || !canRevealApplicantTel(actor)) {
+    return { ok: false, message: "기관방문 정리는 관장·부장 또는 시설관리 담당자만 할 수 있습니다." };
+  }
+  if (!isVisitStatus(visitStatus)) return { ok: false, message: "바꿀 상태를 고르세요." };
+  const ids = [...new Set((Array.isArray(visitIds) ? visitIds : []).map((v) => Math.trunc(Number(v))))].filter(
+    (n) => Number.isFinite(n) && n > 0
+  );
+  if (ids.length === 0) return { ok: false, message: "처리할 신청을 고르세요." };
+  if (ids.length > BULK_MAX) return { ok: false, message: `한 번에 ${BULK_MAX}건까지 처리할 수 있습니다.` };
+
+  const { data: before, error: beforeError } = await supabaseAdmin
+    .from("erp_institution_visits")
+    .select("institution_visit_id, visit_date, person_count_text, persons_auto")
+    .in("institution_visit_id", ids);
+  if (beforeError) {
+    return {
+      ok: false,
+      message: beforeError.code === "42703" ? "정리 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 필요)." : beforeError.message,
+    };
+  }
+  const found = (before ?? []) as { institution_visit_id: number; visit_date: string | null; person_count_text: string | null; persons_auto: number | null }[];
+  if (found.length === 0) return { ok: false, message: "신청을 찾을 수 없습니다." };
+
+  const now = new Date().toISOString();
+  const { error } = await supabaseAdmin
+    .from("erp_institution_visits")
+    .update({ visit_status: visitStatus, reviewed_by: actor.name, reviewed_at: now })
+    .in(
+      "institution_visit_id",
+      found.map((r) => r.institution_visit_id)
+    );
+  if (error) {
+    return {
+      ok: false,
+      message: error.code === "42703" ? "정리 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 필요)." : `저장하지 못했습니다: ${error.message}`,
+    };
+  }
+
+  // 방문함 — 글자에서 읽은 인원이 저장돼 있지 않으면 채워 둡니다(직원 값 persons_actual 은 그대로).
+  if (visitStatus === "visited") {
+    for (const r of found) {
+      if (r.persons_auto != null) continue;
+      const n = parsePersons(r.person_count_text);
+      if (n == null) continue;
+      await supabaseAdmin
+        .from("erp_institution_visits")
+        .update({ persons_auto: n })
+        .eq("institution_visit_id", r.institution_visit_id)
+        .is("persons_auto", null);
+    }
+  }
+
+  // 사업실적 자동 행 — 바뀐 방문 달마다.
+  const months = new Set(found.map((r) => r.visit_date?.slice(0, 7)).filter((m): m is string => !!m && /^\d{4}-\d{2}$/.test(m)));
+  const notes: string[] = [];
+  for (const ym of [...months].sort()) {
+    const v = await syncVisitsToBusinessResults({ year: Number(ym.slice(0, 4)), month: Number(ym.slice(5, 7)) });
+    if (v.errors.length || v.warnings.length) notes.push(`${ym}: ${[...v.errors, ...v.warnings].join(" / ")}`);
+  }
+  if (months.size) revalidatePath("/business-results");
+  revalidatePath("/institution-visits/[id]", "page");
+  revalidatePath("/hr/facility/institution-visits");
+  return { ok: true, updated: found.length, resultNote: notes.length ? notes.join(" · ") : null };
 }

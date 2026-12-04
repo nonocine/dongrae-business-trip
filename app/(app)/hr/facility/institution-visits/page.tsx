@@ -23,6 +23,13 @@ import Pager from "@/app/components/Pager";
 import ErpNote from "@/app/components/ErpNote";
 import UrlTabs from "@/app/components/UrlTabs";
 import VisitStatsPanel from "@/app/(app)/hr/facility/institution-visits/VisitStatsPanel";
+import {
+  VisitBulkProvider,
+  VisitBulkToolbar,
+  VisitRowCheckbox,
+  VisitRowStatusSelect,
+  VisitSelectAll,
+} from "@/app/(app)/hr/facility/institution-visits/VisitBulk";
 
 export const dynamic = "force-dynamic";
 
@@ -31,7 +38,9 @@ export const dynamic = "force-dynamic";
 //   * 접근: layout(resolveFacilityAccess = M0·facility) + 여기서 한 번 더.
 //   * [목록] 필터: 연도·상태(확인 필요 포함)·목적·기관 유형(?year·status·purpose·org, 서버에서 거름).
 //     순서: 다가오는 방문(가까운 순) → 지난 방문(최근 순, 회색). 홈페이지에서 사라진 신청은 '홈페이지에서 삭제됨'.
-//     '확인 필요' = 방문일이 지났는데 아직 '예정'. 정리는 상세 화면에서.
+//     '확인 필요' = 방문일이 지났는데 아직 '예정'. 실제 인원·분류·메모는 상세 화면에서.
+//     일괄 처리(2026-12): 줄 앞 체크박스·이 페이지 전체 선택 → [방문함으로][취소로][노쇼로][시험으로],
+//     줄마다 상태 선택 상자로 바로 바꾸기(VisitBulk → bulkSetInstitutionVisitStatus).
 //   * [통계] 연도별 — lib/erp/institutionStats 기준(방문함만 실적, 미확인 따로, 시험·취소 제외). 엑셀 내려받기.
 //   * 연락처는 가림값만. 전체는 상세의 [보기](열람 기록).
 // =====================================================================
@@ -90,6 +99,7 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
   const { page: asked, size } = parsePageParams(sp);
   const page = Math.min(asked, lastPageOf(filtered.length, size));
   const shown = filtered.slice((page - 1) * size, page * size);
+  const shownIds = shown.map((r) => r.id);
   const filtering = !!(fYear || fStatus || fPurpose || fOrg);
 
   // --- 통계 ---
@@ -116,6 +126,11 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
         </div>
         <ErpNote syncedAt={syncedAt} />
       </div>
+      {needsCheck > 0 && (
+        <p className="mb-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">
+          <b>확인 필요 {needsCheck}건</b> — 방문일이 지난 신청이에요. 실제로 왔는지 표시해야 사업실적·통계에 들어갑니다.
+        </p>
+      )}
       {!ledgerReady && (
         <p className="mb-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">
           정리 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 전) — 상태·분류는 자동 추정값으로 보이고 저장은 SQL 적용 뒤 됩니다.
@@ -189,12 +204,16 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
       ) : filtered.length === 0 ? (
         <p className="py-6 text-center text-sm text-ink-hint">{rows.length === 0 ? "가져온 기관방문 신청이 없습니다." : "조건에 맞는 신청이 없습니다."}</p>
       ) : (
-        <>
+        <VisitBulkProvider disabled={!ledgerReady}>
+          <VisitBulkToolbar />
           {/* PC 표 */}
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full text-sm">
               <thead>
                 <tr className={tableHeadCls}>
+                  <th className="w-8 px-2 py-2">
+                    <VisitSelectAll ids={shownIds} />
+                  </th>
                   <th className="px-2 py-2">방문일</th>
                   <th className="px-2 py-2">기관명</th>
                   <th className="px-2 py-2">상태</th>
@@ -209,6 +228,9 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
                   const dim = (r.past && !r.needsCheck) || r.removed || r.visitStatus === "test" || r.visitStatus === "cancelled";
                   return (
                     <tr key={r.id} className={`${tableRowCls} ${dim ? "text-ink-hint" : "text-ink-body"}`}>
+                      <td className="px-2 py-2">
+                        <VisitRowCheckbox id={r.id} name={r.institutionName} />
+                      </td>
                       <td className="whitespace-nowrap px-2 py-2">
                         {r.visitDate ? dayLabel(r.visitDate) : "-"}
                         {r.visitTime && <span className="block text-[11px] text-ink-hint">{r.visitTime}</span>}
@@ -219,7 +241,12 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
                         </Link>
                         {r.testCandidate && <span className={`ml-1.5 ${badgeWarning}`}>시험 신청 후보</span>}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-2">{statusBadge(r)}</td>
+                      <td className="whitespace-nowrap px-2 py-2">
+                        <div className="flex flex-col items-start gap-1">
+                          {statusBadge(r)}
+                          <VisitRowStatusSelect id={r.id} name={r.institutionName} status={r.visitStatus} />
+                        </div>
+                      </td>
                       <td className="whitespace-nowrap px-2 py-2">{personsCell(r)}</td>
                       <td className="whitespace-nowrap px-2 py-2 text-xs">
                         {r.purposeCategory} · {r.orgType}
@@ -240,32 +267,43 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
           </div>
 
           {/* 휴대폰 목록 */}
+          <label className="mb-2 flex items-center gap-2 text-xs text-ink-muted md:hidden">
+            <VisitSelectAll ids={shownIds} /> 이 페이지 전체 선택
+          </label>
           <ul className="space-y-2 md:hidden">
             {shown.map((r) => {
               const dim = (r.past && !r.needsCheck) || r.removed || r.visitStatus === "test" || r.visitStatus === "cancelled";
               return (
-                <li key={r.id} className={`rounded-lg border border-line p-2.5 ${dim ? "bg-surface text-ink-hint" : ""}`}>
-                  <Link href={`/institution-visits/${r.id}`} className="block">
-                    <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
-                      <span className={dim ? "" : "text-navy"}>{r.institutionName}</span>
-                      {statusBadge(r)}
-                      {r.testCandidate && <span className={badgeWarning}>시험 신청 후보</span>}
-                    </p>
-                    <p className="text-xs">
-                      {r.visitDate ? dayLabel(r.visitDate) : "-"} {r.visitTime ?? ""} · {personsCell(r)} · {r.purposeCategory} · {r.orgType}
-                    </p>
-                    {r.purpose && <p className="truncate text-xs">{r.purpose}</p>}
-                    <p className="text-xs">
-                      신청자 {r.applicantName ?? "-"}
-                      {r.applicantTelMask && <span className="ml-1 font-mono">{r.applicantTelMask}</span>}
-                    </p>
-                  </Link>
+                <li key={r.id} className={`flex gap-2 rounded-lg border border-line p-2.5 ${dim ? "bg-surface text-ink-hint" : ""}`}>
+                  <div className="pt-0.5">
+                    <VisitRowCheckbox id={r.id} name={r.institutionName} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <Link href={`/institution-visits/${r.id}`} className="block">
+                      <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
+                        <span className={dim ? "" : "text-navy"}>{r.institutionName}</span>
+                        {statusBadge(r)}
+                        {r.testCandidate && <span className={badgeWarning}>시험 신청 후보</span>}
+                      </p>
+                      <p className="text-xs">
+                        {r.visitDate ? dayLabel(r.visitDate) : "-"} {r.visitTime ?? ""} · {personsCell(r)} · {r.purposeCategory} · {r.orgType}
+                      </p>
+                      {r.purpose && <p className="truncate text-xs">{r.purpose}</p>}
+                      <p className="text-xs">
+                        신청자 {r.applicantName ?? "-"}
+                        {r.applicantTelMask && <span className="ml-1 font-mono">{r.applicantTelMask}</span>}
+                      </p>
+                    </Link>
+                    <div className="mt-1.5">
+                      <VisitRowStatusSelect id={r.id} name={r.institutionName} status={r.visitStatus} />
+                    </div>
+                  </div>
                 </li>
               );
             })}
           </ul>
           <Pager total={filtered.length} page={page} size={size} ariaLabel="기관방문 목록 페이지" className="mt-3" />
-        </>
+        </VisitBulkProvider>
       )}
     </section>
   );
