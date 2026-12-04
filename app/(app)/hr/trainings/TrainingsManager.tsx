@@ -233,7 +233,8 @@ export default function TrainingsManager({
   // --- 수료증 일괄 받기 — 교육 1개 + 체크한 직원(표 순서) → 서버에서 PDF 한 부로 합침 ---
   const [bundleTid, setBundleTid] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
-  const [bundleCover, setBundleCover] = useState(true);
+  // 목록 표지 — 기본 끔(첫 장부터 수료증). 2026-12 김혜지 팀장 요청.
+  const [bundleCover, setBundleCover] = useState(false);
   const [bundling, setBundling] = useState(false);
   const bundleTraining = matrix.trainings.find((t) => t.id === bundleTid) ?? null;
   const pickedRows = matrix.employees.filter((e) => picked.has(e.driver_id));
@@ -273,13 +274,13 @@ export default function TrainingsManager({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           trainingId: bundleTraining.id,
-          // 미등록 직원도 함께 보냅니다 — 서버가 다시 판정해 빼고 표지의 미등록 명단에 적습니다.
+          // 미등록 직원도 함께 보냅니다 — 서버가 다시 판정해 빼고 명단을 돌려줍니다(표지를 넣으면 표지에도).
           driverIds: pickedRows.map((e) => e.driver_id),
           cover: bundleCover,
         }),
       });
       const data = (await res.json().catch(() => null)) as
-        | { ok: true; url: string; filename: string; included: number; missing: string[]; failed: string[] }
+        | { ok: true; url: string; filename: string; included: number; cover: boolean; missing: string[]; failed: string[] }
         | { ok: false; message: string }
         | null;
       if (!data || !data.ok) {
@@ -298,7 +299,9 @@ export default function TrainingsManager({
           `${data.filename} — ${data.included}명 수료증을 받았습니다.` +
           (data.missing.length ? ` (미등록 제외: ${data.missing.join(", ")})` : "") +
           (data.failed.length
-            ? ` 단, ${data.failed.join(", ")} 의 수료증은 파일 문제로 넣지 못해 안내 장으로 대신했습니다.`
+            ? data.cover
+              ? ` 단, ${data.failed.join(", ")} 의 수료증은 파일 문제로 넣지 못해 안내 장으로 대신했습니다.`
+              : ` 단, ${data.failed.join(", ")} 의 수료증은 파일을 불러오지 못해 빠졌습니다 — 현황판에서 원본을 확인해 주세요.`
             : ""),
       });
     } catch {
@@ -700,15 +703,6 @@ export default function TrainingsManager({
                               ))}
                             </select>
                           </div>
-                          <label className="flex h-10 items-center gap-1.5 text-xs text-ink-body sm:h-[38px]">
-                            <input
-                              type="checkbox"
-                              checked={bundleCover}
-                              disabled={bundling}
-                              onChange={(e) => setBundleCover(e.target.checked)}
-                            />
-                            표지 넣기
-                          </label>
                           <button
                             type="button"
                             className={`${btnPrimary} h-10 px-4 text-sm sm:h-[38px]`}
@@ -728,6 +722,16 @@ export default function TrainingsManager({
                               ? "PDF 만드는 중…"
                               : `선택한 직원 수료증 받기(${pickedRows.length}명)`}
                           </button>
+                          <label className="flex h-10 items-center gap-1.5 text-xs text-ink-body sm:h-[38px]">
+                            <input
+                              title="맨 앞에 포함·미등록 직원 목록 장을 넣습니다"
+                              type="checkbox"
+                              checked={bundleCover}
+                              disabled={bundling}
+                              onChange={(e) => setBundleCover(e.target.checked)}
+                            />
+                            목록 표지 포함
+                          </label>
                         </div>
                         <p className="mt-2 text-[11px] text-ink-hint">
                           {!bundleTraining

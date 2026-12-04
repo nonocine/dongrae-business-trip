@@ -11,12 +11,13 @@ export const maxDuration = 120;
 
 // =====================================================================
 // 의무교육 수료증 일괄 다운로드 — POST /hr/trainings/certificates
-//   body: { trainingId, driverIds: string[](표 순서), cover: boolean }
+//   body: { trainingId, driverIds: string[](표 순서), cover: boolean(목록 표지 — true 일 때만, 기본 끔) }
 //   * 권한: 이수 현황판과 같게 — 인사 파일 열람 보유자만(isPersonnel).
 //   * 합친 PDF 는 응답 본문으로 바로 보내지 않고 hr-documents 의 임시 폴더에 올린 뒤
 //     10분짜리 다운로드 URL 을 돌려줍니다. 수십 명분이면 서버 응답 크기 한도(Vercel 4.5MB)를
 //     넘기 때문입니다. 임시 파일은 다음 요청 때 1시간 지난 것부터 지웁니다.
 //   * 수료증 미등록 직원은 서버에서 다시 판정해 빼고, 명단을 돌려줍니다.
+//   * 표지 없이 받으면 파일을 못 읽은 수료증은 안내 장 없이 빠지고 failed 로 돌려줍니다(화면 알림).
 // =====================================================================
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -86,14 +87,21 @@ export async function POST(req: Request) {
     }),
   );
 
-  const { bytes, failed } = await buildCertificateBundle({
+  const cover = body.cover === true;
+  const { bytes, failed, certPages } = await buildCertificateBundle({
     trainingName: training.name,
     year: training.year,
     generatedOn: kstTodayYmd(),
-    cover: body.cover !== false,
+    cover,
     items,
     missing,
   });
+
+  if (!cover && certPages === 0) {
+    return fail(422, `수료증 파일을 하나도 불러오지 못했습니다(${failed.join(", ")}). 현황판에서 원본 수료증을 확인해 주세요.`);
+  }
+  // 표지 없이 받으면 못 넣은 사람은 PDF 에 없으므로 인원 수에서도 뺍니다.
+  const included = cover ? withCert.length : withCert.length - failed.length;
 
   // 임시 파일 정리(1시간 지난 것) — 실패해도 다운로드는 계속.
   try {
@@ -111,7 +119,7 @@ export async function POST(req: Request) {
   const safeName = training.name.replace(/[\\/:*?"<>|\r\n\t]+/g, "_").trim() || "교육";
   // 교육명에 이미 연도(예: "2026년")가 있으면 앞에 연도를 또 붙이지 않습니다.
   const yearPrefix = /(19|20)\d{2}/.test(safeName) ? "" : `${training.year}_`;
-  const filename = `${yearPrefix}${safeName}_수료증_${withCert.length}명.pdf`;
+  const filename = `${yearPrefix}${safeName}_수료증_${included}명.pdf`;
   const signed = await storage.createSignedUrl(tmpPath, 600, { download: filename });
   if (signed.error || !signed.data) return fail(500, "다운로드 주소를 만들지 못했습니다.");
 
@@ -119,7 +127,8 @@ export async function POST(req: Request) {
     ok: true,
     url: signed.data.signedUrl,
     filename,
-    included: withCert.length,
+    included,
+    cover,
     missing: missing.map((p) => p.name),
     failed,
   });

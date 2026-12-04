@@ -4,8 +4,10 @@
 //   * 순서: 호출부가 넘긴 순서(= 현황판 표 순서) 그대로. 직원마다 새 장에서 시작합니다.
 //   * PDF 수료증은 장을 그대로 복사, 이미지(JPG·PNG)는 A4 한 장에 맞춰 넣습니다
 //     (가로로 긴 이미지는 가로 A4). 확장자가 아니라 파일 앞부분(매직 바이트)으로 판별합니다.
-//   * 넣지 못한 수료증(암호 걸린 PDF·깨진 파일)은 그 자리에 안내 장을 넣고 failed 로 돌려줍니다.
-//   * 표지(선택): 교육명·연도·포함 직원·미등록 직원 명단.
+//   * 넣지 못한 수료증(암호 걸린 PDF·깨진 파일)은 failed 로 돌려줍니다. 표지를 넣을 때만 그 자리에
+//     안내 장을 넣고, 표지 없이(기본, 2026-12 김혜지 팀장 요청) 받으면 실제 수료증 장만 합칩니다
+//     — 빠진 사람은 호출부가 화면 알림으로 알립니다.
+//   * 표지(선택, 기본 끔): 교육명·연도·포함 직원·미등록 직원 명단.
 // =====================================================================
 
 import sharp from "sharp";
@@ -45,10 +47,11 @@ const label = (p: BundlePerson) => (p.rank ? `${p.name}(${p.rank})` : p.name);
 
 export async function buildCertificateBundle(
   input: BundleInput,
-): Promise<{ bytes: Uint8Array; failed: string[] }> {
+): Promise<{ bytes: Uint8Array; failed: string[]; certPages: number }> {
   const pdf = await PDFDocument.create();
   const fonts = await embedServerFonts(pdf);
   const failed: string[] = [];
+  let certPages = 0;
 
   if (input.cover) drawCover(pdf, fonts, input);
 
@@ -62,6 +65,7 @@ export async function buildCertificateBundle(
         const pages = await pdf.copyPages(src, src.getPageIndices());
         if (pages.length === 0) throw new Error("빈 PDF");
         for (const pg of pages) pdf.addPage(pg);
+        certPages += pages.length;
       } else if (kind === "jpg" || kind === "png") {
         // 휴대폰 사진은 EXIF 회전·큰 해상도 → 바로 세우고 줄여서 JPG 로 통일(투명 PNG 는 흰 바탕).
         const jpeg = await sharp(it.bytes)
@@ -78,11 +82,13 @@ export async function buildCertificateBundle(
         const w = img.width * s;
         const h = img.height * s;
         pg.drawImage(img, { x: (size[0] - w) / 2, y: (size[1] - h) / 2, width: w, height: h });
+        certPages += 1;
       } else {
         throw new Error("PDF·JPG·PNG 가 아닌 파일");
       }
     } catch (e) {
       failed.push(it.name);
+      if (!input.cover) continue;
       const pg = pdf.addPage(A4);
       const t = (s: string, y: number, size: number, font: PDFFont, color = INK) =>
         pg.drawText(fitToFont(s, fonts.fk(font === fonts.bold)), { x: 56, y, size, font, color });
@@ -95,7 +101,7 @@ export async function buildCertificateBundle(
 
   pdf.setTitle(`${input.year}년 ${input.trainingName} 수료증`);
   pdf.setCreator("동래구청소년센터 동업자씨");
-  return { bytes: await pdf.save(), failed };
+  return { bytes: await pdf.save(), failed, certPages };
 }
 
 // ---------------------------------------------------------------------
