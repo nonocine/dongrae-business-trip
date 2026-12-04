@@ -90,6 +90,20 @@ export function normalizeDetailRows(rows: ResultDetailInput[]) {
   }));
 }
 
+// 세부 행의 운영내용(content)만 고칩니다 — 순서·인원은 그대로(제출된 대관 자동 행의
+//   빈 운영내용 채우기용, lib/businessRentalSync).
+export async function updateResultDetailContents(
+  updates: { id: string; content: string }[],
+): Promise<void> {
+  for (const u of updates) {
+    const { error } = await supabaseAdmin
+      .from("business_result_details")
+      .update({ content: u.content.trim() })
+      .eq("id", u.id);
+    if (error) throw new Error(error.message);
+  }
+}
+
 // 세부 행 전체 교체(delete-then-insert).
 //   테이블 미적용이면 false, 그 밖의 오류는 throw.
 export async function replaceResultDetailRows(

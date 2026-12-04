@@ -362,6 +362,15 @@ export default function ProgramResultForm({
         {HEADCOUNT_HELP}
       </p>
 
+      {editing?.source_type === "rental" && !editing.manual_override && (
+        <p className="rounded-lg bg-brand-blue-soft px-3 py-2 text-xs leading-5 text-brand-blue-strong md:col-span-3">
+          홈페이지 대관 자동 행입니다. 홈페이지가 연령별 인원을 주지 않아 기본 구분에 전부
+          들어가 있습니다. 합계는 그대로 두고 청소년/기타만 나누어 저장하면 그 나눔을 유지한 채
+          자동 갱신이 계속됩니다(총인원이 바뀌면 &lsquo;나눈 값 확인 필요&rsquo; 표시). 합계·횟수·일수를
+          바꾸면 수기 수정으로 바뀌어 자동 갱신이 멈춥니다.
+        </p>
+      )}
+
       {!editing && (
         <p className="rounded-lg bg-surface px-3 py-2 text-xs leading-5 text-ink-muted md:col-span-3">
           세부 실적(일자/회차별)은 저장 후 수정 화면에서 입력합니다.

@@ -40,6 +40,11 @@ import {
 } from "@/lib/businessRentalSync";
 import { RENTAL_TABLE } from "@/lib/rental";
 import {
+  isAudienceSplitOnly,
+  splitFromRow,
+  splitNeedsCheck,
+} from "@/lib/rentalResultContent";
+import {
   VISIT_SOURCE_TYPE,
   formatVisitSyncSummary,
   parseVisitSourceKey,
@@ -484,7 +489,7 @@ export async function saveBusinessResult(
       const { data: before, error: beforeError } = await supabaseAdmin
         .from("business_results")
         .select(
-          `source_type,report_year,report_month,program_id,program_name,category,${RESULT_NUMBER_FIELDS.join(",")}`,
+          `source_type,report_year,report_month,program_id,program_name,category,manual_override,source_snapshot,${RESULT_NUMBER_FIELDS.join(",")}`,
         )
         .eq("id", id)
         .maybeSingle();
@@ -499,12 +504,33 @@ export async function saveBusinessResult(
           "category",
         ])
           patch[key] = prev[key];
-        if (
-          RESULT_NUMBER_FIELDS.some(
-            (f) => Number(prev[f] ?? 0) !== Number(patch[f] ?? 0),
-          )
+        const changed = RESULT_NUMBER_FIELDS.some(
+          (f) => Number(prev[f] ?? 0) !== Number(patch[f] ?? 0),
+        );
+        // 홈페이지 대관 행에서 청소년/기타만 나눈 경우(합계·횟수·일수 그대로) —
+        //   수기 수정으로 묶지 않고 나눔을 남겨, 다음 동기화가 나눔은 유지하고 총인원만
+        //   맞추게 합니다(한지형 요청 2026-12, lib/rentalResultContent).
+        const snap = prev.source_snapshot as RentalSnapshot | null;
+        const splitOnly =
+          prev.source_type === RENTAL_SOURCE_TYPE &&
+          prev.manual_override !== true &&
+          snap != null &&
+          isAudienceSplitOnly(prev, patch);
+        if (changed && !splitOnly) patch.manual_override = true;
+        else if (
+          splitOnly &&
+          (changed ||
+            splitNeedsCheck(snap.audience_split, Number(prev.participants ?? 0)))
         )
-          patch.manual_override = true;
+          // 값을 그대로 다시 저장해도 '확인 필요'였던 나눔은 지금 총인원으로 확인된 것으로 봅니다.
+          patch.source_snapshot = {
+            ...snap,
+            audience_split: splitFromRow(
+              patch,
+              Number(prev.participants ?? 0),
+              user.name,
+            ),
+          };
       } else if (
         prev &&
         programId &&
@@ -1563,7 +1589,21 @@ export async function revertRentalResult(
           "대관 연결이 꺼져 있거나 삭제되어 홈페이지 값을 불러올 수 없습니다.",
       };
 
-    await writeBusinessResultRow(id, { manual_override: false });
+    // 직원이 나눈 청소년/기타(audience_split)도 함께 지워 연결 기본 구분으로 돌립니다.
+    const { data: snapRow, error: snapError } = await supabaseAdmin
+      .from("business_results")
+      .select("source_snapshot")
+      .eq("id", id)
+      .maybeSingle();
+    if (snapError) throw new Error(snapError.message);
+    const snap = (snapRow as { source_snapshot: RentalSnapshot | null } | null)
+      ?.source_snapshot;
+    await writeBusinessResultRow(id, {
+      manual_override: false,
+      ...(snap?.audience_split
+        ? { source_snapshot: { ...snap, audience_split: null } }
+        : {}),
+    });
     // 행이 이미 있으므로 시작 월 제한은 보지 않습니다.
     const summary = await syncRentalToBusinessResults({
       year: key.year,

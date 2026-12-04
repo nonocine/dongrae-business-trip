@@ -1145,6 +1145,27 @@ export default function BusinessResultsDashboard({
                       {isAutoRow(r) && r.manual_override && (
                         <span className={`ml-1 ${badgeManual}`}>수기 수정됨</span>
                       )}
+                      {/* 대관 자동 행에서 직원이 청소년/기타를 나눈 경우 — 총인원이 바뀌면
+                          비율대로 맞춰 두고 확인을 요청합니다(lib/rentalResultContent). */}
+                      {isAutoRow(r) &&
+                        !r.manual_override &&
+                        r.source_snapshot?.audience_split &&
+                        (r.source_snapshot.audience_split.total !==
+                        r.source_snapshot.participants ? (
+                          <span
+                            className={`ml-1 ${badgeManual}`}
+                            title={`나눌 때 ${r.source_snapshot.audience_split.total}명 → 지금 ${r.source_snapshot.participants}명. 비율대로 맞춰 두었습니다. [수정]에서 청소년/기타를 확인하고 저장하면 사라집니다.`}
+                          >
+                            나눈 값 확인 필요
+                          </span>
+                        ) : (
+                          <span
+                            className={`ml-1 ${badgeAuto}`}
+                            title="직원이 나눈 청소년/기타 인원을 유지하고, 동기화는 총인원만 맞춥니다."
+                          >
+                            청소년/기타 직접 나눔
+                          </span>
+                        ))}
                     </div>
                     <div className="flex shrink-0 gap-1">
                       <button
