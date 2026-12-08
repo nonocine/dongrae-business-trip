@@ -19,6 +19,8 @@ const nextConfig: NextConfig = {
     "/hr/salary/**": ["./lib/fonts/*.ttf"],
     // 기관 대장 PDF 출력(나눔고딕).
     "/hr/org-records/**": ["./lib/fonts/*.ttf"],
+    // 기관방문 대장 PDF(가로 A4, 나눔고딕).
+    "/hr/facility/institution-visits/**": ["./lib/fonts/*.ttf"],
     // 강사 근무일지·출석부 PDF + 일괄 출력용 폰트 라우트(pdf-font).
     "/hr/saems/programs/**": ["./lib/fonts/*.ttf"],
     // 강사 계약서 직인 날인 → PDF(서버 액션은 계약서 탭·강사 상세 페이지에서 불림).

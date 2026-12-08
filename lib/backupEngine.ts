@@ -165,6 +165,7 @@ export const BACKUP_TABLES: readonly string[] = [
   "erp_expenditures", // ⑦ 계좌는 끝 4자리만
   "erp_transactions", // ⑦ 계좌는 별칭·끝 4자리만
   "erp_institution_visits", // ⑦ 홈페이지 기관방문 신청 — 연락처 암호문은 백업에서 비움(가림값만)
+  "erp_institution_visit_ledger_years", // ⑦ 기관방문 대장 연도별 마감·해제 이력
   // --- 결재·직인 대장 ---
   "approvals", // ⑧ 결재
   "seal_requests", // ⑧ 직인 사용 신청

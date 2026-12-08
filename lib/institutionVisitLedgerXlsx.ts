@@ -9,6 +9,7 @@
 import ExcelJS from "exceljs";
 import { isYouthOrgType, VISIT_STATUS_LABEL, visitPersons, type OrgType, type PurposeCategory, type VisitStatus } from "@/lib/erp/institutionClassify";
 import type { VisitYearStats } from "@/lib/erp/institutionStats";
+import { ledgerDateLabel, ledgerSummaryText, ledgerTitle, type LedgerEntry, type LedgerSummary } from "@/lib/erp/institutionLedger";
 
 const NAVY = "FF1F3A5F";
 const TOTAL_FILL = "FFDCE3EE";
@@ -115,5 +116,72 @@ export async function buildInstitutionVisitWorkbook(input: { title: string; stat
   ds.getColumn("purpose").alignment = { wrapText: true, vertical: "top" };
   ds.views = [{ state: "frozen", ySplit: 1 }];
 
+  return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+}
+
+// =====================================================================
+// 연도별 기관방문 '대장' 엑셀(2026-12) — /hr/facility/institution-visits/ledger-export?year=&format=xlsx
+//   제목 "○○○○년 기관방문 대장 · 동래구청소년센터", 출력일·마감 상태·연간 요약, 대장 칸 그대로.
+//   신청자 이름·연락처 없음. 인원은 숫자 칸(신청 인원을 쓴 줄은 '인원 기준'에 '신청').
+// =====================================================================
+export async function buildInstitutionLedgerBookWorkbook(input: {
+  year: number;
+  printedOn: string;
+  statusText: string;
+  entries: LedgerEntry[];
+  summary: LedgerSummary;
+}): Promise<ArrayBuffer> {
+  const wb = new ExcelJS.Workbook();
+  wb.created = new Date();
+  const ws = wb.addWorksheet(`${input.year}년 대장`, {
+    pageSetup: { paperSize: 9, orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  });
+  const cols = [
+    { h: "번호", w: 10 },
+    { h: "방문일", w: 16 },
+    { h: "시간", w: 13 },
+    { h: "기관명", w: 34 },
+    { h: "기관유형", w: 11 },
+    { h: "목적 분류", w: 10 },
+    { h: "인원", w: 8 },
+    { h: "인원 기준", w: 9 },
+    { h: "청소년", w: 8 },
+    { h: "기타", w: 8 },
+    { h: "담당자", w: 10 },
+    { h: "비고", w: 40 },
+  ];
+  ws.columns = cols.map((c) => ({ width: c.w }));
+  ws.addRow([ledgerTitle(input.year)]).font = { bold: true, size: 14 };
+  ws.mergeCells(1, 1, 1, cols.length);
+  ws.addRow([`출력일 ${input.printedOn} · ${input.statusText}`]).font = { size: 9, color: { argb: "FF666666" } };
+  ws.addRow([ledgerSummaryText(input.summary)]).font = { bold: true };
+  ws.addRow(["인원: 실제 인원, 비어 있으면 신청 인원('인원 기준' 신청) · 청소년 = 기관유형 학교·대학"]).font = { size: 9, color: { argb: "FF666666" } };
+  ws.addRow([]);
+  ws.addRow(cols.map((c) => c.h));
+  const headRow = ws.rowCount;
+  header(ws, headRow);
+  for (const e of input.entries) {
+    ws.addRow([
+      e.no || "",
+      ledgerDateLabel(e.visitDate),
+      e.visitTime ?? "",
+      e.institutionName,
+      e.orgType,
+      e.purposeCategory,
+      e.persons,
+      e.personsFromApplication ? "신청" : "실제",
+      e.youth ? e.persons : 0,
+      e.youth ? 0 : e.persons,
+      e.reviewedBy ?? "",
+      e.staffNote ?? "",
+    ]);
+  }
+  const total = ws.addRow(["합계", `${input.summary.visits}건`, "", `${input.summary.institutions}개 기관`, "", "", input.summary.persons, "", input.summary.youth, input.summary.other, "", ""]);
+  total.font = { bold: true };
+  total.fill = { type: "pattern", pattern: "solid", fgColor: { argb: TOTAL_FILL } };
+  for (const c of [7, 9, 10]) ws.getColumn(c).numFmt = "#,##0";
+  ws.getColumn(12).alignment = { wrapText: true, vertical: "top" };
+  ws.views = [{ state: "frozen", ySplit: headRow }];
+  ws.pageSetup.printTitlesRow = `${headRow}:${headRow}`;
   return (await wb.xlsx.writeBuffer()) as ArrayBuffer;
 }

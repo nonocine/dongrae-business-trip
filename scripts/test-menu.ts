@@ -328,6 +328,12 @@ assert(
   // 시설관리 직무만 — 기관방문 결과 확인·통계는 보이고, 과거 자료 가져오기(관장·master)는 안 보임.
   const fac = buildSearchIndex(ctx(false, ["facility"]));
   assert(fac.some((e) => e.key === "act-visit-check") && !fac.some((e) => e.key === "act-visit-backfill"), "시설관리 직무 검색 권한이 어긋납니다.");
+  // 기관방문 대장 출력(시설관리)·마감(관장·master).
+  const keysOf = (idx: typeof bi, q: string) => searchEntries(idx, q, 5).map((e) => e.key);
+  assert(keysOf(bi, "기관방문 대장 출력")[0] === "act-visit-ledger-print", "'기관방문 대장 출력' 첫 결과는 대장 출력이어야 합니다.");
+  assert(keysOf(bi, "기관방문 마감")[0] === "act-visit-ledger-close", "'기관방문 마감' 첫 결과는 대장 마감이어야 합니다.");
+  assert(keysOf(fac, "기관방문 대장 출력").includes("act-visit-ledger-print"), "시설관리 직무에게 대장 출력이 검색돼야 합니다.");
+  assert(!fac.some((e) => e.key === "act-visit-ledger-close"), "시설관리 직무(관장 아님)에게 대장 마감이 검색되면 안 됩니다.");
   // 부장(M0, 관리자 대시보드 아님) — managerAdmin 동작은 안 보임.
   const bujang = buildSearchIndex(ctx(true, [], true));
   assert(!bujang.some((e) => e.href === "/admin/erp"), "M0(관장 아님)에게 ERP 동기화가 검색되면 안 됩니다.");

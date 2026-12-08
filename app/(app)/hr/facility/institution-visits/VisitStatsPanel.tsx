@@ -3,19 +3,17 @@
 //   막대는 CSS 폭(월별 건수) — 숫자는 표에 그대로 있습니다.
 
 import type { VisitYearStats } from "@/lib/erp/institutionStats";
-import { btnSecondary, cardCls, inputCls, tableHeadCls, tableRowCls } from "@/lib/ui";
+import { btnSecondary, cardCls, tableHeadCls, tableRowCls } from "@/lib/ui";
 
 const fmt = new Intl.NumberFormat("ko-KR");
 const pct = (r: number | null) => (r == null ? "-" : `${Math.round(r * 1000) / 10}%`);
 
 export default function VisitStatsPanel({
   stats,
-  years,
   rentalDates,
   ledgerOnlyDates,
 }: {
   stats: VisitYearStats;
-  years: number[];
   rentalDates: { date: string; rooms: number; persons: number; visits: string[] }[];
   ledgerOnlyDates: string[];
 }) {
@@ -33,24 +31,9 @@ export default function VisitStatsPanel({
     <div className="space-y-3">
       <section className={cardCls}>
         <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
-          <form method="get" className="flex items-end gap-2" aria-label="통계 연도">
-            <input type="hidden" name="tab" value="stats" />
-            <label className="text-xs text-ink-muted">
-              연도
-              <select name="year" defaultValue={String(stats.year)} className={`${inputCls} mt-0.5 w-24`}>
-                {years.map((y) => (
-                  <option key={y} value={y}>
-                    {y}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button type="submit" className={btnSecondary}>
-              보기
-            </button>
-          </form>
+          <h3 className="text-lg font-bold text-ink">{stats.year}년 통계</h3>
           <a href={`/hr/facility/institution-visits/export?year=${stats.year}`} className={btnSecondary}>
-            엑셀 내려받기
+            통계 엑셀
           </a>
         </div>
         <p className="mb-2 text-[11px] text-ink-hint">

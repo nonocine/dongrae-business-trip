@@ -260,7 +260,7 @@ export function tasksFromSource(p: TaskPerson, src: PendingTaskSource): PendingT
     push("leavePromotionSoon", src.promo.soon3, "/hr/leave-plans");
   }
   if (p.isM0 || p.roles.includes("facility")) {
-    push("institutionVisitCheck", src.visitChecks, "/hr/facility/institution-visits?status=needs_check");
+    push("institutionVisitCheck", src.visitChecks, "/hr/facility/institution-visits?tab=list&status=needs_check");
   }
   return out;
 }

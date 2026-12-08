@@ -282,7 +282,7 @@ export function FrequentTasksSection({ d, now }: { d: AdminDashboardData; now: n
           />
           <StatusRow href="/hr?tab=records" label="권한·직무 지정" text="직원 인사관리에서 권한등급·직무 부여" bad={false} />
           <StatusRow
-            href="/hr/facility/institution-visits?status=needs_check"
+            href="/hr/facility/institution-visits?tab=list&status=needs_check"
             label="기관방문 대장"
             text="결과 확인 · 통계 · 과거 자료"
             bad={false}

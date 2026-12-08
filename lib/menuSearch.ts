@@ -79,7 +79,7 @@ export const SEARCH_SHORTCUTS: SearchShortcut[] = [
   {
     key: "act-visit-check",
     label: "기관방문 결과 확인",
-    href: "/hr/facility/institution-visits?status=needs_check",
+    href: "/hr/facility/institution-visits?tab=list&status=needs_check",
     icon: "✅",
     desc: "방문일이 지났는데 아직 '예정'인 신청 — 방문함·노쇼·취소 정리",
     keywords: ["방문 결과", "확인 필요", "노쇼", "실제 인원"],
@@ -93,6 +93,25 @@ export const SEARCH_SHORTCUTS: SearchShortcut[] = [
     desc: "연도별 월별 건수·인원, 목적·기관 유형별, 상위 기관, 엑셀 내려받기",
     keywords: ["기관방문 통계", "방문률", "엑셀", "기관방문 엑셀"],
     show: FACILITY,
+  },
+  {
+    key: "act-visit-ledger-print",
+    label: "기관방문 대장 출력",
+    href: "/hr/facility/institution-visits",
+    icon: "🖨️",
+    desc: "연도별 기관방문 대장(방문함만, 2026-001 번호) — [대장 엑셀] [대장 PDF]",
+    keywords: ["기관방문 대장", "대장 출력", "대장 PDF", "대장 엑셀", "방문 대장 인쇄", "연간 대장"],
+    show: FACILITY,
+  },
+  {
+    // 버튼은 관장·master 에게만 보이고 서버 액션도 isManagerAdmin — 메뉴 조건을 맞춥니다.
+    key: "act-visit-ledger-close",
+    label: "기관방문 마감",
+    href: "/hr/facility/institution-visits",
+    icon: "🔒",
+    desc: "기관방문 대장 › [대장] 탭의 [○○년 대장 마감] · [마감 해제](사유 기록)",
+    keywords: ["기관방문 대장 마감", "연말 마감", "대장 마감", "마감 해제", "대장 번호 고정"],
+    show: MANAGER,
   },
 
   // --- 급여 (월별 급여 탭 = 인사 파일 열람 보유자만 — SalaryManager canViewPersonal) ---

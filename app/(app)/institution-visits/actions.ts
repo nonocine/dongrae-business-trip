@@ -10,12 +10,24 @@ import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isOrgType, isPurposeCategory, isVisitStatus, parsePersons } from "@/lib/erp/institutionClassify";
 import { syncVisitsToBusinessResults } from "@/lib/businessVisitSync";
+import { isManagerAdmin } from "@/app/actions";
+import { listInstitutionVisits, ledgerYearStates } from "@/lib/erp/institutionView";
+import { computeLedgerNumbers } from "@/lib/erp/institutionLedger";
+import { kstTodayYmd } from "@/lib/erp/duty";
 import {
   canRevealApplicantTel,
   logSensitiveAccess,
   readInstitutionApplicantTel,
   resolveSensitiveActor,
 } from "@/lib/sensitiveServer";
+
+// 마감된 해(erp_institution_visit_ledger_years.closed) — 표가 없으면(SQL 적용 전) 빈 집합.
+async function closedLedgerYears(): Promise<Set<number>> {
+  const { years } = await ledgerYearStates();
+  return new Set([...years.values()].filter((y) => y.closed).map((y) => y.year));
+}
+const closedMessage = (year: number) =>
+  `${year}년 기관방문 대장이 마감되어 방문 상태·인원은 고칠 수 없습니다. 관장·master 가 [마감 해제](사유 기록) 후 고치세요.`;
 
 export async function revealInstitutionApplicantTel(
   visitId: number
@@ -77,7 +89,7 @@ export async function saveInstitutionVisitLedger(
 
   const { data: before, error: beforeError } = await supabaseAdmin
     .from("erp_institution_visits")
-    .select("visit_date")
+    .select("visit_date, visit_status, persons_actual")
     .eq("institution_visit_id", id)
     .maybeSingle();
   if (beforeError) {
@@ -87,6 +99,14 @@ export async function saveInstitutionVisitLedger(
     };
   }
   if (!before) return { ok: false, message: "신청을 찾을 수 없습니다." };
+
+  // 마감된 해 — 방문 상태·실제 인원은 그대로여야 합니다(분류·메모는 고칠 수 있음).
+  const prev = before as { visit_date: string | null; visit_status: string | null; persons_actual: number | null };
+  if (prev.visit_date) {
+    const y = Number(prev.visit_date.slice(0, 4));
+    const changed = (prev.visit_status ?? "scheduled") !== input.visitStatus || (prev.persons_actual ?? null) !== personsActual;
+    if (changed && (await closedLedgerYears()).has(y)) return { ok: false, message: closedMessage(y) };
+  }
 
   const { error } = await supabaseAdmin
     .from("erp_institution_visits")
@@ -157,6 +177,16 @@ export async function bulkSetInstitutionVisitStatus(
   const found = (before ?? []) as { institution_visit_id: number; visit_date: string | null; person_count_text: string | null; persons_auto: number | null }[];
   if (found.length === 0) return { ok: false, message: "신청을 찾을 수 없습니다." };
 
+  // 마감된 해의 신청이 섞여 있으면 하나도 바꾸지 않습니다.
+  const closed = await closedLedgerYears();
+  if (closed.size) {
+    const hit = [...new Set(found.map((r) => (r.visit_date ? Number(r.visit_date.slice(0, 4)) : 0)).filter((y) => closed.has(y)))];
+    if (hit.length) {
+      const n = found.filter((r) => r.visit_date && closed.has(Number(r.visit_date.slice(0, 4)))).length;
+      return { ok: false, message: `고른 신청 중 ${n}건이 마감된 ${hit.sort().join("·")}년 대장에 있어 처리하지 않았습니다. ${closedMessage(hit[0])}` };
+    }
+  }
+
   const now = new Date().toISOString();
   const { error } = await supabaseAdmin
     .from("erp_institution_visits")
@@ -197,4 +227,129 @@ export async function bulkSetInstitutionVisitStatus(
   revalidatePath("/institution-visits/[id]", "page");
   revalidatePath("/hr/facility/institution-visits");
   return { ok: true, updated: found.length, resultNote: notes.length ? notes.join(" · ") : null };
+}
+
+// =====================================================================
+// 기관방문 대장 연말 마감 / 마감 해제(2026-12) — 관장·master(isManagerAdmin)만.
+//   마감: 그 해 방문함 신청에 번호(2026-001 …)를 고정 저장(ledger_no)하고 그 해 신청 전부 ledger_closed.
+//     · 확인 필요(지난 방문인데 예정)나 아직 방문일이 안 온 예정 신청이 남아 있으면 마감하지 않습니다.
+//     · 다시 마감하면 그 해 번호를 지우고 새로 매깁니다.
+//   해제: 사유 필수. ledger_closed 를 풀고, 저장된 번호는 기록으로 남깁니다(화면은 다시 계산값).
+//   해별 상태·이력 = erp_institution_visit_ledger_years(history jsonb 에 덧붙임).
+// =====================================================================
+const YEARS_TABLE = "erp_institution_visit_ledger_years";
+const SQL_MISSING = "대장 마감 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 필요).";
+
+type HistoryItem = { action: "close" | "reopen"; at: string; by: string; count?: number; reason?: string };
+
+async function readYearHistory(year: number): Promise<{ ok: true; history: HistoryItem[] } | { ok: false; message: string }> {
+  const { data, error } = await supabaseAdmin.from(YEARS_TABLE).select("history").eq("year", year).maybeSingle();
+  if (error) return { ok: false, message: error.code === "42P01" || error.code === "PGRST205" ? SQL_MISSING : error.message };
+  const h = (data as { history?: unknown } | null)?.history;
+  return { ok: true, history: Array.isArray(h) ? (h as HistoryItem[]) : [] };
+}
+
+const validYear = (y: number) => Number.isInteger(y) && y >= 2000 && y <= 2100;
+
+export async function closeInstitutionLedgerYear(
+  year: number
+): Promise<{ ok: true; count: number; resultNote: string | null } | { ok: false; message: string }> {
+  if (!(await isManagerAdmin())) return { ok: false, message: "대장 마감은 관장·master 만 할 수 있습니다." };
+  const y = Math.trunc(Number(year));
+  if (!validYear(y)) return { ok: false, message: "연도를 확인하세요." };
+  const today = kstTodayYmd();
+  if (y > Number(today.slice(0, 4))) return { ok: false, message: "아직 오지 않은 해는 마감할 수 없습니다." };
+  const actor = await resolveSensitiveActor();
+  const by = actor?.name ?? "관리자";
+
+  const hist = await readYearHistory(y);
+  if (!hist.ok) return hist;
+
+  const rows = await listInstitutionVisits();
+  if (rows.length && !rows[0].closeReady) return { ok: false, message: SQL_MISSING };
+  const yearRows = rows.filter((r) => r.visitDate && Number(r.visitDate.slice(0, 4)) === y);
+  const check = yearRows.filter((r) => r.needsCheck).length;
+  if (check) return { ok: false, message: `${y}년에 확인 필요(방문일이 지났는데 예정) 신청이 ${check}건 있습니다. 방문함·노쇼·취소로 정리한 뒤 마감하세요.` };
+  const pending = yearRows.filter((r) => !r.removed && r.visitStatus === "scheduled" && (r.visitDate ?? "") >= today).length;
+  if (pending) return { ok: false, message: `${y}년에 아직 방문일이 오지 않은 예정 신청이 ${pending}건 있습니다. 그 해 방문이 모두 끝난 뒤 마감하세요.` };
+
+  const numbers = computeLedgerNumbers(rows, y);
+  const start = `${y}-01-01`;
+  const end = `${y}-12-31`;
+
+  // 1) 그 해 번호 비우기(다시 마감할 때 옛 번호 정리) → 2) 번호 저장 → 3) 그 해 전부 마감 표시 → 4) 해 상태.
+  const clear = await supabaseAdmin
+    .from("erp_institution_visits")
+    .update({ ledger_no: null })
+    .gte("visit_date", start)
+    .lte("visit_date", end)
+    .not("ledger_no", "is", null);
+  if (clear.error) return { ok: false, message: clear.error.code === "42703" ? SQL_MISSING : `마감하지 못했습니다: ${clear.error.message}` };
+  for (const n of numbers) {
+    const { error } = await supabaseAdmin.from("erp_institution_visits").update({ ledger_no: n.no }).eq("institution_visit_id", n.id);
+    if (error) return { ok: false, message: `번호 저장 중 멈췄습니다(${n.no}): ${error.message} — 다시 [마감]을 누르면 처음부터 다시 매깁니다.` };
+  }
+  const lock = await supabaseAdmin.from("erp_institution_visits").update({ ledger_closed: true }).gte("visit_date", start).lte("visit_date", end);
+  if (lock.error) return { ok: false, message: `마감 표시를 저장하지 못했습니다: ${lock.error.message}` };
+
+  const at = new Date().toISOString();
+  const { error: yErr } = await supabaseAdmin.from(YEARS_TABLE).upsert(
+    {
+      year: y,
+      closed: true,
+      closed_at: at,
+      closed_by: by,
+      closed_count: numbers.length,
+      history: [...hist.history, { action: "close", at, by, count: numbers.length }],
+      updated_at: at,
+    },
+    { onConflict: "year" }
+  );
+  if (yErr) return { ok: false, message: `마감 상태를 저장하지 못했습니다: ${yErr.message}` };
+  console.log(`[기관방문 대장 마감] ${y}년 ${numbers.length}건 · ${by}`);
+
+  revalidatePath("/hr/facility/institution-visits");
+  revalidatePath("/institution-visits/[id]", "page");
+  return { ok: true, count: numbers.length, resultNote: null };
+}
+
+export async function reopenInstitutionLedgerYear(year: number, reason: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!(await isManagerAdmin())) return { ok: false, message: "마감 해제는 관장·master 만 할 수 있습니다." };
+  const y = Math.trunc(Number(year));
+  if (!validYear(y)) return { ok: false, message: "연도를 확인하세요." };
+  const why = String(reason ?? "").replace(/\s+/g, " ").trim();
+  if (why.length < 2) return { ok: false, message: "마감 해제 사유를 적어 주세요." };
+  if (why.length > 300) return { ok: false, message: "사유는 300자 이내로 적어 주세요." };
+  const actor = await resolveSensitiveActor();
+  const by = actor?.name ?? "관리자";
+
+  const hist = await readYearHistory(y);
+  if (!hist.ok) return hist;
+
+  const unlock = await supabaseAdmin
+    .from("erp_institution_visits")
+    .update({ ledger_closed: false })
+    .gte("visit_date", `${y}-01-01`)
+    .lte("visit_date", `${y}-12-31`);
+  if (unlock.error) return { ok: false, message: unlock.error.code === "42703" ? SQL_MISSING : `마감 해제하지 못했습니다: ${unlock.error.message}` };
+
+  const at = new Date().toISOString();
+  const { error } = await supabaseAdmin.from(YEARS_TABLE).upsert(
+    {
+      year: y,
+      closed: false,
+      reopened_at: at,
+      reopened_by: by,
+      reopen_reason: why,
+      history: [...hist.history, { action: "reopen", at, by, reason: why }],
+      updated_at: at,
+    },
+    { onConflict: "year" }
+  );
+  if (error) return { ok: false, message: `마감 해제 상태를 저장하지 못했습니다: ${error.message}` };
+  console.log(`[기관방문 대장 마감 해제] ${y}년 · ${by} · 사유: ${why}`);
+
+  revalidatePath("/hr/facility/institution-visits");
+  revalidatePath("/institution-visits/[id]", "page");
+  return { ok: true };
 }

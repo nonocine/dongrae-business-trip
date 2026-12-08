@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { resolveFacilityAccess } from "@/lib/facilityAccess";
 import { isManagerAdmin } from "@/app/actions";
 import ErpQuickActions from "@/app/(app)/admin/erp/ErpQuickActions";
-import { listInstitutionVisits, rentalVisitDates, type InstitutionVisitListRow } from "@/lib/erp/institutionView";
+import { ledgerYearStates, listInstitutionVisits, rentalVisitDates, type InstitutionVisitListRow } from "@/lib/erp/institutionView";
+import { buildLedger } from "@/lib/erp/institutionLedger";
 import { erpLastSyncedAt } from "@/lib/erp/view";
 import { dayLabel, kstTodayYmd } from "@/lib/erp/duty";
 import { lastPageOf, parsePageParams } from "@/lib/paging";
@@ -17,12 +18,13 @@ import {
   isVisitStatus,
   visitPersons,
 } from "@/lib/erp/institutionClassify";
-import { computeVisitStats, visitYears } from "@/lib/erp/institutionStats";
+import { computeVisitStats } from "@/lib/erp/institutionStats";
 import { badgeDanger, badgeNeutral, badgeSuccess, badgeWarning, btnSecondary, cardCls, inputCls, tableHeadCls, tableRowCls } from "@/lib/ui";
 import Pager from "@/app/components/Pager";
 import ErpNote from "@/app/components/ErpNote";
 import UrlTabs from "@/app/components/UrlTabs";
 import VisitStatsPanel from "@/app/(app)/hr/facility/institution-visits/VisitStatsPanel";
+import LedgerPanel from "@/app/(app)/hr/facility/institution-visits/LedgerPanel";
 import {
   VisitBulkProvider,
   VisitBulkToolbar,
@@ -36,7 +38,11 @@ export const dynamic = "force-dynamic";
 // =====================================================================
 // 시설관리 › 기관방문 — 홈페이지 기관방문 신청(ERP 10번) 사본 + 기관방문 대장 정리 칸(2026-12).
 //   * 접근: layout(resolveFacilityAccess = M0·facility) + 여기서 한 번 더.
-//   * [목록] 필터: 연도·상태(확인 필요 포함)·목적·기관 유형(?year·status·purpose·org, 서버에서 거름).
+//   * 연도 탭(?year=, 2026-12): 방문일이 있는 연도만, 기본 올해. 탭마다 하위 탭(?tab=)
+//     [대장](기본) [신청 목록] [통계] — 모두 그 해 자료만.
+//   * [대장] 방문함만, 번호 2026-001(마감 전 계산값 / 마감 후 저장값) · 연간 요약 · 엑셀·PDF(ledger-export)
+//     · 관장·master [○○년 대장 마감]/[마감 해제](사유) — institution-visits/actions.
+//   * [신청 목록] 필터: 상태(확인 필요 포함)·목적·기관 유형(?status·purpose·org, 서버에서 거름).
 //     순서: 다가오는 방문(가까운 순) → 지난 방문(최근 순, 회색). 홈페이지에서 사라진 신청은 '홈페이지에서 삭제됨'.
 //     '확인 필요' = 방문일이 지났는데 아직 '예정'. 실제 인원·분류·메모는 상세 화면에서.
 //     일괄 처리(2026-12): 줄 앞 체크박스·이 페이지 전체 선택 → [방문함으로][취소로][노쇼로][시험으로],
@@ -76,35 +82,48 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
   } catch (e) {
     loadError = e instanceof Error ? e.message : "불러오지 못했습니다.";
   }
-  const [syncedAt, manager] = await Promise.all([erpLastSyncedAt("institutions"), isManagerAdmin()]);
-  const years = visitYears(rows, today);
+  const [syncedAt, manager, yearStates] = await Promise.all([erpLastSyncedAt("institutions"), isManagerAdmin(), ledgerYearStates()]);
 
-  // --- 목록 필터 ---
-  const fYear = sp.year && /^\d{4}$/.test(sp.year) ? Number(sp.year) : null;
+  // --- 연도 탭: 방문일이 있는 연도만(최근 순), 기본 올해(없으면 가장 최근 해) ---
+  const thisYear = Number(today.slice(0, 4));
+  const years = [...new Set(rows.map((r) => (r.visitDate ? Number(r.visitDate.slice(0, 4)) : 0)).filter((y) => y > 0))].sort((a, b) => b - a);
+  const defaultYear = years.includes(thisYear) || years.length === 0 ? thisYear : years[0];
+  const askedYear = sp.year && /^\d{4}$/.test(sp.year) ? Number(sp.year) : null;
+  const year = askedYear && years.includes(askedYear) ? askedYear : defaultYear;
+  const yearRows = rows.filter((r) => r.visitDate && Number(r.visitDate.slice(0, 4)) === year);
+  const needsCheckByYear = new Map<number, number>();
+  for (const r of rows) if (r.needsCheck && r.visitDate) needsCheckByYear.set(Number(r.visitDate.slice(0, 4)), (needsCheckByYear.get(Number(r.visitDate.slice(0, 4))) ?? 0) + 1);
+  const yearState = yearStates.years.get(year) ?? null;
+  const yearClosed = !!yearState?.closed;
+  const closeReady = yearStates.ready && (rows.length === 0 || rows[0].closeReady);
+
+  // --- 목록 필터(그 해 안에서) ---
   const fStatus = (STATUS_FILTERS as readonly string[]).includes(sp.status ?? "") ? sp.status! : "";
   const fPurpose = isPurposeCategory(sp.purpose) ? sp.purpose : "";
   const fOrg = isOrgType(sp.org) ? sp.org : "";
-  const filtered = rows.filter((r) => {
-    if (fYear && (!r.visitDate || Number(r.visitDate.slice(0, 4)) !== fYear)) return false;
+  const filtered = yearRows.filter((r) => {
     if (fStatus === "needs_check" ? !r.needsCheck : fStatus && (r.removed || r.visitStatus !== fStatus)) return false;
     if (fPurpose && r.purposeCategory !== fPurpose) return false;
     if (fOrg && r.orgType !== fOrg) return false;
     return true;
   });
-  const needsCheck = rows.filter((r) => r.needsCheck).length;
-  const testCandidates = rows.filter((r) => r.testCandidate && !r.removed).length;
-  const upcoming = rows.filter((r) => !r.past && !r.removed && r.visitStatus === "scheduled").length;
+  const needsCheck = yearRows.filter((r) => r.needsCheck).length;
+  const testCandidates = yearRows.filter((r) => r.testCandidate && !r.removed).length;
+  const upcoming = yearRows.filter((r) => !r.past && !r.removed && r.visitStatus === "scheduled").length;
   const ledgerReady = rows.length === 0 || rows[0].ledgerReady;
 
   const { page: asked, size } = parsePageParams(sp);
   const page = Math.min(asked, lastPageOf(filtered.length, size));
   const shown = filtered.slice((page - 1) * size, page * size);
   const shownIds = shown.map((r) => r.id);
-  const filtering = !!(fYear || fStatus || fPurpose || fOrg);
+  const filtering = !!(fStatus || fPurpose || fOrg);
+  const listHref = (extra: string) => `/hr/facility/institution-visits?${year !== defaultYear ? `year=${year}&` : ""}tab=list${extra}`;
 
-  // --- 통계 ---
-  // 연도는 목록·통계가 같은 ?year 를 씁니다(통계는 '전체'면 올해).
-  const statsYear = fYear ?? Number(today.slice(0, 4));
+  // --- 대장 ---
+  const ledger = buildLedger(rows, year, yearClosed);
+
+  // --- 통계(연도 탭과 같은 해) ---
+  const statsYear = year;
   const stats = computeVisitStats(rows, statsYear, today);
   const rentalDates = await rentalVisitDates(statsYear);
 
@@ -112,9 +131,9 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
     <section className={cardCls}>
       <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
         <div>
-          <h3 className="text-lg font-bold text-ink">기관방문 대장</h3>
+          <h3 className="text-lg font-bold text-ink">{year}년 신청 목록</h3>
           <p className="text-xs text-ink-muted">
-            홈페이지 기관방문 신청을 하루 3번 가져오고, 방문 결과는 여기서 정리합니다 · 다가오는 방문 <b className="text-navy">{upcoming}</b>건
+            홈페이지 기관방문 신청을 하루 3번 가져오고, 방문 결과는 여기서 정리합니다 · 신청 {yearRows.length}건 · 다가오는 방문 <b className="text-navy">{upcoming}</b>건
             {needsCheck > 0 && (
               <>
                 {" "}
@@ -128,7 +147,12 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
       </div>
       {needsCheck > 0 && (
         <p className="mb-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">
-          <b>확인 필요 {needsCheck}건</b> — 방문일이 지난 신청이에요. 실제로 왔는지 표시해야 사업실적·통계에 들어갑니다.
+          <b>확인 필요 {needsCheck}건</b> — 방문일이 지난 신청이에요. 실제로 왔는지 표시해야 대장·사업실적·통계에 들어갑니다.
+        </p>
+      )}
+      {yearClosed && (
+        <p className="mb-2 rounded-md bg-surface px-3 py-2 text-xs text-ink-muted">
+          {year}년 대장이 마감되어 방문 상태·인원은 바꿀 수 없습니다(분류·메모는 상세에서 고칠 수 있음). 고치려면 관장·master 가 [대장] 탭에서 [마감 해제]를 누르세요.
         </p>
       )}
       {!ledgerReady && (
@@ -139,17 +163,8 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
 
       {/* 필터 — GET 폼(서버에서 거름) */}
       <form method="get" className="mb-3 flex flex-wrap items-end gap-2" aria-label="기관방문 필터">
-        <label className="text-xs text-ink-muted">
-          연도
-          <select name="year" defaultValue={fYear ? String(fYear) : ""} className={`${inputCls} mt-0.5 w-24`}>
-            <option value="">전체</option>
-            {years.map((y) => (
-              <option key={y} value={y}>
-                {y}
-              </option>
-            ))}
-          </select>
-        </label>
+        {year !== defaultYear && <input type="hidden" name="year" value={year} />}
+        <input type="hidden" name="tab" value="list" />
         <label className="text-xs text-ink-muted">
           상태
           <select name="status" defaultValue={fStatus} className={`${inputCls} mt-0.5 w-28`}>
@@ -188,12 +203,12 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
           보기
         </button>
         {filtering && (
-          <Link href="/hr/facility/institution-visits" className="pb-2 text-xs text-ink-muted underline">
+          <Link href={listHref("")} className="pb-2 text-xs text-ink-muted underline">
             필터 지우기
           </Link>
         )}
         {needsCheck > 0 && fStatus !== "needs_check" && (
-          <Link href="/hr/facility/institution-visits?status=needs_check" className="pb-2 text-xs font-semibold text-warning underline">
+          <Link href={listHref("&status=needs_check")} className="pb-2 text-xs font-semibold text-warning underline">
             확인 필요 {needsCheck}건만 보기
           </Link>
         )}
@@ -202,9 +217,9 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
       {loadError ? (
         <p className="py-6 text-center text-sm text-stamp">{loadError}</p>
       ) : filtered.length === 0 ? (
-        <p className="py-6 text-center text-sm text-ink-hint">{rows.length === 0 ? "가져온 기관방문 신청이 없습니다." : "조건에 맞는 신청이 없습니다."}</p>
+        <p className="py-6 text-center text-sm text-ink-hint">{yearRows.length === 0 ? `${year}년 기관방문 신청이 없습니다.` : "조건에 맞는 신청이 없습니다."}</p>
       ) : (
-        <VisitBulkProvider disabled={!ledgerReady}>
+        <VisitBulkProvider disabled={!ledgerReady || yearClosed}>
           <VisitBulkToolbar />
           {/* PC 표 */}
           <div className="hidden overflow-x-auto md:block">
@@ -318,25 +333,66 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
     visitsByDate.set(r.visitDate, list);
   }
 
+  const otherYearChecks = [...needsCheckByYear.entries()].filter(([y]) => y !== year).sort((a, b) => b[0] - a[0]);
+
   return (
     <div className="space-y-3">
       {/* 관장·master — /admin/erp 와 같은 서버 액션(기능 찾기 쉽게, 2026-12). */}
       {manager && <ErpQuickActions backfill focus="institutions" />}
+      {otherYearChecks.length > 0 && (
+        <p className="rounded-md bg-warning-soft px-3 py-2 text-xs text-warning">
+          다른 해에도 확인 필요 신청이 있습니다 —{" "}
+          {otherYearChecks.map(([y, n], i) => (
+            <span key={y}>
+              {i > 0 && " · "}
+              <Link href={`/hr/facility/institution-visits?year=${y}&tab=list&status=needs_check`} className="font-semibold underline">
+                {y}년 {n}건
+              </Link>
+            </span>
+          ))}
+        </p>
+      )}
+      {years.length > 1 && (
+        <UrlTabs
+          ariaLabel="기관방문 연도"
+          idPrefix="visit-year"
+          param="year"
+          navigation="server"
+          defaultKey={String(defaultYear)}
+          items={years.map((y) => ({ key: String(y), label: `${y}년`, badge: needsCheckByYear.get(y) || undefined }))}
+        />
+      )}
       <UrlTabs
-        ariaLabel="기관방문"
+        ariaLabel={`${year}년 기관방문`}
         idPrefix="visits"
-        defaultKey="list"
+        defaultKey="ledger"
         variant="segment"
         panelClassName="mt-3"
         items={[
-          { key: "list", label: "목록", badge: needsCheck || undefined, content: listPanel },
+          {
+            key: "ledger",
+            label: "대장",
+            count: ledger.summary.visits,
+            content: (
+              <LedgerPanel
+                year={year}
+                entries={ledger.entries}
+                summary={ledger.summary}
+                state={yearState}
+                closeReady={closeReady}
+                canManage={manager}
+                needsCheck={needsCheck}
+                upcoming={upcoming}
+              />
+            ),
+          },
+          { key: "list", label: "신청 목록", badge: needsCheck || undefined, content: listPanel },
           {
             key: "stats",
             label: "통계",
             content: (
               <VisitStatsPanel
                 stats={stats}
-                years={years}
                 rentalDates={rentalDates.map((d) => ({ ...d, visits: visitsByDate.get(d.date) ?? [] }))}
                 ledgerOnlyDates={[...visitsByDate.keys()].filter((d) => !rentalDates.some((x) => x.date === d)).sort()}
               />

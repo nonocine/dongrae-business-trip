@@ -112,6 +112,11 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
             testCandidate={v.testCandidate}
             past={past && !v.removed}
             disabledReason={v.ledgerReady ? null : "정리 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 뒤 저장할 수 있습니다)."}
+            lockedReason={
+              v.ledgerClosed
+                ? `${v.visitDate?.slice(0, 4) ?? ""}년 기관방문 대장이 마감되어 방문 상태·실제 인원은 고칠 수 없습니다${v.ledgerNo ? `(대장 번호 ${v.ledgerNo})` : ""}. 관장·master 의 [마감 해제] 뒤 고칠 수 있습니다.`
+                : null
+            }
           />
         </section>
       )}

@@ -35,6 +35,9 @@ const TABLE = "erp_institution_visits";
 const PUBLIC_COLS = "institution_visit_id, institution_name, visit_date, visit_time_text, person_count_text, purpose, registered_at, removed_at";
 const LEDGER_COLS =
   "persons_auto, persons_actual, visit_status, purpose_category, org_type, reviewed_by, reviewed_at, staff_note";
+// 연도별 대장 번호·마감(SQL erp_institution_visit_ledger_close) — 적용 전이면 빼고 읽습니다.
+const CLOSE_COLS = "ledger_no, ledger_closed";
+const YEARS_TABLE = "erp_institution_visit_ledger_years";
 
 export type InstitutionVisitPublic = {
   id: number;
@@ -62,6 +65,9 @@ export type InstitutionVisitLedger = {
   testCandidate: boolean; // 기관명·목적이 한두 글자 — 시험 신청 '후보'(표시만)
   needsCheck: boolean; // 지난 방문인데 아직 '예정'
   ledgerReady: boolean; // 정리 칸 SQL 적용됨(수정 가능)
+  ledgerNo: string | null; // 마감 때 고정한 대장 번호
+  ledgerClosed: boolean; // 그 해 대장이 마감됨(상태·인원 수정 막힘)
+  closeReady: boolean; // 대장 마감 SQL 적용됨
 };
 
 export type InstitutionVisitListRow = InstitutionVisitPublic &
@@ -98,7 +104,7 @@ function toPublic(r: Raw): InstitutionVisitPublic {
 
 const intOrNull = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
 
-function toLedger(r: Raw, ledgerReady: boolean, today: string): InstitutionVisitLedger {
+function toLedger(r: Raw, ledgerReady: boolean, today: string, closeReady = false): InstitutionVisitLedger {
   const name = (r.institution_name as string | null) ?? null;
   const purpose = (r.purpose as string | null) ?? null;
   const status: VisitStatus = isVisitStatus(r.visit_status) ? r.visit_status : "scheduled";
@@ -122,18 +128,23 @@ function toLedger(r: Raw, ledgerReady: boolean, today: string): InstitutionVisit
       today,
     ),
     ledgerReady,
+    ledgerNo: closeReady ? ((r.ledger_no as string | null) ?? null) : null,
+    ledgerClosed: closeReady && r.ledger_closed === true,
+    closeReady,
   };
 }
 
-// 정리 칸 SQL 적용 전이면(42703 = 없는 칸) 칸 없이 다시 읽습니다.
+// SQL 적용 전이면(42703 = 없는 칸) 칸을 줄여 다시 읽습니다 — 마감 칸 → 정리 칸 순.
 async function selectWithLedger<T>(
   run: (cols: string) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>,
   baseCols: string,
-): Promise<{ data: T | null; error: { code?: string; message: string } | null; ledgerReady: boolean }> {
-  const first = await run(`${baseCols}, ${LEDGER_COLS}`);
-  if (first.error?.code !== "42703") return { ...first, ledgerReady: true };
-  const second = await run(baseCols);
-  return { ...second, ledgerReady: false };
+): Promise<{ data: T | null; error: { code?: string; message: string } | null; ledgerReady: boolean; closeReady: boolean }> {
+  const first = await run(`${baseCols}, ${LEDGER_COLS}, ${CLOSE_COLS}`);
+  if (first.error?.code !== "42703") return { ...first, ledgerReady: true, closeReady: true };
+  const second = await run(`${baseCols}, ${LEDGER_COLS}`);
+  if (second.error?.code !== "42703") return { ...second, ledgerReady: true, closeReady: false };
+  const third = await run(baseCols);
+  return { ...third, ledgerReady: false, closeReady: false };
 }
 
 // 신청자 정보(이름·연락처)·정리 칸 수정 — 시설관리(facility) 직무·M0.
@@ -185,6 +196,7 @@ export async function institutionCalendarItems(start: string, end: string): Prom
 export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]> {
   const rowsRaw: Raw[] = [];
   let ledgerReady = true;
+  let closeReady = true;
   for (let from = 0; ; from += 1000) {
     const r = await selectWithLedger<Raw[]>(
       (cols) =>
@@ -198,6 +210,7 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
     );
     if (r.error) throw new Error(`기관방문 신청을 불러오지 못했습니다: ${r.error.message}`);
     ledgerReady = r.ledgerReady;
+    closeReady = r.closeReady;
     rowsRaw.push(...(r.data ?? []));
     if (!r.data || r.data.length < 1000) break;
   }
@@ -206,7 +219,7 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
     const v = toPublic(r);
     return {
       ...v,
-      ...toLedger(r, ledgerReady, today),
+      ...toLedger(r, ledgerReady, today, closeReady),
       applicantName: (r.applicant_name as string | null) ?? null,
       applicantTelMask: (r.applicant_tel_mask as string | null) ?? null,
       past: !!v.visitDate && v.visitDate < today,
@@ -234,13 +247,51 @@ export async function getInstitutionVisit(id: number): Promise<InstitutionVisitD
   const can = !!viewer;
   return {
     ...toPublic(r),
-    ...toLedger(r, r0.ledgerReady, kstTodayYmd()),
+    ...toLedger(r, r0.ledgerReady, kstTodayYmd(), r0.closeReady),
     canSeeApplicant: can,
     applicantName: can ? ((r.applicant_name as string | null) ?? null) : null,
     applicantTelMask: can ? ((r.applicant_tel_mask as string | null) ?? null) : null,
     hasTel: can && typeof r.applicant_tel_enc === "string" && r.applicant_tel_enc.length > 0,
     firstSeenAt: (r.first_seen_at as string | null) ?? null,
   };
+}
+
+// 연도별 대장 마감 상태 — 표가 없으면(SQL 적용 전) ready=false·빈 목록.
+export type LedgerYearState = {
+  year: number;
+  closed: boolean;
+  closedAt: string | null;
+  closedBy: string | null;
+  closedCount: number | null;
+  reopenedAt: string | null;
+  reopenedBy: string | null;
+  reopenReason: string | null;
+};
+
+export async function ledgerYearStates(): Promise<{ ready: boolean; years: Map<number, LedgerYearState> }> {
+  const years = new Map<number, LedgerYearState>();
+  try {
+    const { data, error } = await supabaseAdmin
+      .from(YEARS_TABLE)
+      .select("year, closed, closed_at, closed_by, closed_count, reopened_at, reopened_by, reopen_reason");
+    if (error) return { ready: false, years };
+    for (const r of (data ?? []) as Raw[]) {
+      const y = Number(r.year);
+      years.set(y, {
+        year: y,
+        closed: r.closed === true,
+        closedAt: (r.closed_at as string | null) ?? null,
+        closedBy: (r.closed_by as string | null) ?? null,
+        closedCount: intOrNull(r.closed_count),
+        reopenedAt: (r.reopened_at as string | null) ?? null,
+        reopenedBy: (r.reopened_by as string | null) ?? null,
+        reopenReason: (r.reopen_reason as string | null) ?? null,
+      });
+    }
+    return { ready: true, years };
+  } catch {
+    return { ready: false, years };
+  }
 }
 
 // '확인 필요'(지난 방문인데 아직 예정) — 확인할 일·목록 배지. 실패·SQL 적용 전이면 빈 목록.

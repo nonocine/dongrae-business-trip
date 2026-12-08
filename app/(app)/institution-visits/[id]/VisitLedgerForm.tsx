@@ -25,6 +25,7 @@ export default function VisitLedgerForm({
   testCandidate,
   past,
   disabledReason,
+  lockedReason = null,
 }: {
   visitId: number;
   initial: {
@@ -39,6 +40,8 @@ export default function VisitLedgerForm({
   testCandidate: boolean;
   past: boolean;
   disabledReason: string | null;
+  // 대장 마감된 해 — 방문 상태·실제 인원만 잠급니다(분류·메모는 고칠 수 있음).
+  lockedReason?: string | null;
 }) {
   const router = useRouter();
   const [status, setStatus] = useState<VisitStatus>(initial.visitStatus);
@@ -73,6 +76,7 @@ export default function VisitLedgerForm({
   return (
     <div className="space-y-3">
       {disabledReason && <p className={noticeWarning}>{disabledReason}</p>}
+      {lockedReason && <p className={noticeWarning}>{lockedReason}</p>}
       {testCandidate && status !== "test" && (
         <p className={noticeWarning}>기관명이나 목적이 한두 글자뿐이라 시험 신청으로 보입니다. 맞으면 방문 상태를 &lsquo;시험 신청&rsquo;으로 바꿔 주세요.</p>
       )}
@@ -82,7 +86,7 @@ export default function VisitLedgerForm({
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="block">
           <span className={labelCls}>방문 상태</span>
-          <select className={inputCls} value={status} disabled={disabled} onChange={(e) => setStatus(e.target.value as VisitStatus)}>
+          <select className={inputCls} value={status} disabled={disabled || !!lockedReason} onChange={(e) => setStatus(e.target.value as VisitStatus)}>
             {VISIT_STATUSES.map((s) => (
               <option key={s} value={s}>
                 {VISIT_STATUS_LABEL[s]}
@@ -97,7 +101,7 @@ export default function VisitLedgerForm({
             inputMode="numeric"
             placeholder={personsAuto != null ? `비우면 ${personsAuto}명(신청 글자 “${personsText ?? ""}”)` : "신청 인원을 읽지 못함"}
             value={persons}
-            disabled={disabled}
+            disabled={disabled || !!lockedReason}
             onChange={(e) => setPersons(e.target.value.replace(/[^\d]/g, "").slice(0, 4))}
           />
         </label>
