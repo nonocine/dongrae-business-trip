@@ -362,14 +362,26 @@ export default function ProgramResultForm({
         {HEADCOUNT_HELP}
       </p>
 
-      {editing?.source_type === "rental" && !editing.manual_override && (
-        <p className="rounded-lg bg-brand-blue-soft px-3 py-2 text-xs leading-5 text-brand-blue-strong md:col-span-3">
-          홈페이지 대관 자동 행입니다. 홈페이지가 연령별 인원을 주지 않아 기본 구분에 전부
-          들어가 있습니다. 합계는 그대로 두고 청소년/기타만 나누어 저장하면 그 나눔을 유지한 채
-          자동 갱신이 계속됩니다(총인원이 바뀌면 &lsquo;나눈 값 확인 필요&rsquo; 표시). 합계·횟수·일수를
-          바꾸면 수기 수정으로 바뀌어 자동 갱신이 멈춥니다.
-        </p>
-      )}
+      {editing?.source_type === "rental" &&
+        !editing.manual_override &&
+        (editing.source_snapshot?.age_audience?.mode === "full" ? (
+          <p className="rounded-lg bg-brand-blue-soft px-3 py-2 text-xs leading-5 text-brand-blue-strong md:col-span-3">
+            홈페이지 대관 자동 행입니다. 청소년/기타는 홈페이지 연령 기준으로 자동
+            구분됩니다(청소년 = 초·중·고·학교밖·대학생, 기타 = 영유아·성인). 여기서 청소년/기타만
+            바꿔 저장해도 다음 자동 갱신 때 연령 기준으로 다시 맞춰집니다. 합계·횟수·일수를
+            바꾸면 수기 수정으로 바뀌어 자동 갱신이 멈춥니다.
+          </p>
+        ) : (
+          <p className="rounded-lg bg-brand-blue-soft px-3 py-2 text-xs leading-5 text-brand-blue-strong md:col-span-3">
+            홈페이지 대관 자동 행입니다.{" "}
+            {editing.source_snapshot?.age_audience?.mode === "partial"
+              ? "연령 자료가 있는 예약은 홈페이지 연령 기준으로 자동 구분되고, 연령 자료가 없는 예약만 기본 구분에 들어가 있습니다."
+              : "홈페이지 연령 자료가 없는 예약이라 기본 구분에 전부 들어가 있습니다."}{" "}
+            합계는 그대로 두고 청소년/기타만 나누어 저장하면 연령 자료 없는 예약 몫에 그
+            비율을 유지한 채 자동 갱신이 계속됩니다(총인원이 바뀌면 &lsquo;나눈 값 확인 필요&rsquo;
+            표시). 합계·횟수·일수를 바꾸면 수기 수정으로 바뀌어 자동 갱신이 멈춥니다.
+          </p>
+        ))}
 
       {!editing && (
         <p className="rounded-lg bg-surface px-3 py-2 text-xs leading-5 text-ink-muted md:col-span-3">

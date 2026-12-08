@@ -1,4 +1,4 @@
-// 대관 자동 실적 — 운영내용 문구·청소년/기타 나눔·연령 규칙 단위 테스트(DB 접근 없음).
+// 대관 자동 실적 — 운영내용 문구·청소년/기타 나눔 단위 테스트(DB 접근 없음).
 //   실행: node --import tsx scripts/test-rental-result-content.ts
 import {
   applyAudienceSplit,
@@ -7,7 +7,6 @@ import {
   formatScheduleDates,
   isAudienceSplitOnly,
   joinLimited,
-  rentalAgeAudience,
   scalePair,
   splitFromRow,
   splitNeedsCheck,
@@ -114,12 +113,7 @@ eq("scalePair 0명", scalePair(3, 2, 0), [0, 0]);
 eq("세부행 청소년 분배 합계", distributeYouth([30, 30, 40], 70).reduce((a, b) => a + b, 0), 70);
 eq("세부행 청소년 분배 각 줄 상한", distributeYouth([1, 1, 1], 2).every((v) => v <= 1), true);
 
-// ③ 연령 규칙
-eq(
-  "성인·영유아 = 기타, 그 밖 = 청소년",
-  ["성인", "영유아", "유아", "초등학생", "중학생", "고등학생", "학교밖청소년", "대학생", "일반고", "일반인"].map(rentalAgeAudience),
-  ["other", "other", "other", "youth", "youth", "youth", "youth", "youth", "youth", "other"],
-);
+// ③ 연령 규칙은 lib/rentalAge(scripts/test-rental-age.ts)로 옮겼습니다.
 
 if (failed > 0) {
   console.error(`\n실패 ${failed}건`);

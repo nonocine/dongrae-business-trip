@@ -44,6 +44,16 @@
 //     · 제출된 자동 행(규칙 d, 수기 수정 아님)의 세부행 운영내용이 비어 있거나 예전
 //       자동 문구(프로그램명 · 공간)뿐이면 운영내용 칸만 새 규칙으로 채웁니다(숫자 그대로).
 //
+//   ★ 홈페이지 연령 기준 자동 구분 (한지형 요청 2026-12, lib/rentalAge)
+//     · 업체 API 가 연령·성별 14칸을 주면서, 예약 한 건씩 연령으로 청소년/기타를 나눠
+//       본 행·세부행에 합산합니다(기타 = 영유아+성인, 청소년 = 초·중·고·학교밖·대학생).
+//     · 연령 자료가 없는 예약만 예전 방식 — 직원이 나눈 값(audience_split) 비율, 없으면
+//       연결 기본 구분(default_audience). 즉 연령 자료가 있는 예약은 직원이 나눈 값보다
+//       연령 기준이 우선합니다.
+//     · source_snapshot.age_audience 에 연령 기준 값(청소년·기타)을 남깁니다. 화면은
+//       '홈페이지 연령 기준 자동' 배지를, 제출·수기 수정 행(숫자 그대로)에는 값이 다를 때
+//       "홈페이지 연령 기준: 청소년 n · 기타 n" 을 보여 줍니다.
+//
 //   * 쓰기는 lib/businessResultsWrite 를 씁니다(화면 저장과 같은 경로).
 //   * 실패는 throw 하지 않고 errors[] 에 사유를 담아 돌려줍니다.
 //   * "use server" 아님 — Cron 라우트/서버 액션이 각자 인증 후 호출.
@@ -66,6 +76,7 @@ import {
   splitNeedsCheck,
   type RentalAudienceSplit,
 } from "@/lib/rentalResultContent";
+import { RENTAL_AGE_COLUMNS, rentalAgeSplit } from "@/lib/rentalAge";
 
 export const RENTAL_SOURCE_TYPE = "rental";
 export const RENTAL_AUTHOR_NAME = "자동(홈페이지 대관)";
@@ -94,6 +105,17 @@ export type RentalSnapshot = {
   synced_at: string;
   // 직원이 청소년/기타를 직접 나눈 값(합계는 대관 기준). 동기화가 이어서 보존합니다.
   audience_split?: RentalAudienceSplit | null;
+  // 홈페이지 연령 기준 청소년/기타(참가인원 기준). 연령 자료가 있는 예약이 하나도
+  //   없으면 null. partial = 일부 예약만 연령 자료 있음(나머지는 예전 방식으로 더함).
+  age_audience?: RentalAgeAudience | null;
+};
+
+export type RentalAgeAudience = {
+  mode: "full" | "partial";
+  youth: number;
+  other: number;
+  // 연령 자료 없는 예약의 인원 합계(partial 일 때 > 0).
+  unknown_participants: number;
 };
 
 export type RentalSyncAction =
@@ -231,6 +253,8 @@ type Reservation = {
   purpose?: string | null;
   team_name?: string | null;
   person_total: number | null;
+  // 연령·성별 14칸(lib/rentalAge) — null 이면 아직 받지 않음.
+  [ageColumn: string]: unknown;
 };
 
 // LIKE 패턴 특수문자 이스케이프 — 후보를 좁히는 용도이고 최종 일치는 JS 에서 봅니다.
@@ -300,7 +324,8 @@ export async function loadReservations(
     let q = supabaseAdmin
       .from(RENTAL_TABLE)
       .select(
-        "reservation_no,reservation_type,reservation_date,space_name,room_name,program_name,purpose,team_name,person_total",
+        "reservation_no,reservation_type,reservation_date,space_name,room_name,program_name,purpose,team_name,person_total," +
+          RENTAL_AGE_COLUMNS.join(","),
       )
       .eq("status", "Y")
       // 홈페이지에서 삭제된 예약은 실적에 넣지 않습니다(lib/rentalSync 가 표시).
@@ -319,7 +344,7 @@ export async function loadReservations(
       .order("reservation_no")
       .range(from, from + PAGE - 1);
     if (error) throw new Error(`대관 예약 조회 실패: ${error.message}`);
-    const page = (data ?? []) as Reservation[];
+    const page = (data ?? []) as unknown as Reservation[];
     rows.push(...page);
     if (page.length < PAGE) break;
   }
@@ -376,10 +401,43 @@ type Aggregate = {
   operating_days: number;
   participants: number;
   dates: string[];
+  // 인원 칸(청소년/기타)은 0 — audiencePlan 이 parts 로 채웁니다.
   details: ResultDetailInput[];
+  // details 와 같은 순서 — 세부행마다 연령 기준 청소년·기타, 연령 자료 없는 인원.
+  parts: AudiencePart[];
+  // 연령 자료가 있는/없는 예약 수.
+  ageReservations: number;
+  unknownReservations: number;
   // 예전 자동 운영내용(프로그램명 · 공간) — 제출된 행의 운영내용 채우기 판정용.
   legacyLabel: string;
 };
+
+type AudiencePart = { ageYouth: number; ageOther: number; unknown: number };
+
+// 예약 묶음 → 연령 기준 청소년·기타 + 연령 자료 없는 인원.
+export function audiencePart(
+  rows: Pick<Reservation, "person_total">[],
+): AudiencePart & { ageReservations: number; unknownReservations: number } {
+  const out = {
+    ageYouth: 0,
+    ageOther: 0,
+    unknown: 0,
+    ageReservations: 0,
+    unknownReservations: 0,
+  };
+  for (const r of rows) {
+    const split = rentalAgeSplit(r);
+    if (split) {
+      out.ageYouth += split.youth;
+      out.ageOther += split.other;
+      out.ageReservations += 1;
+    } else {
+      out.unknown += Number(r.person_total) || 0;
+      out.unknownReservations += 1;
+    }
+  }
+  return out;
+}
 
 // 예전(2026-12 이전) 자동 운영내용 — "프로그램명 · 공간". 공간 기준('*') 연결은 공간명만.
 export function legacyRentalLabel(link: RentalLink): string {
@@ -405,16 +463,12 @@ function aggregate(link: RentalLink, rows: Reservation[]): Aggregate {
       a.reservation_date.localeCompare(b.reservation_date) ||
       a.reservation_no - b.reservation_no,
   );
-  const youth = link.default_audience !== "other";
-  // 실별인원도 참가인원과 같은 값 — 김혜지 수기 실적과 같은 방식이고, 비워 두면
-  //   청소년 이용 비율 집계가 자동 행에서만 어긋납니다(관장 결정 2026-10).
-  //   직원이 나눈 값이 있으면 applySplitToDetails 가 나중에 다시 나눕니다.
-  const persons = (n: number) => ({
-    participants_youth: youth ? n : 0,
-    participants_other: youth ? 0 : n,
-    room_youth: youth ? n : 0,
-    room_other: youth ? 0 : n,
-  });
+  const noPersons = {
+    participants_youth: 0,
+    participants_other: 0,
+    room_youth: 0,
+    room_other: 0,
+  };
 
   const byDate = new Map<string, Reservation[]>();
   for (const r of sorted) {
@@ -428,6 +482,10 @@ function aggregate(link: RentalLink, rows: Reservation[]): Aggregate {
   const participants = persons_(sorted);
 
   // 운영내용 = 그 세부행에 묶인 예약의 대상·내용·장소·일정(lib/rentalResultContent).
+  const groups: Reservation[][] =
+    link.count_mode === "session"
+      ? sorted.map((r) => [r])
+      : dates.map((d) => byDate.get(d) ?? []);
   const details: ResultDetailInput[] =
     link.count_mode === "session"
       ? sorted.map((r, i) => ({
@@ -436,7 +494,7 @@ function aggregate(link: RentalLink, rows: Reservation[]): Aggregate {
           session_no: i + 1,
           session_days: 1,
           content: buildRentalContent([r]),
-          ...persons(Number(r.person_total) || 0),
+          ...noPersons,
         }))
       : dates.map((d) => ({
           entry_type: "date",
@@ -444,8 +502,9 @@ function aggregate(link: RentalLink, rows: Reservation[]): Aggregate {
           session_no: null,
           session_days: null,
           content: buildRentalContent(byDate.get(d) ?? []),
-          ...persons(persons_(byDate.get(d) ?? [])),
+          ...noPersons,
         }));
+  const all = audiencePart(sorted);
 
   return {
     sessions: link.count_mode === "session" ? sorted.length : dates.length,
@@ -453,54 +512,128 @@ function aggregate(link: RentalLink, rows: Reservation[]): Aggregate {
     participants,
     dates,
     details,
+    parts: groups.map((g) => {
+      const p = audiencePart(g);
+      return { ageYouth: p.ageYouth, ageOther: p.ageOther, unknown: p.unknown };
+    }),
+    ageReservations: all.ageReservations,
+    unknownReservations: all.unknownReservations,
     legacyLabel: legacyRentalLabel(link),
   };
 }
 
-// 숫자 칸 — participants = attendance = 실인원(youth_uses/other_uses).
-//   기본 구분(청소년/기타)에 전부 넣습니다. 직원이 나눈 값(split)이 있으면 그 나눔을
-//   유지하고 총인원만 맞춥니다(총인원이 바뀌었으면 비율대로).
-function numberFields(
-  link: RentalLink,
-  agg: Aggregate,
+type AudienceNums = {
+  sessions: number;
+  operating_days: number;
+  participants: number;
+  attendance: number;
+  participants_youth: number;
+  participants_other: number;
+  attendance_youth: number;
+  attendance_other: number;
+  youth_uses: number;
+  other_uses: number;
+};
+
+export type AudiencePlan = {
+  nums: AudienceNums;
+  details: ResultDetailInput[];
+  // none = 연령 자료 있는 예약 없음(예전 방식 그대로).
+  ageMode: "none" | "full" | "partial";
+  // 연령 자료 없는 예약의 인원 합계.
+  unknownParticipants: number;
+  // 직원이 나눈 값을 실제로 쓴 인원(연령 자료 없는 예약 몫) — 0 이면 쓰지 않음.
+  splitApplied: number;
+};
+
+// 숫자 칸·세부행 인원 — participants = attendance = 실인원(youth_uses/other_uses).
+//   ① 연령 자료 있는 예약: 연령 기준(lib/rentalAge) 그대로.
+//   ② 연령 자료 없는 예약: 직원이 나눈 값(split) 비율, 없으면 연결 기본 구분에 전부.
+//   세부행: 연령 몫은 그 세부행 예약의 연령 기준, 나머지 몫은 ②의 합계를 세부행 인원에
+//     비례해 나눕니다(참가인원은 참가인원 나눔, 실별인원은 실인원 나눔 — 본 행 실인원 =
+//     실별인원 합계 유지). 실별인원도 참가인원과 같은 값으로 시작합니다(관장 결정 2026-10).
+export function audiencePlan(
+  link: Pick<RentalLink, "default_audience">,
+  agg: Pick<
+    Aggregate,
+    | "sessions"
+    | "operating_days"
+    | "participants"
+    | "details"
+    | "parts"
+    | "ageReservations"
+    | "unknownReservations"
+  >,
   split?: RentalAudienceSplit | null,
-) {
-  const youth = link.default_audience !== "other";
+): AudiencePlan {
+  const youthDefault = link.default_audience !== "other";
+  const sum = (pick: (p: AudiencePart) => number) =>
+    agg.parts.reduce((a, p) => a + pick(p), 0);
+  const ageY = sum((p) => p.ageYouth);
+  const ageO = sum((p) => p.ageOther);
+  const unk = sum((p) => p.unknown);
+
+  const rest = split
+    ? applyAudienceSplit(split, unk)
+    : {
+        participants_youth: youthDefault ? unk : 0,
+        participants_other: youthDefault ? 0 : unk,
+        attendance_youth: youthDefault ? unk : 0,
+        attendance_other: youthDefault ? 0 : unk,
+        youth_uses: youthDefault ? unk : 0,
+        other_uses: youthDefault ? 0 : unk,
+      };
   const n = agg.participants;
-  const base = {
+  const nums: AudienceNums = {
     sessions: agg.sessions,
     operating_days: agg.operating_days,
     participants: n,
     attendance: n,
+    participants_youth: ageY + rest.participants_youth,
+    participants_other: ageO + rest.participants_other,
+    attendance_youth: ageY + rest.attendance_youth,
+    attendance_other: ageO + rest.attendance_other,
+    youth_uses: ageY + rest.youth_uses,
+    other_uses: ageO + rest.other_uses,
   };
-  if (split) return { ...base, ...applyAudienceSplit(split, n) };
+
+  const unknowns = agg.parts.map((p) => p.unknown);
+  const py = distributeYouth(unknowns, rest.participants_youth);
+  const ry = distributeYouth(unknowns, rest.youth_uses);
+  const details = agg.details.map((d, i) => {
+    const p = agg.parts[i] ?? { ageYouth: 0, ageOther: 0, unknown: 0 };
+    return {
+      ...d,
+      participants_youth: p.ageYouth + py[i],
+      participants_other: p.ageOther + p.unknown - py[i],
+      room_youth: p.ageYouth + ry[i],
+      room_other: p.ageOther + p.unknown - ry[i],
+    };
+  });
+
   return {
-    ...base,
-    participants_youth: youth ? n : 0,
-    participants_other: youth ? 0 : n,
-    attendance_youth: youth ? n : 0,
-    attendance_other: youth ? 0 : n,
-    youth_uses: youth ? n : 0,
-    other_uses: youth ? 0 : n,
+    nums,
+    details,
+    ageMode:
+      agg.ageReservations === 0
+        ? "none"
+        : agg.unknownReservations === 0
+          ? "full"
+          : "partial",
+    unknownParticipants: unk,
+    splitApplied: split ? unk : 0,
   };
 }
 
-// 나눈 값이 있을 때 세부행 인원도 같은 합계로 다시 나눕니다 — 참가인원은 참가인원 나눔,
-//   실별인원은 실인원 나눔을 따릅니다(본 행 실인원 = 실별인원 합계 유지).
-function applySplitToDetails(
-  details: ResultDetailInput[],
-  nums: ReturnType<typeof numberFields>,
-): ResultDetailInput[] {
-  const totals = details.map((d) => d.participants_youth + d.participants_other);
-  const py = distributeYouth(totals, nums.participants_youth);
-  const ry = distributeYouth(totals, nums.youth_uses);
-  return details.map((d, i) => ({
-    ...d,
-    participants_youth: py[i],
-    participants_other: totals[i] - py[i],
-    room_youth: ry[i],
-    room_other: totals[i] - ry[i],
-  }));
+// snapshot 에 남길 연령 기준 값 — 연령 자료 있는 예약이 없으면 null.
+export function ageAudienceOf(plan: AudiencePlan): RentalAgeAudience | null {
+  if (plan.ageMode === "none") return null;
+  return {
+    mode: plan.ageMode,
+    youth: plan.nums.participants_youth,
+    other: plan.nums.participants_other,
+    unknown_participants: plan.unknownParticipants,
+  };
 }
 
 type ExistingRow = {
@@ -662,11 +795,6 @@ export async function syncRentalToBusinessResults(opts: {
       item.sessions = agg.sessions;
       item.operating_days = agg.operating_days;
       item.participants = agg.participants;
-      const nums = numberFields(link, agg);
-      item.youth_uses = nums.youth_uses;
-      item.other_uses = nums.other_uses;
-      item.room_youth = agg.details.reduce((a, d) => a + d.room_youth, 0);
-      item.room_other = agg.details.reduce((a, d) => a + d.room_other, 0);
 
       const now = new Date().toISOString();
       const snapshot: RentalSnapshot = {
@@ -689,12 +817,28 @@ export async function syncRentalToBusinessResults(opts: {
       if (existing) item.resultId = existing.id;
 
       // 직원이 나눈 청소년/기타 — 자동 행에서만 이어 갑니다(snapshot 을 새로 쓸 때도 보존).
+      //   연령 자료가 있는 예약은 연령 기준이 우선이고, 나눈 값은 연령 자료 없는 예약
+      //   몫에만 비율로 씁니다(audiencePlan).
       const split = existing?.source_snapshot?.audience_split ?? null;
+      const plan = audiencePlan(link, agg, split);
+      item.youth_uses = plan.nums.youth_uses;
+      item.other_uses = plan.nums.other_uses;
+      item.room_youth = plan.details.reduce((a, d) => a + d.room_youth, 0);
+      item.room_other = plan.details.reduce((a, d) => a + d.room_other, 0);
+      snapshot.age_audience = ageAudienceOf(plan);
       if (split) {
         snapshot.audience_split = split;
-        if (agg.dates.length > 0 && splitNeedsCheck(split, agg.participants)) {
+        if (
+          plan.ageMode === "none" &&
+          agg.dates.length > 0 &&
+          splitNeedsCheck(split, agg.participants)
+        ) {
           item.reason = `나눈 값 확인 필요 — 나눌 때 ${split.total}명 → 지금 ${agg.participants}명`;
           summary.warnings.push(`[${item.programName} ${ym}] ${item.reason}`);
+        } else if (plan.ageMode === "full") {
+          item.reason = "홈페이지 연령 기준 자동 — 직원이 나눈 값 대신 연령 기준";
+        } else if (plan.ageMode === "partial") {
+          item.reason = `연령 자료 없는 예약 ${plan.unknownParticipants}명만 직원이 나눈 비율로`;
         }
       }
 
@@ -748,12 +892,12 @@ export async function syncRentalToBusinessResults(opts: {
           if (dryRun) continue;
           // status·author_name·manager_name 은 보내지 않습니다(그대로 둠).
           await writeBusinessResultRow(m.id, {
-            ...numberFields(link, agg),
+            ...plan.nums,
             ...link_,
             updated_by: RENTAL_AUTHOR_NAME,
             updated_at: now,
           });
-          if (!(await replaceResultDetailRows(m.id, agg.details)))
+          if (!(await replaceResultDetailRows(m.id, plan.details)))
             throw new Error("세부입력 테이블이 아직 적용되지 않았습니다.");
           continue;
         }
@@ -774,7 +918,7 @@ export async function syncRentalToBusinessResults(opts: {
           program_id: program.id,
           program_name: program.name,
           manager_name: "",
-          ...numberFields(link, agg),
+          ...plan.nums,
           status: "draft",
           author_name: RENTAL_AUTHOR_NAME,
           updated_by: RENTAL_AUTHOR_NAME,
@@ -785,7 +929,7 @@ export async function syncRentalToBusinessResults(opts: {
           source_synced_at: now,
         });
         if (!id) throw new Error("생성한 실적 행을 찾을 수 없습니다.");
-        if (!(await replaceResultDetailRows(id, agg.details)))
+        if (!(await replaceResultDetailRows(id, plan.details)))
           throw new Error("세부입력 테이블이 아직 적용되지 않았습니다.");
         continue;
       }
@@ -831,23 +975,15 @@ export async function syncRentalToBusinessResults(opts: {
 
       item.action = "updated";
       summary.updated += 1;
-      const splitNums = numberFields(link, agg, split);
-      const details = split
-        ? applySplitToDetails(agg.details, splitNums)
-        : agg.details;
-      item.youth_uses = splitNums.youth_uses;
-      item.other_uses = splitNums.other_uses;
-      item.room_youth = details.reduce((a, d) => a + d.room_youth, 0);
-      item.room_other = details.reduce((a, d) => a + d.room_other, 0);
       if (dryRun) continue;
       await writeBusinessResultRow(existing.id, {
-        ...splitNums,
+        ...plan.nums,
         updated_by: RENTAL_AUTHOR_NAME,
         updated_at: now,
         source_snapshot: snapshot,
         source_synced_at: now,
       });
-      if (!(await replaceResultDetailRows(existing.id, details)))
+      if (!(await replaceResultDetailRows(existing.id, plan.details)))
         throw new Error("세부입력 테이블이 아직 적용되지 않았습니다.");
     } catch (e) {
       // 이미 올려 둔 카운트는 되돌립니다 — 실패한 건이 성공으로 집계되지 않게.

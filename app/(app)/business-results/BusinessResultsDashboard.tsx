@@ -24,6 +24,7 @@ import {
   importHomepageNewsPromotions,
   importInstagramPromotions,
   resyncRentalResults,
+  backfillRentalMonth,
   revertRentalResult,
   savePromotion,
   type BusinessResult,
@@ -120,6 +121,26 @@ function rentalSnapshotNote(row: BusinessResult): string | null {
   return row.source_type === VISIT_SOURCE
     ? `기관방문 대장 값: 방문함 ${number.format(snap.sessions)}건 · ${number.format(snap.participants)}명 (${at} 기준)`
     : `홈페이지 값: ${number.format(snap.operating_days)}일 · ${number.format(snap.participants)}명 (${at} 기준)`;
+}
+
+// 홈페이지 연령 기준(lib/businessRentalSync age_audience) — 숫자를 보존하는 대관 자동 행
+//   (제출·수기 수정)에서 지금 청소년/기타 참가인원과 다를 때만 차이를 알립니다.
+function rentalAgeNote(row: BusinessResult): string | null {
+  const age = row.source_snapshot?.age_audience;
+  if (!age || row.source_type !== RENTAL_SOURCE) return null;
+  if (!row.manual_override && row.status !== "submitted") return null;
+  if (
+    age.youth === row.participants_youth &&
+    age.other === row.participants_other
+  )
+    return null;
+  return (
+    `홈페이지 연령 기준: 청소년 ${number.format(age.youth)} · 기타 ${number.format(age.other)}` +
+    (age.mode === "partial"
+      ? ` (연령 자료 없는 ${number.format(age.unknown_participants)}명 포함)`
+      : "") +
+    (row.manual_override ? " (수기 수정 숫자 유지)" : " (제출된 숫자 유지)")
+  );
 }
 
 // 홍보내용은 여러 줄입니다(제목·설명 통합, 김민정 9/16). 목록에서는 첫 줄만 보여
@@ -401,6 +422,59 @@ export default function BusinessResultsDashboard({
     });
   }
 
+  // [기간 다시 불러오기] (관리자) — 홈페이지 대관을 한 달씩 다시 받아 연령·성별 칸을
+  //   채우고 그 달 자동 실적을 다시 계산합니다. 한 달씩 차례로 불러 서버 시간 제한을 피합니다.
+  const kstMonth = () =>
+    new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 7);
+  const [backfillFrom, setBackfillFrom] = useState(() => `${kstMonth().slice(0, 4)}-01`);
+  const [backfillTo, setBackfillTo] = useState(kstMonth);
+  const [backfilling, setBackfilling] = useState<string | null>(null);
+  async function runBackfill() {
+    if (backfilling) return;
+    const months: string[] = [];
+    const [fy, fm] = backfillFrom.split("-").map(Number);
+    const [ty, tm] = backfillTo.split("-").map(Number);
+    if (!fy || !fm || !ty || !tm || fy * 12 + fm > ty * 12 + tm) {
+      setNotice({ ok: false, text: "시작 월이 끝 월보다 늦습니다." });
+      return;
+    }
+    for (let i = fy * 12 + fm - 1; i <= ty * 12 + tm - 1; i++)
+      months.push(`${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`);
+    if (
+      !confirm(
+        `${backfillFrom} ~ ${backfillTo} (${months.length}개월) 홈페이지 대관을 다시 받아 연령·성별 인원을 채우고 사업실적 자동 행을 다시 계산합니다.
+수기로 고친 행과 제출된 행의 숫자는 바꾸지 않습니다. 진행할까요?`,
+      )
+    )
+      return;
+    setNotice(null);
+    const done: string[] = [];
+    const failed: string[] = [];
+    let upserted = 0;
+    try {
+      for (const ym of months) {
+        setBackfilling(`${ym} 불러오는 중… (${done.length + failed.length + 1}/${months.length})`);
+        const res = await backfillRentalMonth(ym);
+        if (!res.ok) {
+          failed.push(`${ym}: ${res.message}`);
+          continue;
+        }
+        upserted += res.upserted;
+        if (res.errors.length > 0) failed.push(`${ym}: ${res.errors.join(" / ")}`);
+        else done.push(ym);
+      }
+    } finally {
+      setBackfilling(null);
+    }
+    setNotice({
+      ok: failed.length === 0,
+      text:
+        `기간 다시 불러오기: ${done.length}/${months.length}개월 완료 · 예약 ${upserted.toLocaleString("ko-KR")}건 갱신` +
+        (failed.length ? ` · 실패: ${failed.join(" / ")}` : ""),
+    });
+    router.refresh();
+  }
+
   // [홈페이지 대관 다시 불러오기] — 수기 수정·제출 행은 숫자를 덮지 않습니다.
   function resyncRental() {
     setNotice(null);
@@ -672,6 +746,49 @@ export default function BusinessResultsDashboard({
             <span className={badgeNeutral}>공동 저장</span>
           </div>
         </div>
+        {data.isAdmin && (
+          <details className="mt-3 border-t border-line pt-3 text-sm">
+            <summary className="cursor-pointer text-xs font-bold text-navy">
+              관리자 · 홈페이지 대관 기간 다시 불러오기 (연령·성별 인원 채우기)
+            </summary>
+            <div className="mt-2 flex flex-wrap items-end gap-2">
+              <label className={labelCls}>
+                시작 월
+                <input
+                  type="month"
+                  className={`${inputCls} w-auto`}
+                  value={backfillFrom}
+                  onChange={(e) => setBackfillFrom(e.target.value)}
+                />
+              </label>
+              <label className={labelCls}>
+                끝 월
+                <input
+                  type="month"
+                  className={`${inputCls} w-auto`}
+                  value={backfillTo}
+                  onChange={(e) => setBackfillTo(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={Boolean(backfilling) || pending}
+                className={btnSecondary}
+                onClick={() => void runBackfill()}
+              >
+                {backfilling ? "불러오는 중…" : "기간 다시 불러오기"}
+              </button>
+              {backfilling && (
+                <span className="text-xs text-ink-hint">{backfilling}</span>
+              )}
+            </div>
+            <p className="mt-1 text-[11px] text-ink-hint">
+              고른 기간을 한 달씩 홈페이지에서 다시 받아 대관예약의 연령·성별 인원을 채운 뒤, 그
+              달 사업실적 자동 행을 다시 계산합니다. 수기로 고친 행과 제출된 행의 숫자는 바꾸지
+              않고 &lsquo;홈페이지 연령 기준&rsquo; 차이만 표시합니다.
+            </p>
+          </details>
+        )}
       </section>
       <Tabs
         ariaLabel="사업실적 메뉴"
@@ -1147,9 +1264,30 @@ export default function BusinessResultsDashboard({
                       )}
                       {/* 대관 자동 행에서 직원이 청소년/기타를 나눈 경우 — 총인원이 바뀌면
                           비율대로 맞춰 두고 확인을 요청합니다(lib/rentalResultContent). */}
+                      {/* 홈페이지가 준 연령·성별 인원으로 청소년/기타를 자동 구분한 행 —
+                          직원이 나눈 값보다 우선합니다(lib/businessRentalSync). */}
+                      {r.source_type === RENTAL_SOURCE &&
+                        !r.manual_override &&
+                        r.status !== "submitted" &&
+                        r.source_snapshot?.age_audience && (
+                          <span
+                            className={`ml-1 ${badgeAuto}`}
+                            title={
+                              r.source_snapshot.age_audience.mode === "partial"
+                                ? `홈페이지 연령·성별 인원으로 청소년/기타를 나눴습니다. 연령 자료가 없는 예약 ${r.source_snapshot.age_audience.unknown_participants}명은 기본 구분(또는 직원이 나눈 비율)으로 넣었습니다.`
+                                : "홈페이지 연령·성별 인원으로 청소년(초·중·고·학교밖·대학생)/기타(영유아·성인)를 나눴습니다."
+                            }
+                          >
+                            홈페이지 연령 기준 자동
+                            {r.source_snapshot.age_audience.mode === "partial"
+                              ? "(일부)"
+                              : ""}
+                          </span>
+                        )}
                       {isAutoRow(r) &&
                         !r.manual_override &&
                         r.source_snapshot?.audience_split &&
+                        r.source_snapshot.age_audience?.mode !== "full" &&
                         (r.source_snapshot.audience_split.total !==
                         r.source_snapshot.participants ? (
                           <span
@@ -1224,6 +1362,11 @@ export default function BusinessResultsDashboard({
                   {rentalSnapshotNote(r) && (
                     <p className="mt-0.5 text-xs text-ink-hint">
                       {rentalSnapshotNote(r)}
+                    </p>
+                  )}
+                  {rentalAgeNote(r) && (
+                    <p className="mt-0.5 text-xs text-ink-hint">
+                      {rentalAgeNote(r)}
                     </p>
                   )}
                 </div>

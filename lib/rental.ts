@@ -16,6 +16,8 @@
 //     컴포넌트)과 서버가 같은 표기 규칙을 쓰도록 lib/driving.ts 와 같은 구조.
 // =====================================================================
 
+import { pickRentalAgeColumns } from "@/lib/rentalAge";
+
 export const RENTAL_TABLE = "rental_reservations";
 
 // rental_reservations 한 행. 컬럼 구성은 업체 API v1.1 응답과 1:1 입니다
@@ -36,6 +38,22 @@ export type RentalRow = {
   team_name: string | null;
   person_total: number;
   person_disabled: number;
+  // 연령·성별 인원 14칸(업체 API 2026-12 추가, lib/rentalAge). null = 아직 받지 않음.
+  //   person_{구간} = 남자, person_female_{구간} = 여자.
+  person_infant?: number | null;
+  person_female_infant?: number | null;
+  person_elementary?: number | null;
+  person_female_elementary?: number | null;
+  person_middle?: number | null;
+  person_female_middle?: number | null;
+  person_high?: number | null;
+  person_female_high?: number | null;
+  person_ground?: number | null;
+  person_female_ground?: number | null;
+  person_college?: number | null;
+  person_female_college?: number | null;
+  person_adult?: number | null;
+  person_female_adult?: number | null;
   status: string; // "Y" 확정 | "N" 신청중 | "C" 취소
   status_name: string | null; // 홈페이지가 준 표기("확정"·"신청 중"·"취소")
   reg_date: string | null; // 신청 접수 시각
@@ -320,6 +338,9 @@ export function toRentalUpsert(
     team_name: nz(item.team_name),
     person_total: num(item.person_total),
     person_disabled: num(item.person_disabled),
+    // 연령·성별 14칸 — 숫자가 아니면 null(= 받지 못함). 0 과 구분해야 '연령 자료 없음'을
+    //   가릴 수 있습니다(lib/rentalAge).
+    ...pickRentalAgeColumns(item),
     // status 는 NOT NULL — 값이 비어 오면 "신청 중"(N)으로 두어 확정 집계에
     //   섞이지 않게 합니다(확정으로 잘못 세는 쪽이 더 위험).
     status: (nz(item.status) ?? "N").toUpperCase(),

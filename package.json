@@ -41,6 +41,7 @@
     "reclassify:mail": "node --import tsx scripts/reclassify-mail.ts",
     "test:rental": "node --import tsx scripts/test-rental-sync.ts",
     "test:rental-view": "node --import tsx scripts/test-rental-view.ts",
+    "test:rental-age": "node --import tsx scripts/test-rental-age.ts",
     "test:trip-pdf": "node --import tsx scripts/test-trip-pdf-render.ts",
     "test:applicant-upload": "node --import tsx scripts/test-applicant-upload.ts",
     "test:recruitment-decision": "node --import tsx scripts/test-recruitment-decision.ts",

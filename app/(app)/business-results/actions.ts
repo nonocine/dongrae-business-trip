@@ -51,6 +51,7 @@ import {
   syncVisitsToBusinessResults,
 } from "@/lib/businessVisitSync";
 import { emptyRentalSyncSummary } from "@/lib/businessRentalSync";
+import { runRentalSync } from "@/lib/rentalSync";
 
 // 자동 반입 행(홈페이지 대관·기관방문) — 사람이 숫자·세부행을 고치면 manual_override 로 표시해
 //   다음 동기화가 덮지 않게 합니다(같은 규칙).
@@ -1517,6 +1518,64 @@ export async function resyncRentalResults(
     };
   } catch (e) {
     return actionError(e, "홈페이지 대관을 불러오지 못했습니다.");
+  }
+}
+
+// [기간 다시 불러오기] (관리자) — 홈페이지 대관을 한 달씩 다시 받아 연령·성별 14칸을
+//   채우고(lib/rentalSync 의 같은 동기화 코어, 그 달 창) 그 달 사업실적 자동 행을 다시
+//   계산합니다. 화면이 기간(기본 올해 1월~이번 달)을 한 달씩 차례로 부릅니다 — 한 번에
+//   1년을 돌리면 서버 함수 시간 제한에 걸릴 수 있습니다.
+//   수기 수정·제출 행은 숫자를 덮지 않습니다(규칙 d·e — 차이만 화면에 표시).
+export type RentalBackfillMonthResult =
+  | {
+      ok: true;
+      month: string;
+      upserted: number;
+      text: string;
+      errors: string[];
+      warnings: number;
+    }
+  | { ok: false; month: string; message: string };
+
+export async function backfillRentalMonth(
+  ym: string,
+): Promise<RentalBackfillMonthResult> {
+  const m = /^(\d{4})-(\d{2})$/.exec(ym ?? "");
+  try {
+    const user = await requireUser();
+    if (!user.isAdmin)
+      return { ok: false, month: ym, message: "관리자만 실행할 수 있습니다." };
+    if (!m || Number(m[2]) < 1 || Number(m[2]) > 12)
+      return { ok: false, month: ym, message: "월 형식이 올바르지 않습니다(YYYY-MM)." };
+    const year = Number(m[1]);
+    const month = Number(m[2]);
+    if (`${ym}-01` > kstTodayYmd())
+      return { ok: false, month: ym, message: "아직 오지 않은 달입니다." };
+    const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const fetched = await runRentalSync({
+      start: `${ym}-01`,
+      end: `${ym}-${String(last).padStart(2, "0")}`,
+    });
+    if (!fetched.ok)
+      return {
+        ok: false,
+        month: ym,
+        message: fetched.message ?? "홈페이지 대관을 받아오지 못했습니다.",
+      };
+    // 시작 월 이전 달은 연결이 건너뜁니다(평소와 같은 규칙).
+    const summary = await syncRentalToBusinessResults({ year, month });
+    revalidatePath("/business-results");
+    return {
+      ok: true,
+      month: ym,
+      upserted: fetched.upserted,
+      text: formatRentalSyncSummary(summary),
+      errors: summary.errors,
+      warnings: summary.warnings.length,
+    };
+  } catch (e) {
+    const r = actionError(e, "기간 다시 불러오기에 실패했습니다.");
+    return { ok: false, month: ym, message: r.message };
   }
 }
 

@@ -9,6 +9,7 @@ import {
   type RentalTypeFilter,
   ONNA_SPACE_PREFIX,
 } from "@/lib/rental";
+import { RENTAL_AGE_COLUMNS } from "@/lib/rentalAge";
 import { fetchPage, type PageResult, type PageSize } from "@/lib/paging";
 
 // =====================================================================
@@ -26,8 +27,10 @@ import { fetchPage, type PageResult, type PageSize } from "@/lib/paging";
 //     돌며 다 받아야 합니다(lib/backupEngine.ts 와 같은 방식).
 const FETCH_PAGE = 1000;
 
+// 연령·성별 14칸(lib/rentalAge)도 함께 — 목록의 '청소년 n · 기타 n'·상세 표에 씁니다.
 const COLUMNS =
-  "reservation_no, reservation_type, reservation_date, start_time, end_time, space_name, room_name, purpose, program_name, applicant, team_name, person_total, person_disabled, status, status_name, reg_date, synced_at";
+  "reservation_no, reservation_type, reservation_date, start_time, end_time, space_name, room_name, purpose, program_name, applicant, team_name, person_total, person_disabled, status, status_name, reg_date, synced_at, " +
+  RENTAL_AGE_COLUMNS.join(", ");
 
 // 월(+구분) 조건의 행을 1,000건씩 나눠 전부 받습니다.
 //   정렬을 고정하지 않으면 페이지 경계에서 행이 새거나 겹치므로

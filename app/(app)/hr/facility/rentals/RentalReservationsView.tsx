@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition } from "react";
+import { Fragment, useState, useTransition } from "react";
 
 import {
   panelToneCls,
@@ -36,6 +36,12 @@ import {
   type RentalTypeFilter,
   type RentalFacilityFilter,
 } from "@/lib/rental";
+import {
+  formatAudienceCounts,
+  rentalAgeCounts,
+  rentalAgeTable,
+  type RentalAgeTableRow,
+} from "@/lib/rentalAge";
 import { syncRentalsNow } from "./actions";
 import UrlTabs from "@/app/components/UrlTabs";
 import Pager from "@/app/components/Pager";
@@ -107,6 +113,70 @@ function SummaryTile({
   );
 }
 
+// 연령·성별 인원 표(7구간 × 남·여·계) — 목록에서 줄을 펼치면 보입니다.
+function AgeDetail({ row }: { row: RentalRow }) {
+  const table = rentalAgeTable(row);
+  const counts = rentalAgeCounts(row);
+  if (!table || !counts)
+    return (
+      <p className="text-xs text-ink-muted">
+        연령 자료 없음 — 홈페이지가 연령·성별 인원을 주지 않았거나 아직 받지 않은
+        예약입니다. 사업실적에는 연결의 기본 구분(또는 직원이 나눈 값)으로 들어갑니다.
+      </p>
+    );
+  const n = (v: number) => v.toLocaleString("ko-KR");
+  const sum = (pick: (r: RentalAgeTableRow) => number) =>
+    table.reduce((a, r) => a + pick(r), 0);
+  const cell = "px-2 py-1 text-right tabular-nums";
+  return (
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-6">
+      <table className="border-collapse text-xs">
+        <thead>
+          <tr className="border-b border-line text-navy">
+            <th className="px-2 py-1 text-left font-semibold">연령</th>
+            <th className="px-2 py-1 text-left font-semibold">구분</th>
+            <th className={`${cell} font-semibold`}>남</th>
+            <th className={`${cell} font-semibold`}>여</th>
+            <th className={`${cell} font-semibold`}>계</th>
+          </tr>
+        </thead>
+        <tbody>
+          {table.map((r) => (
+            <tr key={r.key} className="border-b border-line/50">
+              <td className="px-2 py-1">{r.label}</td>
+              <td className="px-2 py-1 text-ink-muted">
+                {r.audience === "youth" ? "청소년" : "기타"}
+              </td>
+              <td className={cell}>{n(r.male)}</td>
+              <td className={cell}>{n(r.female)}</td>
+              <td className={`${cell} font-semibold`}>{n(r.total)}</td>
+            </tr>
+          ))}
+          <tr className="font-semibold">
+            <td className="px-2 py-1" colSpan={2}>
+              합계
+            </td>
+            <td className={cell}>{n(sum((r) => r.male))}</td>
+            <td className={cell}>{n(sum((r) => r.female))}</td>
+            <td className={cell}>{n(sum((r) => r.total))}</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="space-y-1 text-xs text-ink-muted">
+        <p className="font-semibold text-ink">{formatAudienceCounts(counts)}</p>
+        <p>청소년 = 초·중·고·학교밖·대학생, 기타 = 영유아·성인 (사업실적 자동 구분 기준)</p>
+        {counts.mismatch && (
+          <p className="font-semibold text-warning">
+            연령별 합계 {n(counts.ageTotal)}명이 이용인원{" "}
+            {n(Number(row.person_total) || 0)}명과 다릅니다. 사업실적은 이용인원에
+            맞춰 비율대로 나눕니다.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
 // 상태 배지 — 취소는 회색으로 눌러 표시합니다(있는데 없는 것처럼 보이지
 //   않도록 숨기지는 않되, 확정과 한눈에 구분되게).
 function StatusBadge({ row }: { row: RentalRow }) {
@@ -135,6 +205,8 @@ export default function RentalReservationsView({
   // (전환 중 표시와 "동기화 중" 표시가 섞이면 버튼 상태를 읽을 수 없습니다).
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // 펼친 예약(연령·성별 상세) — 한 번에 하나.
+  const [openNo, setOpenNo] = useState<number | null>(null);
 
   // 필터를 바꾸면 1페이지로 돌아갑니다 — 3페이지를 보다 시설을 바꾸면
   //   결과가 3페이지보다 짧아 빈 화면이 나올 수 있습니다.
@@ -342,7 +414,7 @@ export default function RentalReservationsView({
                   </p>
                 ) : (
                   <div className="mt-2 overflow-x-auto">
-                    <table className="w-full min-w-[980px] border-collapse">
+                    <table className="w-full min-w-[1100px] border-collapse">
                       <thead>
                         <tr className="border-b border-line">
                           <th className={thCls}>대관일</th>
@@ -358,6 +430,7 @@ export default function RentalReservationsView({
                           <th className={thCls}>신청자</th>
                           <th className={thCls}>단체</th>
                           <th className={`${thCls} text-right`}>인원</th>
+                          <th className={thCls}>청소년·기타</th>
                           <th className={thCls}>상태</th>
                         </tr>
                       </thead>
@@ -366,12 +439,17 @@ export default function RentalReservationsView({
                           // 취소 건은 줄 전체를 회색으로 눌러, 확정 건과 섞여 있어도
                           //   실제 이용 건으로 잘못 읽지 않게 합니다.
                           const dim = isCancelled(r);
+                          const age = rentalAgeCounts(r);
+                          const open = openNo === r.reservation_no;
+                          const toggle = () =>
+                            setOpenNo(open ? null : r.reservation_no);
                           return (
+                            <Fragment key={r.reservation_no}>
                             <tr
-                              key={r.reservation_no}
-                              className={`border-b border-line/60 ${
+                              onClick={toggle}
+                              className={`cursor-pointer border-b border-line/60 hover:bg-surface ${
                                 dim ? "text-ink-hint opacity-60" : ""
-                              }`}
+                              } ${open ? "bg-surface" : ""}`}
                             >
                               <td className={tdCls}>
                                 {formatRentalDate(r.reservation_date)}
@@ -422,9 +500,40 @@ export default function RentalReservationsView({
                                 {formatPersons(r)}
                               </td>
                               <td className={tdCls}>
+                                {/* 줄 전체를 눌러도 펼쳐지지만, 키보드로도 열 수 있게 버튼을 둡니다. */}
+                                <button
+                                  type="button"
+                                  aria-expanded={open}
+                                  title="연령·성별 인원 보기"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggle();
+                                  }}
+                                  className="text-left hover:underline"
+                                >
+                                  {age ? (
+                                    formatAudienceCounts(age)
+                                  ) : (
+                                    <span className="text-ink-hint">연령 자료 없음</span>
+                                  )}
+                                  <span className="ml-1 text-ink-hint">{open ? "▴" : "▾"}</span>
+                                </button>
+                              </td>
+                              <td className={tdCls}>
                                 <StatusBadge row={r} />
                               </td>
                             </tr>
+                            {open && (
+                              <tr className="border-b border-line/60 bg-surface">
+                                <td
+                                  colSpan={facility === "all" ? 12 : 11}
+                                  className="px-3 py-3"
+                                >
+                                  <AgeDetail row={r} />
+                                </td>
+                              </tr>
+                            )}
+                            </Fragment>
                           );
                         })}
                       </tbody>
