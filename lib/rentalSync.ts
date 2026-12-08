@@ -33,6 +33,7 @@ import {
 import { fmtKstDateTime } from "@/lib/datetime";
 import { kstTodayYmd } from "@/lib/trainings";
 import { RENTAL_TABLE, toRentalUpsert, type RentalApiItem } from "@/lib/rental";
+import { rentalAgeCounts } from "@/lib/rentalAge";
 
 const API_URL = "https://www.onnainna.kr/api/rentalExport";
 
@@ -68,6 +69,8 @@ export type RentalSyncResult = {
   ok: boolean;
   message?: string;
   upserted: number; // DB 에 쓴 행수(중복 제거 후)
+  // 그중 연령·성별 14칸에 자료가 있는 행수(lib/rentalAge — '연령 자료 없음' 제외).
+  ageFilled: number;
   fetched: number; // API 가 준 행수(중복 포함)
   calls: number; // API 호출 횟수(분할 포함)
   window: { start: string; end: string };
@@ -462,6 +465,7 @@ export async function runRentalSync(opts?: {
   const empty: RentalSyncResult = {
     ok: false,
     upserted: 0,
+    ageFilled: 0,
     fetched: 0,
     calls: 0,
     window,
@@ -497,10 +501,12 @@ export async function runRentalSync(opts?: {
   const syncedAt = new Date();
   const rows: RentalUpsertRow[] = [];
   const byType: Record<string, number> = {};
+  let ageRows = 0;
   for (const item of collected.values()) {
     const row = toRentalUpsert(item, syncedAt.toISOString());
     if (!row) continue; // 예약번호·대관일이 없는 행은 저장하지 않습니다.
     rows.push(row);
+    if (rentalAgeCounts(row)) ageRows += 1;
     byType[row.reservation_type] = (byType[row.reservation_type] ?? 0) + 1;
   }
 
@@ -573,6 +579,7 @@ export async function runRentalSync(opts?: {
   return {
     ok: true,
     upserted,
+    ageFilled: ageRows,
     fetched: stats.fetched,
     calls: stats.calls,
     window,

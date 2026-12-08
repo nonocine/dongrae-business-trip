@@ -16,6 +16,7 @@ import {
 } from "../lib/rentalAge";
 import { audiencePart, audiencePlan, ageAudienceOf } from "../lib/businessRentalSync";
 import type { RentalAudienceSplit } from "../lib/rentalResultContent";
+import { toRentalUpsert } from "../lib/rental";
 
 let failed = 0;
 function eq(label: string, actual: unknown, expected: unknown) {
@@ -53,6 +54,15 @@ eq(
     RENTAL_AGE_COLUMNS.map((c) => [c, c === "person_infant" ? 1 : c === "person_female_adult" ? 2 : null]),
   ),
 );
+
+// ① upsert 행에 14칸이 실리는지 — 빠지면 DB 칸이 null 로 남습니다(2026-12 백필 점검).
+const up = toRentalUpsert(
+  { reservation_no: 1, reservation_date: "2026-01-05", status: "Y", person_total: 3, person_middle: 2, person_female_adult: "1" },
+  "2026-12-08T00:00:00Z",
+) as Record<string, unknown> | null;
+eq("upsert 행 14칸 포함", RENTAL_AGE_COLUMNS.every((c) => up != null && c in up), true);
+eq("upsert 행 값", up && [up.person_middle, up.person_female_adult, up.person_infant], [2, 1, null]);
+eq("upsert 행 연령 자료 있음", up && rentalAgeCounts(up), { youth: 2, other: 1, ageTotal: 3, mismatch: false });
 
 // ① 연령 구분 — 7구간 각각 남·여 1명씩 넣어 어느 쪽으로 가는지
 const each: [string, "youth" | "other"][] = [

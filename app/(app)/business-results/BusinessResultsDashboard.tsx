@@ -429,6 +429,8 @@ export default function BusinessResultsDashboard({
   const [backfillFrom, setBackfillFrom] = useState(() => `${kstMonth().slice(0, 4)}-01`);
   const [backfillTo, setBackfillTo] = useState(kstMonth);
   const [backfilling, setBackfilling] = useState<string | null>(null);
+  // 달마다 결과 한 줄 — "받음 n건 · 연령 자료 채움 n건 · 실적 재계산 …".
+  const [backfillLog, setBackfillLog] = useState<{ ok: boolean; text: string }[]>([]);
   async function runBackfill() {
     if (backfilling) return;
     const months: string[] = [];
@@ -448,20 +450,39 @@ export default function BusinessResultsDashboard({
     )
       return;
     setNotice(null);
+    setBackfillLog([]);
     const done: string[] = [];
     const failed: string[] = [];
-    let upserted = 0;
+    let received = 0;
+    let ageFilled = 0;
+    const fmt = (v: number) => v.toLocaleString("ko-KR");
+    const log = (ok: boolean, text: string) =>
+      setBackfillLog((prev) => [...prev, { ok, text }]);
     try {
       for (const ym of months) {
         setBackfilling(`${ym} 불러오는 중… (${done.length + failed.length + 1}/${months.length})`);
-        const res = await backfillRentalMonth(ym);
+        let res: Awaited<ReturnType<typeof backfillRentalMonth>>;
+        try {
+          res = await backfillRentalMonth(ym);
+        } catch (e) {
+          // 서버 시간 초과·연결 끊김 등 — 액션이 답을 못 준 경우도 그 달 실패로 남깁니다.
+          res = { ok: false, month: ym, message: e instanceof Error ? e.message : "서버 응답 없음" };
+        }
         if (!res.ok) {
-          failed.push(`${ym}: ${res.message}`);
+          failed.push(ym);
+          log(false, `${ym} 실패 — ${res.message}`);
           continue;
         }
-        upserted += res.upserted;
-        if (res.errors.length > 0) failed.push(`${ym}: ${res.errors.join(" / ")}`);
-        else done.push(ym);
+        received += res.received;
+        ageFilled += res.ageFilled;
+        const head = `${ym} 받음 ${fmt(res.received)}건 · 연령 자료 채움 ${fmt(res.ageFilled)}건 · 실적 재계산`;
+        if (res.errors.length > 0) {
+          failed.push(ym);
+          log(false, `${head} 오류 — ${res.errors.join(" / ")}`);
+        } else {
+          done.push(ym);
+          log(true, `${head} (${res.text.replace(/^\d{4}-\d{2} · /, "")})`);
+        }
       }
     } finally {
       setBackfilling(null);
@@ -469,8 +490,8 @@ export default function BusinessResultsDashboard({
     setNotice({
       ok: failed.length === 0,
       text:
-        `기간 다시 불러오기: ${done.length}/${months.length}개월 완료 · 예약 ${upserted.toLocaleString("ko-KR")}건 갱신` +
-        (failed.length ? ` · 실패: ${failed.join(" / ")}` : ""),
+        `기간 다시 불러오기: ${done.length}/${months.length}개월 완료 · 받음 ${fmt(received)}건 · 연령 자료 채움 ${fmt(ageFilled)}건` +
+        (failed.length ? ` · 실패 ${failed.join(", ")}(아래 달별 결과 참고)` : ""),
     });
     router.refresh();
   }
@@ -782,6 +803,15 @@ export default function BusinessResultsDashboard({
                 <span className="text-xs text-ink-hint">{backfilling}</span>
               )}
             </div>
+            {backfillLog.length > 0 && (
+              <ul className="mt-2 space-y-0.5 text-xs">
+                {backfillLog.map((l, i) => (
+                  <li key={i} className={l.ok ? "text-ink-body" : "font-semibold text-stamp"}>
+                    {l.text}
+                  </li>
+                ))}
+              </ul>
+            )}
             <p className="mt-1 text-[11px] text-ink-hint">
               고른 기간을 한 달씩 홈페이지에서 다시 받아 대관예약의 연령·성별 인원을 채운 뒤, 그
               달 사업실적 자동 행을 다시 계산합니다. 수기로 고친 행과 제출된 행의 숫자는 바꾸지

@@ -1530,7 +1530,10 @@ export type RentalBackfillMonthResult =
   | {
       ok: true;
       month: string;
-      upserted: number;
+      // 홈페이지에서 받은 예약 수(중복 제거 후 저장한 수) · 그중 연령 자료가 있는 수.
+      received: number;
+      ageFilled: number;
+      // 사업실적 재계산 결과 한 줄(formatRentalSyncSummary).
       text: string;
       errors: string[];
       warnings: number;
@@ -1543,8 +1546,10 @@ export async function backfillRentalMonth(
   const m = /^(\d{4})-(\d{2})$/.exec(ym ?? "");
   try {
     const user = await requireUser();
-    if (!user.isAdmin)
+    if (!user.isAdmin) {
+      console.warn(`[대관 기간 다시 불러오기] ${ym} 거절 — 관리자 아님(${user.name})`);
       return { ok: false, month: ym, message: "관리자만 실행할 수 있습니다." };
+    }
     if (!m || Number(m[2]) < 1 || Number(m[2]) > 12)
       return { ok: false, month: ym, message: "월 형식이 올바르지 않습니다(YYYY-MM)." };
     const year = Number(m[1]);
@@ -1556,25 +1561,31 @@ export async function backfillRentalMonth(
       start: `${ym}-01`,
       end: `${ym}-${String(last).padStart(2, "0")}`,
     });
-    if (!fetched.ok)
-      return {
-        ok: false,
-        month: ym,
-        message: fetched.message ?? "홈페이지 대관을 받아오지 못했습니다.",
-      };
+    if (!fetched.ok) {
+      const message = fetched.message ?? "홈페이지 대관을 받아오지 못했습니다.";
+      console.error(`[대관 기간 다시 불러오기] ${ym} 받기 실패: ${message}`);
+      return { ok: false, month: ym, message };
+    }
     // 시작 월 이전 달은 연결이 건너뜁니다(평소와 같은 규칙).
     const summary = await syncRentalToBusinessResults({ year, month });
     revalidatePath("/business-results");
+    const text = formatRentalSyncSummary(summary);
+    // 운영 로그에 달마다 한 줄 — 화면 결과가 없어도 실행 여부를 확인할 수 있게.
+    console.log(
+      `[대관 기간 다시 불러오기] ${ym} 받음 ${fetched.upserted} · 연령 자료 ${fetched.ageFilled} · ${text}`,
+    );
     return {
       ok: true,
       month: ym,
-      upserted: fetched.upserted,
-      text: formatRentalSyncSummary(summary),
+      received: fetched.upserted,
+      ageFilled: fetched.ageFilled,
+      text,
       errors: summary.errors,
       warnings: summary.warnings.length,
     };
   } catch (e) {
     const r = actionError(e, "기간 다시 불러오기에 실패했습니다.");
+    console.error(`[대관 기간 다시 불러오기] ${ym} 실패: ${r.message}`);
     return { ok: false, month: ym, message: r.message };
   }
 }

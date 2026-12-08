@@ -5,6 +5,10 @@ import BusinessResultsDashboard from "./BusinessResultsDashboard";
 import { getBusinessResultsData } from "./actions";
 
 export const dynamic = "force-dynamic";
+// [기간 다시 불러오기](관리자) 서버 액션이 한 달씩 홈페이지 대관을 다시 받아 upsert 하고
+//   사업실적을 다시 계산합니다 — 한 달 2,500건 안팎이라 기본 60초에 걸릴 수 있어 늘립니다
+//   (서버 액션은 이 페이지의 시간 제한을 따릅니다).
+export const maxDuration = 300;
 
 export default async function BusinessResultsPage({
   searchParams,
