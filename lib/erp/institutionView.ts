@@ -37,6 +37,8 @@ const LEDGER_COLS =
   "persons_auto, persons_actual, visit_status, purpose_category, org_type, reviewed_by, reviewed_at, staff_note";
 // 연도별 대장 번호·마감(SQL erp_institution_visit_ledger_close) — 적용 전이면 빼고 읽습니다.
 const CLOSE_COLS = "ledger_no, ledger_closed";
+// 직접 등록(SQL erp_institution_visit_manual) — 적용 전이면 빼고 읽습니다(모두 홈페이지 신청으로 봄).
+const MANUAL_COLS = "source, created_by";
 const YEARS_TABLE = "erp_institution_visit_ledger_years";
 
 export type InstitutionVisitPublic = {
@@ -68,6 +70,9 @@ export type InstitutionVisitLedger = {
   ledgerNo: string | null; // 마감 때 고정한 대장 번호
   ledgerClosed: boolean; // 그 해 대장이 마감됨(상태·인원 수정 막힘)
   closeReady: boolean; // 대장 마감 SQL 적용됨
+  manual: boolean; // 직접 등록(홈페이지 신청 없이 직원이 등록, 신청번호 음수)
+  createdBy: string | null;
+  manualReady: boolean; // 직접 등록 SQL 적용됨
 };
 
 export type InstitutionVisitListRow = InstitutionVisitPublic &
@@ -104,7 +109,7 @@ function toPublic(r: Raw): InstitutionVisitPublic {
 
 const intOrNull = (v: unknown): number | null => (v == null || v === "" || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
 
-function toLedger(r: Raw, ledgerReady: boolean, today: string, closeReady = false): InstitutionVisitLedger {
+function toLedger(r: Raw, ledgerReady: boolean, today: string, closeReady = false, manualReady = false): InstitutionVisitLedger {
   const name = (r.institution_name as string | null) ?? null;
   const purpose = (r.purpose as string | null) ?? null;
   const status: VisitStatus = isVisitStatus(r.visit_status) ? r.visit_status : "scheduled";
@@ -131,20 +136,30 @@ function toLedger(r: Raw, ledgerReady: boolean, today: string, closeReady = fals
     ledgerNo: closeReady ? ((r.ledger_no as string | null) ?? null) : null,
     ledgerClosed: closeReady && r.ledger_closed === true,
     closeReady,
+    manual: r.source === "manual" || Number(r.institution_visit_id) < 0,
+    createdBy: (r.created_by as string | null) ?? null,
+    manualReady,
   };
 }
 
-// SQL 적용 전이면(42703 = 없는 칸) 칸을 줄여 다시 읽습니다 — 마감 칸 → 정리 칸 순.
+// SQL 적용 전이면(42703 = 없는 칸) 칸을 줄여 다시 읽습니다 — 직접 등록 칸 → 마감 칸 → 정리 칸 순.
+type Ready = { ledgerReady: boolean; closeReady: boolean; manualReady: boolean };
+const TIERS: { extra: string; ready: Ready }[] = [
+  { extra: `, ${LEDGER_COLS}, ${CLOSE_COLS}, ${MANUAL_COLS}`, ready: { ledgerReady: true, closeReady: true, manualReady: true } },
+  { extra: `, ${LEDGER_COLS}, ${CLOSE_COLS}`, ready: { ledgerReady: true, closeReady: true, manualReady: false } },
+  { extra: `, ${LEDGER_COLS}`, ready: { ledgerReady: true, closeReady: false, manualReady: false } },
+  { extra: "", ready: { ledgerReady: false, closeReady: false, manualReady: false } },
+];
 async function selectWithLedger<T>(
   run: (cols: string) => PromiseLike<{ data: T | null; error: { code?: string; message: string } | null }>,
   baseCols: string,
-): Promise<{ data: T | null; error: { code?: string; message: string } | null; ledgerReady: boolean; closeReady: boolean }> {
-  const first = await run(`${baseCols}, ${LEDGER_COLS}, ${CLOSE_COLS}`);
-  if (first.error?.code !== "42703") return { ...first, ledgerReady: true, closeReady: true };
-  const second = await run(`${baseCols}, ${LEDGER_COLS}`);
-  if (second.error?.code !== "42703") return { ...second, ledgerReady: true, closeReady: false };
-  const third = await run(baseCols);
-  return { ...third, ledgerReady: false, closeReady: false };
+): Promise<{ data: T | null; error: { code?: string; message: string } | null } & Ready> {
+  let last: { data: T | null; error: { code?: string; message: string } | null } = { data: null, error: null };
+  for (const t of TIERS) {
+    last = await run(`${baseCols}${t.extra}`);
+    if (last.error?.code !== "42703") return { ...last, ...t.ready };
+  }
+  return { ...last, ...TIERS[TIERS.length - 1].ready };
 }
 
 // 신청자 정보(이름·연락처)·정리 칸 수정 — 시설관리(facility) 직무·M0.
@@ -169,7 +184,8 @@ export async function institutionCalendarItems(start: string, end: string): Prom
       const v = toPublic(r);
       const t = startTimeOf(v.visitTime);
       return {
-        id: -v.id,
+        // 복무 칩 id 와 겹치지 않게 음수로 — 직접 등록(음수 번호)은 더 먼 음수 대역.
+        id: v.id > 0 ? -v.id : -1_000_000_000 + v.id,
         people: [],
         type: "기관방문",
         color: "visit",
@@ -197,6 +213,7 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
   const rowsRaw: Raw[] = [];
   let ledgerReady = true;
   let closeReady = true;
+  let manualReady = true;
   for (let from = 0; ; from += 1000) {
     const r = await selectWithLedger<Raw[]>(
       (cols) =>
@@ -211,6 +228,7 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
     if (r.error) throw new Error(`기관방문 신청을 불러오지 못했습니다: ${r.error.message}`);
     ledgerReady = r.ledgerReady;
     closeReady = r.closeReady;
+    manualReady = r.manualReady;
     rowsRaw.push(...(r.data ?? []));
     if (!r.data || r.data.length < 1000) break;
   }
@@ -219,7 +237,7 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
     const v = toPublic(r);
     return {
       ...v,
-      ...toLedger(r, ledgerReady, today, closeReady),
+      ...toLedger(r, ledgerReady, today, closeReady, manualReady),
       applicantName: (r.applicant_name as string | null) ?? null,
       applicantTelMask: (r.applicant_tel_mask as string | null) ?? null,
       past: !!v.visitDate && v.visitDate < today,
@@ -232,7 +250,7 @@ export async function listInstitutionVisits(): Promise<InstitutionVisitListRow[]
 
 // 상세 — 전 직원. 신청자 정보는 권한자에게만 싣습니다.
 export async function getInstitutionVisit(id: number): Promise<InstitutionVisitDetail | null> {
-  if (!Number.isFinite(id) || id <= 0) return null;
+  if (!Number.isFinite(id) || id === 0) return null;
   const viewer = await resolveVisitApplicantViewer();
   const r0 = await selectWithLedger<Raw>(
     (cols) =>
@@ -247,7 +265,7 @@ export async function getInstitutionVisit(id: number): Promise<InstitutionVisitD
   const can = !!viewer;
   return {
     ...toPublic(r),
-    ...toLedger(r, r0.ledgerReady, kstTodayYmd(), r0.closeReady),
+    ...toLedger(r, r0.ledgerReady, kstTodayYmd(), r0.closeReady, r0.manualReady),
     canSeeApplicant: can,
     applicantName: can ? ((r.applicant_name as string | null) ?? null) : null,
     applicantTelMask: can ? ((r.applicant_tel_mask as string | null) ?? null) : null,

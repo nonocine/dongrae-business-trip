@@ -104,6 +104,15 @@ export const SEARCH_SHORTCUTS: SearchShortcut[] = [
     show: FACILITY,
   },
   {
+    key: "act-visit-manual",
+    label: "기관방문 직접 등록·엑셀 올리기",
+    href: "/hr/facility/institution-visits?tab=list",
+    icon: "➕",
+    desc: "홈페이지 신청 없이 온 방문·과거 기록 — [직접 등록] [엑셀 올리기](양식 내려받기·미리보기)",
+    keywords: ["직접 등록", "기관방문 등록", "과거 기록", "엑셀 올리기", "방문 기록 추가"],
+    show: FACILITY,
+  },
+  {
     // 버튼은 관장·master 에게만 보이고 서버 액션도 isManagerAdmin — 메뉴 조건을 맞춥니다.
     key: "act-visit-ledger-close",
     label: "기관방문 마감",

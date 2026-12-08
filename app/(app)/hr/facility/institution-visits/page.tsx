@@ -19,12 +19,13 @@ import {
   visitPersons,
 } from "@/lib/erp/institutionClassify";
 import { computeVisitStats } from "@/lib/erp/institutionStats";
-import { badgeDanger, badgeNeutral, badgeSuccess, badgeWarning, btnSecondary, cardCls, inputCls, tableHeadCls, tableRowCls } from "@/lib/ui";
+import { badgeDanger, badgeNavy, badgeNeutral, badgeSuccess, badgeWarning, btnSecondary, cardCls, inputCls, tableHeadCls, tableRowCls } from "@/lib/ui";
 import Pager from "@/app/components/Pager";
 import ErpNote from "@/app/components/ErpNote";
 import UrlTabs from "@/app/components/UrlTabs";
 import VisitStatsPanel from "@/app/(app)/hr/facility/institution-visits/VisitStatsPanel";
 import LedgerPanel from "@/app/(app)/hr/facility/institution-visits/LedgerPanel";
+import ManualVisitTools from "@/app/(app)/hr/facility/institution-visits/ManualVisitTools";
 import {
   VisitBulkProvider,
   VisitBulkToolbar,
@@ -42,6 +43,8 @@ export const dynamic = "force-dynamic";
 //     [대장](기본) [신청 목록] [통계] — 모두 그 해 자료만.
 //   * [대장] 방문함만, 번호 2026-001(마감 전 계산값 / 마감 후 저장값) · 연간 요약 · 엑셀·PDF(ledger-export)
 //     · 관장·master [○○년 대장 마감]/[마감 해제](사유) — institution-visits/actions.
+//   * [신청 목록] 위 [직접 등록] [엑셀 올리기](홈페이지 신청 없이 온 방문·과거 기록, source='manual',
+//     신청번호 음수 — institution-visits/manualActions). 목록·대장에 '직접 등록' 배지.
 //   * [신청 목록] 필터: 상태(확인 필요 포함)·목적·기관 유형(?status·purpose·org, 서버에서 거름).
 //     순서: 다가오는 방문(가까운 순) → 지난 방문(최근 순, 회색). 홈페이지에서 사라진 신청은 '홈페이지에서 삭제됨'.
 //     '확인 필요' = 방문일이 지났는데 아직 '예정'. 실제 인원·분류·메모는 상세 화면에서.
@@ -96,6 +99,7 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
   const yearState = yearStates.years.get(year) ?? null;
   const yearClosed = !!yearState?.closed;
   const closeReady = yearStates.ready && (rows.length === 0 || rows[0].closeReady);
+  const manualReady = rows.length === 0 || rows[0].manualReady;
 
   // --- 목록 필터(그 해 안에서) ---
   const fStatus = (STATUS_FILTERS as readonly string[]).includes(sp.status ?? "") ? sp.status! : "";
@@ -160,6 +164,8 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
           정리 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 전) — 상태·분류는 자동 추정값으로 보이고 저장은 SQL 적용 뒤 됩니다.
         </p>
       )}
+
+      <ManualVisitTools disabled={manualReady ? null : "직접 등록 칸이 아직 준비되지 않았습니다(관리자 SQL 적용 필요)."} />
 
       {/* 필터 — GET 폼(서버에서 거름) */}
       <form method="get" className="mb-3 flex flex-wrap items-end gap-2" aria-label="기관방문 필터">
@@ -254,6 +260,7 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
                         <Link href={`/institution-visits/${r.id}`} className={`font-semibold hover:underline ${dim ? "" : "text-navy"}`}>
                           {r.institutionName}
                         </Link>
+                        {r.manual && <span className={`ml-1.5 ${badgeNavy}`}>직접 등록</span>}
                         {r.testCandidate && <span className={`ml-1.5 ${badgeWarning}`}>시험 신청 후보</span>}
                       </td>
                       <td className="whitespace-nowrap px-2 py-2">
@@ -298,6 +305,7 @@ export default async function FacilityInstitutionVisitsPage({ searchParams }: { 
                       <p className="flex flex-wrap items-center gap-1.5 text-sm font-semibold">
                         <span className={dim ? "" : "text-navy"}>{r.institutionName}</span>
                         {statusBadge(r)}
+                        {r.manual && <span className={badgeNavy}>직접 등록</span>}
                         {r.testCandidate && <span className={badgeWarning}>시험 신청 후보</span>}
                       </p>
                       <p className="text-xs">

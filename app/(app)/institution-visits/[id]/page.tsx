@@ -4,9 +4,10 @@ import { enforcePasswordChange } from "@/app/actions";
 import { resolveErpViewer, erpLastSyncedAt } from "@/lib/erp/view";
 import { getInstitutionVisit } from "@/lib/erp/institutionView";
 import { dayLabel, kstTodayYmd } from "@/lib/erp/duty";
-import { badgeDanger, badgeNeutral, badgeSuccess, badgeWarning, cardCls } from "@/lib/ui";
+import { badgeDanger, badgeNavy, badgeNeutral, badgeSuccess, badgeWarning, cardCls } from "@/lib/ui";
 import ApplicantTelReveal from "@/app/(app)/institution-visits/ApplicantTelReveal";
 import VisitLedgerForm from "@/app/(app)/institution-visits/[id]/VisitLedgerForm";
+import ManualVisitEdit from "@/app/(app)/institution-visits/[id]/ManualVisitEdit";
 import { VISIT_STATUS_LABEL } from "@/lib/erp/institutionClassify";
 
 export const dynamic = "force-dynamic";
@@ -18,6 +19,7 @@ export const dynamic = "force-dynamic";
 //     연락처 전체는 [보기](열람 기록 남김).
 //   * 원본은 홈페이지(ERP). 홈페이지 내용은 여기서 고치지 않습니다.
 //   * 기관방문 대장 정리 칸(방문 상태·실제 인원·목적 분류·기관 유형·메모) — 관장·부장·시설관리만 수정.
+//   * 직접 등록(source='manual', 신청번호 음수): 신청자 칸 없음, 내용 수정·삭제는 관장·부장·시설관리(마감된 해 불가).
 //     전 직원에게는 방문 상태만 보입니다.
 // =====================================================================
 
@@ -53,7 +55,7 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
   return (
     <div className="mx-auto w-full max-w-2xl px-4 py-6">
       <div className="mb-3 flex items-center justify-between gap-2">
-        <h2 className="text-xl font-bold tracking-tight text-ink">🏢 기관방문 신청</h2>
+        <h2 className="text-xl font-bold tracking-tight text-ink">🏢 {v.manual ? "기관방문 (직접 등록)" : "기관방문 신청"}</h2>
         <Link href={v.canSeeApplicant ? "/hr/facility/institution-visits" : "/duties"} className="shrink-0 text-sm text-ink-muted hover:underline">
           ← {v.canSeeApplicant ? "기관방문 목록" : "복무 현황판"}
         </Link>
@@ -62,6 +64,7 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
       <section className={cardCls}>
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h3 className="text-lg font-bold text-ink">{v.institutionName}</h3>
+          {v.manual && <span className={badgeNavy}>직접 등록</span>}
           {v.removed && <span className={badgeDanger}>홈페이지에서 삭제됨</span>}
           {!v.removed && past && v.visitStatus === "scheduled" && <span className={badgeWarning}>확인 필요</span>}
           {v.visitStatus !== "scheduled" && (
@@ -74,12 +77,41 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
           {row("시간", v.visitTime ?? "-")}
           {row("인원", v.persons ?? "-")}
           {row("목적", <span className="whitespace-pre-wrap">{v.purpose ?? "-"}</span>)}
-          {row("신청일시", kstDateTime(v.registeredAt))}
-          {row("신청번호", v.id)}
+          {v.manual ? (
+            <>
+              {row("등록", `${v.createdBy ?? "-"} · ${kstDateTime(v.registeredAt)}`)}
+              {row("번호", `직접 등록 #${Math.abs(v.id)}`)}
+            </>
+          ) : (
+            <>
+              {row("신청일시", kstDateTime(v.registeredAt))}
+              {row("신청번호", v.id)}
+            </>
+          )}
         </dl>
       </section>
 
-      {v.canSeeApplicant && (
+      {v.canSeeApplicant && v.manual && (
+        <section className={`${cardCls} mt-3`}>
+          <h3 className="mb-1 text-sm font-bold text-navy">직접 등록 내용 수정·삭제</h3>
+          <p className="mb-2 text-[11px] text-ink-hint">홈페이지 신청 없이 직원이 등록한 기록입니다. 방문 상태·실제 인원·분류는 아래 &lsquo;대장 정리&rsquo;에서 고칩니다.</p>
+          <ManualVisitEdit
+            visitId={v.id}
+            initial={{
+              visitDate: v.visitDate ?? "",
+              visitTime: v.visitTime ?? "",
+              institutionName: v.institutionName,
+              persons: v.persons ?? "",
+              purpose: v.purpose ?? "",
+              orgType: v.orgType,
+              staffNote: v.staffNote ?? "",
+            }}
+            lockedReason={v.ledgerClosed ? `${v.visitDate?.slice(0, 4) ?? ""}년 대장이 마감되어 수정·삭제할 수 없습니다.` : null}
+          />
+        </section>
+      )}
+
+      {v.canSeeApplicant && !v.manual && (
         <section className={`${cardCls} mt-3`}>
           <h3 className="mb-1 text-sm font-bold text-navy">신청자 정보</h3>
           <p className="mb-2 text-[11px] text-ink-hint">관장·부장·시설관리 담당자에게만 보입니다. 연락처 [보기]는 열람 기록이 남습니다.</p>
@@ -121,9 +153,11 @@ export default async function InstitutionVisitPage({ params }: { params: Promise
         </section>
       )}
 
-      <p className="mt-3 text-[11px] text-ink-hint">
-        홈페이지 기관방문 신청을 가져온 정보입니다. 수정은 홈페이지(ERP)에서 해 주세요 · 마지막 동기화 {kstDateTime(syncedAt)}
-      </p>
+      {!v.manual && (
+        <p className="mt-3 text-[11px] text-ink-hint">
+          홈페이지 기관방문 신청을 가져온 정보입니다. 수정은 홈페이지(ERP)에서 해 주세요 · 마지막 동기화 {kstDateTime(syncedAt)}
+        </p>
+      )}
     </div>
   );
 }

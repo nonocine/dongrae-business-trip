@@ -23,6 +23,7 @@ export type LedgerSourceRow = {
   reviewedBy: string | null;
   staffNote: string | null;
   ledgerNo?: string | null;
+  manual?: boolean; // 직접 등록
 };
 
 export type LedgerEntry = {
@@ -38,6 +39,7 @@ export type LedgerEntry = {
   youth: boolean;
   reviewedBy: string | null;
   staffNote: string | null;
+  manual: boolean;
 };
 
 export type LedgerSummary = { visits: number; institutions: number; persons: number; youth: number; other: number };
@@ -105,6 +107,7 @@ export function buildLedger(rows: LedgerSourceRow[], year: number, closed: boole
       youth,
       reviewedBy: row.reviewedBy,
       staffNote: row.staffNote,
+      manual: !!row.manual,
     } satisfies LedgerEntry;
   });
   summary.institutions = names.size;

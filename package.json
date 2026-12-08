@@ -43,6 +43,7 @@
     "test:rental-view": "node --import tsx scripts/test-rental-view.ts",
     "test:rental-age": "node --import tsx scripts/test-rental-age.ts",
     "test:institution-ledger": "node --import tsx scripts/test-institution-ledger.ts",
+    "test:institution-manual": "node --import tsx scripts/test-institution-manual.ts",
     "test:trip-pdf": "node --import tsx scripts/test-trip-pdf-render.ts",
     "test:applicant-upload": "node --import tsx scripts/test-applicant-upload.ts",
     "test:recruitment-decision": "node --import tsx scripts/test-recruitment-decision.ts",

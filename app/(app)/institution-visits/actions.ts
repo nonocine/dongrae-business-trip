@@ -74,7 +74,7 @@ export async function saveInstitutionVisitLedger(
     return { ok: false, message: "기관방문 정리는 관장·부장 또는 시설관리 담당자만 할 수 있습니다." };
   }
   const id = Math.trunc(Number(visitId));
-  if (!Number.isFinite(id) || id <= 0) return { ok: false, message: "신청을 찾을 수 없습니다." };
+  if (!Number.isFinite(id) || id === 0) return { ok: false, message: "신청을 찾을 수 없습니다." };
   if (!isVisitStatus(input.visitStatus)) return { ok: false, message: "방문 상태를 고르세요." };
   if (!isPurposeCategory(input.purposeCategory)) return { ok: false, message: "목적 분류를 고르세요." };
   if (!isOrgType(input.orgType)) return { ok: false, message: "기관 유형을 고르세요." };
@@ -159,7 +159,7 @@ export async function bulkSetInstitutionVisitStatus(
   }
   if (!isVisitStatus(visitStatus)) return { ok: false, message: "바꿀 상태를 고르세요." };
   const ids = [...new Set((Array.isArray(visitIds) ? visitIds : []).map((v) => Math.trunc(Number(v))))].filter(
-    (n) => Number.isFinite(n) && n > 0
+    (n) => Number.isFinite(n) && n !== 0
   );
   if (ids.length === 0) return { ok: false, message: "처리할 신청을 고르세요." };
   if (ids.length > BULK_MAX) return { ok: false, message: `한 번에 ${BULK_MAX}건까지 처리할 수 있습니다.` };

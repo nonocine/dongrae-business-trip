@@ -5,7 +5,7 @@
 import Link from "next/link";
 import { ledgerSummaryText, ledgerVisitLabel, type LedgerEntry, type LedgerSummary } from "@/lib/erp/institutionLedger";
 import type { LedgerYearState } from "@/lib/erp/institutionView";
-import { badgeNeutral, badgeSuccess, btnSecondary, cardCls, noticeWarning, tableHeadCls, tableRowCls } from "@/lib/ui";
+import { badgeNavy, badgeNeutral, badgeSuccess, btnSecondary, cardCls, noticeWarning, tableHeadCls, tableRowCls } from "@/lib/ui";
 import LedgerCloseControls from "@/app/(app)/hr/facility/institution-visits/LedgerCloseControls";
 
 const kstDate = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("sv-SE", { timeZone: "Asia/Seoul" }) : "");
@@ -102,6 +102,7 @@ export default function LedgerPanel({
                       <Link href={`/institution-visits/${e.id}`} className="font-semibold text-navy hover:underline">
                         {e.institutionName}
                       </Link>
+                      {e.manual && <span className={`ml-1.5 ${badgeNavy}`}>직접 등록</span>}
                     </td>
                     <td className="whitespace-nowrap px-2 py-2 text-xs">{e.orgType}</td>
                     <td className="whitespace-nowrap px-2 py-2 text-xs">{e.purposeCategory}</td>

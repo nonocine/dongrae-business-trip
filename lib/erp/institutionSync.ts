@@ -28,6 +28,8 @@ import "server-only";
 //   * 기관방문 대장 정리 칸(visit_status·persons_actual·reviewed_* ·staff_note)은 동기화가 건드리지 않습니다.
 //     자동 칸만: persons_auto(인원 글자가 바뀌면 다시 뽑음), purpose_category·org_type(비어 있을 때만 추정).
 //     정리 칸 SQL(erp_institution_visit_ledger) 적용 전이면 자동 칸 없이 예전처럼 동작합니다.
+//   * 직접 등록(source='manual', 신청번호 음수 — erp_institution_visit_manual)은 동기화 대상이 아닙니다.
+//     모든 읽기·갱신·사라진 건 표시·알림 대기 조회를 양수 번호(HOMEPAGE_ONLY)로만 합니다.
 //   ⚠️ 신청자 이름·연락처는 슬랙·공지·로그·오류 문구에 넣지 않습니다.
 // =====================================================================
 
@@ -166,6 +168,7 @@ async function maxKnownId(): Promise<number | null> {
   const { data, error } = await supabaseAdmin
     .from(TABLE)
     .select("institution_visit_id")
+    .gt("institution_visit_id", 0) // 직접 등록(음수) 제외
     .order("institution_visit_id", { ascending: false })
     .limit(1)
     .maybeSingle();
@@ -276,6 +279,7 @@ async function processPending(): Promise<{ sent: number; failed: number }> {
     )
     .is("notified_at", null)
     .is("removed_at", null)
+    .gt("institution_visit_id", 0) // 직접 등록은 알림 없음
     .order("institution_visit_id", { ascending: true })
     .limit(50);
   if (error) throw new Error(`${TABLE} 알림 대기 확인 실패: ${error.message}`);
@@ -333,10 +337,11 @@ async function loadExisting(ids: number[]): Promise<{ map: Map<number, Existing>
     let { data, error } = await supabaseAdmin
       .from(TABLE)
       .select(ledger ? `${base}, ${AUTO_COLS}` : base)
-      .in("institution_visit_id", ids.slice(i, i + 200));
+      .in("institution_visit_id", ids.slice(i, i + 200))
+      .gt("institution_visit_id", 0);
     if (error?.code === "42703" && ledger) {
       ledger = false;
-      ({ data, error } = await supabaseAdmin.from(TABLE).select(base).in("institution_visit_id", ids.slice(i, i + 200)));
+      ({ data, error } = await supabaseAdmin.from(TABLE).select(base).in("institution_visit_id", ids.slice(i, i + 200)).gt("institution_visit_id", 0));
     }
     if (error) throw new Error(`${TABLE} 읽기 실패(${error.code ?? "?"}): ${error.message}`);
     for (const r of (data ?? []) as unknown as Existing[]) m.set(Number(r.institution_visit_id), r);
@@ -400,7 +405,8 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
     const byId = new Map<number, Mapped>();
     for (const x of r.data) {
       const m = mapRow(x);
-      if (m) byId.set(m.id, m);
+      // 홈페이지 신청번호는 양수 — 0·음수(직접 등록 번호대)는 받지 않습니다.
+      if (m && m.id > 0) byId.set(m.id, m);
     }
     const { map: existing, ledger } = await loadExisting([...byId.keys()]);
     const now = new Date().toISOString();
@@ -485,6 +491,7 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
           .from(TABLE)
           .select("institution_visit_id, notice_id")
           .is("removed_at", null)
+          .gt("institution_visit_id", 0) // 직접 등록은 삭제 표시 대상 아님
           .gte("visit_date", range.start)
           .lte("visit_date", range.end)
           .order("institution_visit_id", { ascending: true })
@@ -499,6 +506,7 @@ export async function syncInstitutions(trigger: ErpSyncTrigger, mode: Institutio
           .from(TABLE)
           .update({ removed_at: now })
           .in("institution_visit_id", gone.slice(i, i + 200).map((g) => g.id))
+          .gt("institution_visit_id", 0)
           .is("removed_at", null);
         if (error) throw new Error(`${TABLE} 사라진 건 표시 실패: ${error.message}`);
       }

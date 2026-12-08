@@ -117,6 +117,8 @@ export async function getErpStatus(): Promise<ErpStatusData> {
       const table = TABLE_OF[api];
       let q = supabaseAdmin.from(table).select("*", { count: "exact", head: true });
       if (HAS_REMOVED.has(table)) q = q.is("removed_at", null);
+      // 기관방문 — ERP 에서 받은 신청만 셉니다(직접 등록은 음수 번호).
+      if (table === "erp_institution_visits") q = q.gt("institution_visit_id", 0);
       const { count } = await q;
       const mine = runRows.filter((r) => r.api === api);
       let lastSuccessAt = mine.find((r) => r.ok === true)?.finished_at ?? null;
