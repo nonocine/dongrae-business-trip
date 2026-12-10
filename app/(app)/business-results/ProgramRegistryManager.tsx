@@ -35,9 +35,13 @@ type Editing = { kind: "category" | "program"; id: string; name: string };
 export default function ProgramRegistryManager({
   registry,
   rentalLinks,
+  canManage,
 }: {
   registry: ProgramRegistry;
   rentalLinks: RentalLink[];
+  // 프로그램 관리 권한(관장·부장 등). 없으면(재직 직원) 세부사업 추가·이름변경·
+  //   표시순서만 보이고, 분야 관리·비활성화·대관 연결은 가립니다(#08).
+  canManage: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -171,7 +175,10 @@ export default function ProgramRegistryManager({
           <h3 className="font-bold text-ink">분야·표시순서·대관 연결 설정</h3>
           <p className="mt-1 text-xs text-ink-muted">
             분야 {registry.categories.length}개 · 사업{" "}
-            {registry.programs.length}개 (프로그램 관리 담당자 전용)
+            {registry.programs.length}개
+            {canManage
+              ? " (분야·비활성화·대관 연결은 프로그램 관리 담당자 전용)"
+              : " (세부사업 추가·이름변경·표시순서만 가능)"}
           </p>
         </div>
         <button
@@ -189,35 +196,37 @@ export default function ProgramRegistryManager({
             <p className={msg.ok ? noticeSuccess : noticeError}>{msg.text}</p>
           )}
 
-          {/* 분야 추가 */}
-          <div className="rounded-lg border border-dashed border-line bg-surface p-3">
-            <label className="block text-[11px] font-semibold text-navy">
-              분야 추가
-            </label>
-            <div className="mt-1 flex gap-2">
-              <input
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                placeholder="예: 디지털 기반 활동"
-                className={inCls}
-              />
-              <button
-                type="button"
-                className={btnPrimary}
-                disabled={pending || !newCategory.trim()}
-                onClick={() => {
-                  const nm = newCategory;
-                  run(
-                    () => createBusinessCategory(nm),
-                    `'${nm.trim()}' 분야를 추가했습니다.`,
-                  );
-                  setNewCategory("");
-                }}
-              >
-                추가
-              </button>
+          {/* 분야 추가 — 프로그램 관리 권한만 */}
+          {canManage && (
+            <div className="rounded-lg border border-dashed border-line bg-surface p-3">
+              <label className="block text-[11px] font-semibold text-navy">
+                분야 추가
+              </label>
+              <div className="mt-1 flex gap-2">
+                <input
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  placeholder="예: 디지털 기반 활동"
+                  className={inCls}
+                />
+                <button
+                  type="button"
+                  className={btnPrimary}
+                  disabled={pending || !newCategory.trim()}
+                  onClick={() => {
+                    const nm = newCategory;
+                    run(
+                      () => createBusinessCategory(nm),
+                      `'${nm.trim()}' 분야를 추가했습니다.`,
+                    );
+                    setNewCategory("");
+                  }}
+                >
+                  추가
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* 사업 추가 */}
           <div className="rounded-lg border border-dashed border-line bg-surface p-3">
@@ -311,7 +320,7 @@ export default function ProgramRegistryManager({
                           취소
                         </button>
                       </>
-                    ) : (
+                    ) : canManage ? (
                       <>
                         <button
                           type="button"
@@ -351,7 +360,7 @@ export default function ProgramRegistryManager({
                           {c.is_active ? "비활성화" : "활성화"}
                         </button>
                       </>
-                    )}
+                    ) : null}
                   </div>
                 </div>
                 <ul className="mt-2 space-y-1 border-t border-line/60 pt-2">
@@ -437,30 +446,34 @@ export default function ProgramRegistryManager({
                               >
                                 이름변경
                               </button>
-                              <button
-                                type="button"
-                                className={rowBtn}
-                                disabled={pending}
-                                onClick={() => toggle(p, "program")}
-                              >
-                                {p.is_active ? "비활성화" : "활성화"}
-                              </button>
-                              <button
-                                type="button"
-                                className={rowBtn}
-                                onClick={() => toggleRental(p.id)}
-                                title="홈페이지 대관 기록으로 이 사업의 월 실적을 자동으로 채웁니다"
-                              >
-                                대관 연결
-                                {linksOf(p.id).length > 0
-                                  ? ` (${linksOf(p.id).length})`
-                                  : ""}
-                              </button>
+                              {canManage && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className={rowBtn}
+                                    disabled={pending}
+                                    onClick={() => toggle(p, "program")}
+                                  >
+                                    {p.is_active ? "비활성화" : "활성화"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={rowBtn}
+                                    onClick={() => toggleRental(p.id)}
+                                    title="홈페이지 대관 기록으로 이 사업의 월 실적을 자동으로 채웁니다"
+                                  >
+                                    대관 연결
+                                    {linksOf(p.id).length > 0
+                                      ? ` (${linksOf(p.id).length})`
+                                      : ""}
+                                  </button>
+                                </>
+                              )}
                             </>
                           )}
                         </div>
                       </div>
-                      {rentalOpen === p.id && (
+                      {canManage && rentalOpen === p.id && (
                         <RentalLinkPanel
                           programId={p.id}
                           links={linksOf(p.id)}

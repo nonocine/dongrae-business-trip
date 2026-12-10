@@ -1,11 +1,19 @@
 "use server";
 
 // 사업실적 [프로그램 관리] 탭 서버 액션.
-//   권한 — 분야·사업 설정과 같습니다: 관장·부장 등 M0 · master · business_admin 직무
-//   (lib/businessProgramAccess). 오류는 throw 하지 않고 { ok:false } 로 돌려줍니다.
+//   권한(2026-12 김혜지 팀장 요청 #08, lib/businessProgramAccess):
+//     · 조회·새 등록·수정(이름·분야·담당자·다른 이름·메모) — 재직 직원 누구나(requireEditor).
+//       등록·수정이 성공하면 audit_logs 에 1행(lib/businessProgramAudit).
+//     · 사용 중지·합치기·미등록 이름 연결/등록·'프로그램 아님' — 종전대로
+//       관장·부장 등 M0 · master · business_admin 직무(requireAdmin).
+//   오류는 throw 하지 않고 { ok:false } 로 돌려줍니다.
 import { revalidatePath } from "next/cache";
 import { getSession } from "@/app/actions";
-import { canManageBusinessPrograms } from "@/lib/businessProgramAccess";
+import {
+  canManageBusinessPrograms,
+  resolveBusinessProgramEditor,
+} from "@/lib/businessProgramAccess";
+import { loadProgramRow, writeProgramAudit } from "@/lib/businessProgramAudit";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { kstTodayYmd } from "@/lib/trainings";
 import { programNameKey } from "@/lib/businessProgramNames";
@@ -33,17 +41,39 @@ async function requireAdmin() {
   return session;
 }
 
+// 조회·등록·수정 — 재직 직원 누구나.
+async function requireEditor() {
+  const actor = await resolveBusinessProgramEditor();
+  if (!actor) throw new Error("재직 중인 직원만 프로그램을 조회·등록·수정할 수 있습니다.");
+  return actor;
+}
+
+// 클라이언트가 보낸 값 중 수정 가능한 칸만 — is_active 등은 여기서 빠집니다.
+function editablePatch(input: ProgramInput) {
+  return {
+    category_id: String(input.category_id ?? ""),
+    name: String(input.name ?? ""),
+    manager_driver_id: input.manager_driver_id ? String(input.manager_driver_id) : null,
+    aliases: Array.isArray(input.aliases) ? input.aliases.map((a) => String(a)) : [],
+    note: String(input.note ?? ""),
+  };
+}
+
 function fail(e: unknown, fallback: string): Fail {
   return { ok: false, message: e instanceof Error ? e.message : fallback };
 }
 
 export async function getProgramAdminData(): Promise<
-  Result<{ data: ProgramAdminData }>
+  Result<{ data: ProgramAdminData; canManage: boolean }>
 > {
   try {
-    await requireAdmin();
+    const actor = await requireEditor();
     const year = Number(kstTodayYmd().slice(0, 4));
-    return { ok: true, data: await loadProgramAdminData(year) };
+    return {
+      ok: true,
+      data: await loadProgramAdminData(year),
+      canManage: actor.canManage,
+    };
   } catch (e) {
     return fail(e, "프로그램 목록을 불러오지 못했습니다.");
   }
@@ -59,9 +89,16 @@ export type ProgramInput = {
 
 export async function createProgram(input: ProgramInput): Promise<Result> {
   try {
-    await requireAdmin();
-    const res = await insertProgramRow(input);
+    const actor = await requireEditor();
+    const res = await insertProgramRow(editablePatch(input));
     if ("error" in res) return { ok: false, message: res.error };
+    await writeProgramAudit({
+      actor,
+      action: "create",
+      programId: res.id,
+      before: null,
+      after: await loadProgramRow(res.id),
+    });
     revalidatePath("/business-results");
     return { ok: true };
   } catch (e) {
@@ -74,9 +111,17 @@ export async function updateProgram(
   input: ProgramInput,
 ): Promise<Result> {
   try {
-    await requireAdmin();
-    const message = await updateProgramRow(id, input);
+    const actor = await requireEditor();
+    const before = await loadProgramRow(id);
+    const message = await updateProgramRow(id, editablePatch(input));
     if (message) return { ok: false, message };
+    await writeProgramAudit({
+      actor,
+      action: "update",
+      programId: id,
+      before,
+      after: await loadProgramRow(id),
+    });
     revalidatePath("/business-results");
     return { ok: true };
   } catch (e) {
@@ -89,9 +134,23 @@ export async function setProgramActive(
   isActive: boolean,
 ): Promise<Result> {
   try {
-    await requireAdmin();
-    const message = await updateProgramRow(id, { is_active: isActive });
+    // 사용 중지·다시 사용은 종전 권한 그대로(관장·부장·business_admin 직무).
+    const session = await requireAdmin();
+    const actor = (await resolveBusinessProgramEditor()) ?? {
+      driverId: null,
+      name: session.name,
+      canManage: true,
+    };
+    const before = await loadProgramRow(id);
+    const message = await updateProgramRow(id, { is_active: isActive === true });
     if (message) return { ok: false, message };
+    await writeProgramAudit({
+      actor,
+      action: "update",
+      programId: id,
+      before,
+      after: await loadProgramRow(id),
+    });
     revalidatePath("/business-results");
     return { ok: true };
   } catch (e) {

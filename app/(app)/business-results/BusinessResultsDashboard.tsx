@@ -216,8 +216,9 @@ export default function BusinessResultsDashboard({
   // 화면 탭(주소 ?tab=) — 새로 고침·링크·뒤로가기에도 보던 탭이 남게(화면 탭 정리 2단계).
   const visibleTabs = useMemo(
     () =>
-      tabs.filter((t) => data.canManagePrograms || !ADMIN_TABS.includes(t.key)),
-    [data.canManagePrograms],
+      // 프로그램 관리 탭 — 재직 직원 누구나(#08). 관리자 전용 기능은 탭 안에서 가립니다.
+      tabs.filter((t) => data.canEditPrograms || !ADMIN_TABS.includes(t.key)),
+    [data.canEditPrograms],
   );
   const visibleKeys = useMemo(() => visibleTabs.map((t) => t.key), [visibleTabs]);
   const { value: tab, select: setTab } = useUrlTab<Tab>({
@@ -835,11 +836,11 @@ export default function BusinessResultsDashboard({
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-ink-body">
           <span>
             &lsquo;{unregName}&rsquo;은(는) 등록된 프로그램 목록에 없는 이름입니다.{" "}
-            {data.canManagePrograms
+            {data.canEditPrograms
               ? "프로그램 관리에 등록하시겠습니까?"
               : "프로그램 관리 담당자(관장·부장·김혜지 팀장)에게 등록을 요청하세요."}
           </span>
-          {data.canManagePrograms && (
+          {data.canEditPrograms && (
             <button
               type="button"
               className="rounded-lg border border-line bg-card px-3 py-1 text-xs font-bold text-navy hover:bg-navy-soft"
@@ -1406,13 +1407,14 @@ export default function BusinessResultsDashboard({
           </section>
         </div>
       )}
-      {tab === "registry" && data.canManagePrograms && (
+      {tab === "registry" && data.canEditPrograms && (
         <div className="space-y-4">
           <ProgramAdminTab />
           {/* 분야 추가·이름변경, 표시순서, 대관 연결 설정(종전 '사업 등록 관리'). */}
           <ProgramRegistryManager
             registry={data.registry}
             rentalLinks={data.rentalLinks ?? []}
+            canManage={data.canManagePrograms}
           />
         </div>
       )}

@@ -58,7 +58,11 @@ import { runRentalSync } from "@/lib/rentalSync";
 const AUTO_SOURCE_TYPES = new Set<string>([RENTAL_SOURCE_TYPE, VISIT_SOURCE_TYPE]);
 const isAutoSource = (t: unknown) => typeof t === "string" && AUTO_SOURCE_TYPES.has(t);
 import { insertProgramRow, updateProgramRow } from "@/lib/businessProgramAdmin";
-import { canManageBusinessPrograms } from "@/lib/businessProgramAccess";
+import {
+  canManageBusinessPrograms,
+  resolveBusinessProgramEditor,
+} from "@/lib/businessProgramAccess";
+import { loadProgramRow, writeProgramAudit } from "@/lib/businessProgramAudit";
 
 
 export type BusinessResult = {
@@ -189,6 +193,8 @@ export type BusinessResultsData = {
   isAdmin: boolean;
   // 프로그램 관리 탭·분야/대관 연결 설정 — 관장·부장·master·business_admin 직무.
   canManagePrograms: boolean;
+  // 프로그램 조회·등록·수정(이름·정렬) — 재직 직원(drivers.is_active) 누구나.
+  canEditPrograms: boolean;
   results: BusinessResult[];
   promotions: PromotionResult[];
   registry: ProgramRegistry;
@@ -238,6 +244,14 @@ async function requireProgramManager() {
   if (!(await canManageBusinessPrograms()))
     throw new Error("프로그램 관리 권한이 없습니다.");
   return user;
+}
+
+// 프로그램 등록·수정(이름·정렬) — 재직 직원(drivers.is_active) 누구나(#08).
+async function requireProgramEditor() {
+  const actor = await resolveBusinessProgramEditor();
+  if (!actor)
+    throw new Error("재직 중인 직원만 프로그램을 등록·수정할 수 있습니다.");
+  return actor;
 }
 
 // 실적 행 정규화(toBusinessResult)·기간 조회는 lib/businessResultsData 단일 출처(MCP 와 공유).
@@ -351,6 +365,7 @@ export async function getBusinessResultsData(
       configured: false,
       isAdmin: false,
       canManagePrograms: false,
+      canEditPrograms: false,
       results: [],
       promotions: [],
       registry: EMPTY_REGISTRY,
@@ -362,10 +377,12 @@ export async function getBusinessResultsData(
       staffTrainingConfigured: false,
       staffTrainings: [],
     };
-  const [isAdmin, canManagePrograms] = await Promise.all([
+  const [isAdmin, canManagePrograms, programEditor] = await Promise.all([
     isManagerAdmin(),
     canManageBusinessPrograms(),
+    resolveBusinessProgramEditor(),
   ]);
+  const canEditPrograms = programEditor !== null;
 
   const [rows, registry, coinPay, staff] =
     await Promise.all([
@@ -380,6 +397,7 @@ export async function getBusinessResultsData(
       configured: false,
       isAdmin,
       canManagePrograms,
+      canEditPrograms,
       results: [],
       promotions: [],
       registry,
@@ -402,6 +420,7 @@ export async function getBusinessResultsData(
     configured: true,
     isAdmin,
     canManagePrograms,
+    canEditPrograms,
     results,
     promotions: rows.promotions,
     registry,
@@ -1241,10 +1260,18 @@ export async function createBusinessProgram(
   name: string,
 ): Promise<ActionResult> {
   try {
-    await requireProgramManager();
+    // 등록은 재직 직원 누구나(#08). 사용 중지·분야 관리·대관 연결은 관리자 전용.
+    const actor = await requireProgramEditor();
     // 같은 분야 이름 중복(공백·따옴표 무시) 검사는 [프로그램 관리] 탭과 같은 경로.
     const res = await insertProgramRow({ category_id: categoryId, name });
     if ("error" in res) return { ok: false, message: res.error };
+    await writeProgramAudit({
+      actor,
+      action: "create",
+      programId: res.id,
+      before: null,
+      after: await loadProgramRow(res.id),
+    });
     revalidatePath("/business-results");
     return { ok: true };
   } catch (e) {
@@ -1257,12 +1284,24 @@ export async function updateBusinessProgram(
   patch: { name?: string; sort_order?: number; is_active?: boolean },
 ): Promise<ActionResult> {
   try {
-    await requireProgramManager();
+    // 이름·정렬 수정은 재직 직원 누구나(#08). 사용 중지(is_active)는 지금처럼
+    //   프로그램 관리 권한(canManageBusinessPrograms)만.
+    const actor = await requireProgramEditor();
+    if (patch.is_active !== undefined && !actor.canManage)
+      throw new Error("사용 중지·다시 사용은 프로그램 관리 권한이 필요합니다.");
     if (!id) return { ok: false, message: "대상이 없습니다." };
+    const before = await loadProgramRow(id);
     // 이름을 바꾸면 예전 이름이 다른 이름(aliases)에 자동으로 남습니다
     //   (과거 실적의 당시 이름은 business_results.program_name 에 그대로).
     const message = await updateProgramRow(id, patch);
     if (message) return { ok: false, message };
+    await writeProgramAudit({
+      actor,
+      action: "update",
+      programId: id,
+      before,
+      after: await loadProgramRow(id),
+    });
     revalidatePath("/business-results");
     return { ok: true };
   } catch (e) {

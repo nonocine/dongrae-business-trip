@@ -1,6 +1,8 @@
 "use client";
 
-// 사업실적 [프로그램 관리] 탭 (?tab=registry, 관장·부장·master·business_admin 직무 — lib/businessProgramAccess).
+// 사업실적 [프로그램 관리] 탭 (?tab=registry). 조회·새 등록·수정은 재직 직원 누구나(#08),
+//   사용 중지·합치기·미등록 이름 정리는 관장·부장·master·business_admin 직무만
+//   (lib/businessProgramAccess — 서버 액션에서도 같은 조건으로 막습니다).
 //   1) 프로그램 목록 — 분야별 묶음, 이름·담당자·다른 이름·사용 여부·올해 실적 건수,
 //      대관 연결(읽기 전용 요약). 새 등록 / 수정 / 사용 중지(삭제 없음).
 //   2) 미등록 이름 정리 — program_id 없이 직접 입력된 실적 이름을 묶어(공백·따옴표
@@ -178,11 +180,14 @@ export default function ProgramAdminTab() {
   const [form, setForm] = useState<FormState>(emptyForm());
   // 합치기 패널 — null=닫힘, ""=남길 프로그램 미선택, id=그 프로그램을 남김.
   const [mergeKeep, setMergeKeep] = useState<string | null>(null);
+  // 프로그램 관리 권한(사용 중지·합치기·미등록 이름 정리). 서버가 알려줍니다.
+  const [canManage, setCanManage] = useState(false);
 
   const reload = useCallback(async () => {
     const res = await getProgramAdminData();
     if (res.ok) {
       setData(res.data);
+      setCanManage(res.canManage);
       setLoadError("");
     } else setLoadError(res.message);
   }, []);
@@ -192,8 +197,10 @@ export default function ProgramAdminTab() {
     getProgramAdminData()
       .then((res) => {
         if (!alive) return;
-        if (res.ok) setData(res.data);
-        else setLoadError(res.message);
+        if (res.ok) {
+          setData(res.data);
+          setCanManage(res.canManage);
+        } else setLoadError(res.message);
       })
       .catch(() => alive && setLoadError("프로그램 목록을 불러오지 못했습니다."));
     return () => {
@@ -347,14 +354,16 @@ export default function ProgramAdminTab() {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              className={btnSecondary}
-              disabled={pending}
-              onClick={() => setMergeKeep((v) => (v === null ? "" : null))}
-            >
-              다른 프로그램과 합치기
-            </button>
+            {canManage && (
+              <button
+                type="button"
+                className={btnSecondary}
+                disabled={pending}
+                onClick={() => setMergeKeep((v) => (v === null ? "" : null))}
+              >
+                다른 프로그램과 합치기
+              </button>
+            )}
             <button
               type="button"
               className={btnPrimary}
@@ -376,7 +385,7 @@ export default function ProgramAdminTab() {
           <p className={`mt-3 ${msg.ok ? noticeSuccess : noticeError}`}>{msg.text}</p>
         )}
         {editId === "new" && formBox}
-        {mergeKeep !== null && (
+        {canManage && mergeKeep !== null && (
           <MergePanel
             key={mergeKeep}
             data={data}
@@ -463,35 +472,39 @@ export default function ProgramAdminTab() {
                             >
                               수정
                             </button>
-                            <button
-                              type="button"
-                              className={rowBtn}
-                              disabled={pending}
-                              title="이 프로그램을 남기고 다른 프로그램을 합칩니다"
-                              onClick={() => setMergeKeep(p.id)}
-                            >
-                              합치기
-                            </button>
-                            <button
-                              type="button"
-                              className={rowBtn}
-                              disabled={pending}
-                              onClick={() => {
-                                if (
-                                  p.is_active &&
-                                  !confirm(
-                                    `'${p.name}'을(를) 사용 중지할까요?\n실적 입력 목록에서 숨겨집니다. (과거 실적은 그대로)`,
-                                  )
-                                )
-                                  return;
-                                run(
-                                  () => setProgramActive(p.id, !p.is_active),
-                                  `'${p.name}'을(를) ${p.is_active ? "사용 중지" : "다시 사용"}했습니다.`,
-                                );
-                              }}
-                            >
-                              {p.is_active ? "사용 중지" : "다시 사용"}
-                            </button>
+                            {canManage && (
+                              <>
+                                <button
+                                  type="button"
+                                  className={rowBtn}
+                                  disabled={pending}
+                                  title="이 프로그램을 남기고 다른 프로그램을 합칩니다"
+                                  onClick={() => setMergeKeep(p.id)}
+                                >
+                                  합치기
+                                </button>
+                                <button
+                                  type="button"
+                                  className={rowBtn}
+                                  disabled={pending}
+                                  onClick={() => {
+                                    if (
+                                      p.is_active &&
+                                      !confirm(
+                                        `'${p.name}'을(를) 사용 중지할까요?\n실적 입력 목록에서 숨겨집니다. (과거 실적은 그대로)`,
+                                      )
+                                    )
+                                      return;
+                                    run(
+                                      () => setProgramActive(p.id, !p.is_active),
+                                      `'${p.name}'을(를) ${p.is_active ? "사용 중지" : "다시 사용"}했습니다.`,
+                                    );
+                                  }}
+                                >
+                                  {p.is_active ? "사용 중지" : "다시 사용"}
+                                </button>
+                              </>
+                            )}
                           </div>
                         </div>
                         {editId === p.id && formBox}
@@ -510,7 +523,9 @@ export default function ProgramAdminTab() {
         </div>
       </section>
 
-      <UnregisteredNames data={data} pending={pending} run={run} />
+      {canManage && (
+        <UnregisteredNames data={data} pending={pending} run={run} />
+      )}
     </div>
   );
 }
