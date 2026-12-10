@@ -21,7 +21,7 @@ import { listRolesForDriver } from "@/lib/employeeRolesServer";
 import { erpLastSyncedAt, leaveBalancesOf, loadDutiesOverlapping, resolveErpViewer, type ErpViewer } from "@/lib/erp/view";
 import { kstTodayYmd, kstYmdOf } from "@/lib/erp/duty";
 import { isFirstYear, noticeCompleted } from "@/lib/leavePromotion";
-import { getEsignCountsAsEvidence, isPayoutStaffVisible } from "@/lib/leaveSettings";
+import { getActOnlyYears, getEsignCountsAsEvidence, isPayoutStaffVisible } from "@/lib/leaveSettings";
 import { getErpIdsForEmployee, priorErpIds } from "@/lib/erp/ids";
 import {
   PROMOTED_EXCLUDE_REASON,
@@ -122,7 +122,7 @@ export function snapshotCalc(snap: CalcSnapshot, basis: WageBasis, days: number)
 export async function planPayoutLines(year: number, basisIn?: unknown): Promise<PlannedLine[]> {
   const basis = normalizeWageBasis(basisIn);
   const today = kstTodayYmd();
-  const [{ data: drivers }, { data: profs }, { data: notices }, { data: contracts }, synced, esignCounts] = await Promise.all([
+  const [{ data: drivers }, { data: profs }, { data: notices }, { data: contracts }, synced, esignCounts, actOnlyYears] = await Promise.all([
     supabaseAdmin.from("drivers").select("id, name, is_active"),
     supabaseAdmin
       .from("employee_profiles")
@@ -138,7 +138,11 @@ export async function planPayoutLines(year: number, basisIn?: unknown): Promise<
       .eq("year", year),
     erpLastSyncedAt("leaveBalances"),
     getEsignCountsAsEvidence(),
+    getActOnlyYears(),
   ]);
+  // '행위만 확인' 연도 — 법정 기한을 판정하지 않았으므로 제61조 면제(사용촉진 완료)로 보지 않습니다.
+  //   (상태판의 '절차 완료'는 사용계획서 제출 확인일 뿐, 수당 산정 대상은 그대로 — 산정 금액 불변)
+  const actOnly = actOnlyYears.includes(year);
   const drv = new Map(((drivers ?? []) as { id: string; name: string; is_active: boolean | null }[]).map((d) => [d.id, d]));
   const people = ((profs ?? []) as Record<string, unknown>[]).filter((p) => {
     const d = drv.get(String(p.driver_id));
@@ -188,7 +192,7 @@ export async function planPayoutLines(year: number, basisIn?: unknown): Promise<
     const erpId = typeof p.erp_employee_id === "string" ? p.erp_employee_id : null;
     const remaining = erpId ? bal.get(erpId)?.annual ?? null : null;
     const firstYear = isFirstYear(joinDate, year);
-    const promoted = (done.get(profileId)?.has(1) && done.get(profileId)?.has(2)) ?? false;
+    const promoted = actOnly ? false : (done.get(profileId)?.has(1) && done.get(profileId)?.has(2)) ?? false;
     if (remaining != null && remaining <= 0) continue; // 남은 연차 없음
     const category: PayoutCategory = firstYear ? "first_year_monthly" : promoted ? "annual_promoted" : "annual_unpromoted";
     const source: "erp" | "manual" = remaining == null ? "manual" : "erp";

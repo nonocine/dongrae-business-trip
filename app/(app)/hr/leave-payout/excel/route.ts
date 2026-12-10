@@ -1,6 +1,8 @@
 import ExcelJS from "exceljs";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { loadPayoutRun, resolvePayoutAccess, RUNS } from "@/lib/leavePayoutServer";
+import { getActOnlyYears } from "@/lib/leaveSettings";
+import { ACT_ONLY_NOTE } from "@/lib/leavePromotion";
 import { PAYOUT_CATEGORY_LABEL, WAGE_ITEM_LABEL } from "@/lib/leavePayout";
 
 // 연차수당 산정표 엑셀 — 급여 담당용. 시트1 직원별 줄, 시트2 계산 근거.
@@ -20,6 +22,11 @@ export async function GET(req: Request) {
   const border = { top: { style: "thin" as const }, bottom: { style: "thin" as const }, left: { style: "thin" as const }, right: { style: "thin" as const } };
   const ws = wb.addWorksheet("연차수당");
   ws.addRow([`${run.title} (${run.status === "confirmed" ? "확정" : "작성 중"})`]).font = { bold: true, size: 14 };
+  if ((await getActOnlyYears()).includes(run.year))
+    ws.addRow([`[${ACT_ONLY_NOTE}] 연차 사용촉진은 사용계획서 제출 여부만 확인 — 제61조 사용촉진 면제(수당 제외)를 적용하지 않습니다.`]).font = {
+      bold: true,
+      color: { argb: "FF555555" },
+    };
   ws.addRow([`포함 항목: ${Object.entries(run.wage_basis).filter(([, v]) => v).map(([k]) => WAGE_ITEM_LABEL[k as keyof typeof WAGE_ITEM_LABEL]).join(", ")} · 시간급 = 월 통상임금 ÷ 209, 일급 = 시간급 × 8`]);
   ws.addRow([]);
   const head = ws.addRow(["이름", "부서", "구분", "미사용 일수", "출처", "월 통상임금", "시간급", "일급", "금액", "제외", "제외 사유"]);

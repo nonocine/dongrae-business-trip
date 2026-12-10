@@ -37,6 +37,7 @@ import { buildPromotionNoticePdf } from "@/lib/leavePromotionPdf";
 import {
   getEsignCountsAsEvidence,
   getFirstYearPolicy,
+  writeActOnlyYears,
   writeEsignCountsAsEvidence,
   writeFirstYearPolicy,
   type FirstYearPolicy,
@@ -382,8 +383,9 @@ export async function registerPaperReceipts(formData: FormData): Promise<PaperRe
     const board = await loadPromotionBoard(year);
     const rowBy = new Map(board.rows.map((r) => [r.key, r]));
     // 법정 기간 확인(경고) — 사유 메모가 없으면 등록하지 않고 되돌려 보냅니다.
+    //   '행위만 확인' 연도(board.actOnly)는 법정 기간 경고·사유 필수를 생략합니다.
     const warnings: string[] = [];
-    for (const t of targets) {
+    for (const t of board.actOnly ? [] : targets) {
       const row = rowBy.get(t.key);
       if (!row) continue;
       const w = outsideLegalWindow(sentDate, row.schedule, stage);
@@ -655,4 +657,23 @@ export async function setEsignCountsAsEvidence(on: boolean): Promise<{ ok: true 
 export async function readEsignCountsAsEvidence(): Promise<boolean> {
   await requireLeavePromotionAccess();
   return getEsignCountsAsEvidence();
+}
+
+// '행위만 확인' 연도(법정 기한 판정 생략) — 관장(M0)만. 쉼표로 구분한 연도.
+export async function setActOnlyYears(raw: string): Promise<{ ok: true; years: number[] } | Fail> {
+  try {
+    const access = await requireLeavePromotionAccess();
+    if (!access.isM0) return { ok: false, message: "행위만 확인 연도는 관장·부장만 바꿀 수 있습니다." };
+    const parts = String(raw ?? "").split(/[,\s]+/).map((x) => x.trim()).filter(Boolean);
+    const years = parts.map(Number);
+    if (years.some((y) => !Number.isInteger(y) || y < 2000 || y > 2100))
+      return { ok: false, message: "연도는 2026, 2027 처럼 네 자리 숫자를 쉼표로 구분해 적어 주세요." };
+    await writeActOnlyYears(years);
+    revalidatePath("/hr/leave-plans");
+    revalidatePath("/admin");
+    revalidatePath("/hr/leave-payout");
+    return { ok: true, years: [...new Set(years)].sort((a, b) => a - b) };
+  } catch (e) {
+    return fail(e, "저장하지 못했습니다.");
+  }
 }

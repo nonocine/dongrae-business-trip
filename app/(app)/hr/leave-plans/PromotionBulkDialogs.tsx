@@ -87,7 +87,8 @@ export function PaperBulkDialog({
   const chosen = rows.filter((r) => picked.has(r.key));
   const warnings = chosen
     .map((r) => {
-      const w = /^\d{4}-\d{2}-\d{2}$/.test(sentDate) ? outsideLegalWindow(sentDate, r.schedule, stage) : null;
+      // 행위만 확인 연도에는 법정 기간 밖 경고·사유 필수를 띄우지 않습니다.
+      const w = !board.actOnly && /^\d{4}-\d{2}-\d{2}$/.test(sentDate) ? outsideLegalWindow(sentDate, r.schedule, stage) : null;
       return w ? `${r.name}: ${w}` : null;
     })
     .filter((v): v is string => !!v);
@@ -157,6 +158,7 @@ export function PaperBulkDialog({
             />
           </label>
           <span className="text-[11px] text-ink-hint">
+            {board.actOnly ? `${board.year}년은 법정 기한 판정 생략 — 기간 경고 없음 · ` : ""}
             {stage === 1 ? `회계연도 법정 기간 ${board.year}-07-01 ~ ${board.year}-07-10` : `회계연도 2차 기한 ${board.year}-10-31`}
           </span>
         </div>

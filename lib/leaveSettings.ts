@@ -11,9 +11,12 @@ import "server-only";
 //   * leave_esign_counts_as_evidence : 'true' 일 때만 연차 사용촉진 전자서명본을 완료 근거로 인정.
 //     기본 'false' — 지금 완료 기준은 '종이 수령본 또는 ERP 문서번호'(고용노동부 근로기준정책과-3801).
 //     /hr/leave-plans '설정' 탭에서 관장(M0)만 바꿉니다.
+//   * leave_promotion_act_only_years : "2026" 처럼 쉼표로 구분한 연도 — 그 해는 연차 사용촉진을
+//     '행위만 확인'(법정 기한 판정 생략)으로 봅니다(lib/leavePromotion.judgeRow). 없으면 기존 판정.
 // =====================================================================
 
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { parseActOnlyYears } from "@/lib/leavePromotion";
 
 export type FirstYearPolicy = "payout" | "carryover";
 export const FIRST_YEAR_POLICY_KEY = "leave_first_year_policy";
@@ -37,6 +40,14 @@ export async function getFirstYearPolicy(): Promise<FirstYearPolicy> {
 export async function isPayoutStaffVisible(): Promise<boolean> {
   const v = (await readSetting(PAYOUT_STAFF_VISIBLE_KEY).catch(() => null))?.trim().toLowerCase();
   return v === "true";
+}
+
+export const ACT_ONLY_YEARS_KEY = "leave_promotion_act_only_years";
+export async function getActOnlyYears(): Promise<number[]> {
+  return parseActOnlyYears(await readSetting(ACT_ONLY_YEARS_KEY).catch(() => null));
+}
+export async function writeActOnlyYears(years: number[]): Promise<void> {
+  await writeSetting(ACT_ONLY_YEARS_KEY, parseActOnlyYears(years.join(",")).join(","));
 }
 
 export const ESIGN_EVIDENCE_KEY = "leave_esign_counts_as_evidence";

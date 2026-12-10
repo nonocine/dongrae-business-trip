@@ -46,6 +46,7 @@ export type PendingTaskKind =
   | "lectureCertificate"
   | "leavePromotionOverdue"
   | "leavePromotionSoon"
+  | "leavePromotionPlanMissing"
   | "institutionVisitCheck";
 
 export type PendingTask = {
@@ -77,6 +78,7 @@ export const PENDING_TASK_LABEL: Record<PendingTaskKind, string> = {
   lectureCertificate: "강사 강의확인증 신청 대기",
   leavePromotionOverdue: "연차 사용촉진 기한 경과",
   leavePromotionSoon: "연차 사용촉진 기한 D-3 이내",
+  leavePromotionPlanMissing: "연차 사용계획서 미제출",
   institutionVisitCheck: "기관방문 결과 확인",
 };
 
@@ -98,7 +100,8 @@ export type PendingTaskSource = {
   employmentSign: { driverId: string; name: string }[];
   salarySign: { driverId: string; name: string; year: number | null }[];
   lectureCerts: string[];
-  promo: { overdue: string[]; soon3: string[] } | null;
+  // missing — '행위만 확인' 연도의 사용계획서 미제출자(그 해는 overdue·soon3 가 비어 있음).
+  promo: { overdue: string[]; soon3: string[]; missing: string[] } | null;
   // 기관방문 — 지난 방문인데 아직 '예정'(기관명 · 방문일).
   visitChecks: string[];
 };
@@ -194,7 +197,9 @@ export async function loadPendingTaskSource(): Promise<PendingTaskSource> {
     employmentSign: empSign.map((r) => ({ driverId: s(r.driver_id), name: nm(r.driver_id) })),
     salarySign: salSign.map((r) => ({ driverId: s(r.driver_id), name: nm(r.driver_id), year: r.year ?? null })),
     lectureCerts,
-    promo: promo ? { overdue: promo.overdue.map(promoName), soon3: promo.soon3.map(promoName) } : null,
+    promo: promo
+      ? { overdue: promo.overdue.map(promoName), soon3: promo.soon3.map(promoName), missing: promo.missing.map((a) => a.name) }
+      : null,
     visitChecks: visitChecks.map((v) => `${v.name}(${v.visitDate.slice(5).replace("-", "/")})`),
   };
 }
@@ -258,6 +263,7 @@ export function tasksFromSource(p: TaskPerson, src: PendingTaskSource): PendingT
   if (src.promo && (p.isM0 || p.roles.includes("hr"))) {
     push("leavePromotionOverdue", src.promo.overdue, "/hr/leave-plans");
     push("leavePromotionSoon", src.promo.soon3, "/hr/leave-plans");
+    push("leavePromotionPlanMissing", src.promo.missing, "/hr/leave-plans");
   }
   if (p.isM0 || p.roles.includes("facility")) {
     push("institutionVisitCheck", src.visitChecks, "/hr/facility/institution-visits?tab=list&status=needs_check");

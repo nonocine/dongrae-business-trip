@@ -4,7 +4,7 @@ import { enforcePasswordChange } from "@/app/actions";
 import { getLeavePlanOverview } from "@/app/(app)/hr/leave-plans/actions";
 import LeavePlansManager from "@/app/(app)/hr/leave-plans/LeavePlansManager";
 import LeavePromotionBoard from "@/app/(app)/hr/leave-plans/LeavePromotionBoard";
-import LeavePolicySettings, { EsignEvidenceSetting } from "@/app/(app)/hr/leave-plans/LeavePolicySettings";
+import LeavePolicySettings, { ActOnlyYearsSetting, EsignEvidenceSetting } from "@/app/(app)/hr/leave-plans/LeavePolicySettings";
 import { loadPromotionBoard, resolveLeavePromotionAccess } from "@/lib/leavePromotionServer";
 import { kstTodayYmd } from "@/lib/erp/duty";
 import UrlTabs from "@/app/components/UrlTabs";
@@ -47,7 +47,7 @@ export default async function LeavePlansPage({
         </Link>
       </div>
       {/* 화면 탭(주소 ?tab=) — 설정·현황판·사용계획서가 한 화면에 쌓여 길었습니다
-          (화면 탭 정리 2단계). 현황판이 기본, 설정은 관장(M0)만. */}
+          (화면 탭 정리 2단계). 현황판이 기본, 설정은 모두 보고 관장(M0)만 변경. */}
       <UrlTabs
         ariaLabel="연차 사용촉진"
         idPrefix="leave"
@@ -73,13 +73,14 @@ export default async function LeavePlansPage({
           {
             key: "settings",
             label: "설정",
-            hidden: !access.isM0,
-            content: access.isM0 ? (
+            // 설정값은 사용촉진 담당 모두에게 보이고, 바꾸는 것은 관장(M0)만.
+            content: (
               <>
-                <LeavePolicySettings policy={board.firstYearPolicy} canEdit />
-                <EsignEvidenceSetting value={board.esignCountsAsEvidence} canEdit />
+                <ActOnlyYearsSetting years={board.actOnlyYears} canEdit={access.isM0} />
+                <LeavePolicySettings policy={board.firstYearPolicy} canEdit={access.isM0} />
+                <EsignEvidenceSetting value={board.esignCountsAsEvidence} canEdit={access.isM0} />
               </>
-            ) : null,
+            ),
           },
         ]}
       />

@@ -15,16 +15,15 @@ import { listRolesForDriver } from "@/lib/employeeRolesServer";
 import { resolvePersonnelViewer } from "@/lib/personnelAccess";
 import { annualLeaveDatesByEmployee, erpLastSyncedAt, leaveBalancesOf, resolveErpViewer, type ErpViewer } from "@/lib/erp/view";
 import { kstTodayYmd } from "@/lib/erp/duty";
-import { getEsignCountsAsEvidence, getFirstYearPolicy, type FirstYearPolicy } from "@/lib/leaveSettings";
+import { getActOnlyYears, getEsignCountsAsEvidence, getFirstYearPolicy, type FirstYearPolicy } from "@/lib/leaveSettings";
 import { getErpIdsForEmployee } from "@/lib/erp/ids";
 import {
-  REPLY_DAYS,
-  addDays,
   daysBetween,
+  judgeRow,
   noticeCompleted,
   scheduleFor,
-  stepState,
   tracksFor,
+  usedLeaveDaysSince,
   type DeliveryMethod,
   type EsignState,
   type PromotionSchedule,
@@ -100,6 +99,9 @@ export type PromotionRow = {
   planDue: string | null;
   planState: StepState | "na";
   missedDates: string[]; // 계획했는데(지난 날) ERP 연가가 없는 날
+  // '행위만 확인' 연도의 계획 대비 실제(일수) — 계획 일수·제출일 이후 ERP 연가 일수·남은 계획 일수.
+  //   used/remaining 이 null 이면 ERP 연결 없음. 완료 판정·알림에는 쓰지 않습니다.
+  planUsage: { planned: number; used: number | null; remaining: number | null } | null;
   stage2: NoticeInfo | null;
   stage2State: StepState | "na";
   forfeitDays: number | null; // 연말(사용기한) 소멸 예정 = 현재 ERP 잔여
@@ -118,6 +120,9 @@ export type PromotionBoard = {
   payoutRun: { status: string; amount: number; days: number } | null;
   // 설정 leave_esign_counts_as_evidence — 전자서명본을 완료 근거로 인정하는지(기본 false).
   esignCountsAsEvidence: boolean;
+  // 설정 leave_promotion_act_only_years — 이 연도가 '행위만 확인'(법정 기한 판정 생략)인지.
+  actOnly: boolean;
+  actOnlyYears: number[];
 };
 
 export function toNotice(r: Record<string, unknown>, esignCounts = false): NoticeInfo {
@@ -162,7 +167,7 @@ const kstDateOf = (iso: string | null) => (iso ? new Date(new Date(iso).getTime(
 
 export async function loadPromotionBoard(year: number): Promise<PromotionBoard> {
   const today = kstTodayYmd();
-  const [{ data: drivers }, { data: profs }, { data: notices }, { data: plans }, syncedLeave, syncedDuties, leaveDates, firstYearPolicy, esignCountsAsEvidence] =
+  const [{ data: drivers }, { data: profs }, { data: notices }, { data: plans }, syncedLeave, syncedDuties, leaveDates, firstYearPolicy, esignCountsAsEvidence, actOnlyYears] =
     await Promise.all([
       supabaseAdmin.from("drivers").select("id, name, rank, is_active"),
       supabaseAdmin
@@ -175,7 +180,9 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
       annualLeaveDatesByEmployee(year),
       getFirstYearPolicy(),
       getEsignCountsAsEvidence(),
+      getActOnlyYears(),
     ]);
+  const actOnly = actOnlyYears.includes(year);
   const drvMap = new Map(
     ((drivers ?? []) as { id: string; name: string; rank: string | null; is_active: boolean | null }[]).map((d) => [d.id, d])
   );
@@ -215,27 +222,35 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
       // 계획서는 연도·직원 단위(기존 표) — 첫 track 에 붙입니다.
       const plan = ti === 0 ? planBy.get(driverId) ?? null : null;
       const needed = unusedErp == null ? true : unusedErp > 0;
-      const stage1State = !needed && !s1 ? "na" : stepState({ done: !!s1?.completed, due: schedule.stage1.end, start: schedule.stage1.start, today });
-      const sentDate = kstDateOf(s1?.sentAt ?? null);
-      const planDue = sentDate ? addDays(sentDate, REPLY_DAYS) : null;
-      const planState: StepState | "na" = !needed && !plan
-        ? "na"
-        : !sentDate && !plan?.submittedAt
-          ? "waiting"
-          : stepState({ done: !!plan?.submittedAt, due: planDue, today });
+      // 수당 정산 방식 — 1년 미만 줄은 숨기지 않고 모든 단계를 '해당 없음'으로(알림 집계에서도 빠짐).
+      const payoutPolicy = track === "first_year" && firstYearPolicy === "payout";
+      const { stage1State, planState, stage2State, planDue } = judgeRow({
+        actOnly,
+        payoutPolicy,
+        needed,
+        schedule,
+        today,
+        stage1: s1 ? { completed: s1.completed, sentDate: kstDateOf(s1.sentAt) } : null,
+        stage2: s2 ? { completed: s2.completed } : null,
+        plan: plan ? { submitted: !!plan.submittedAt } : null,
+      });
       // 계획 대비 실제 — 이미 지난 계획일 중 ERP 연가가 없는 날. 연가는 현재+이전 계정 합산(대표 key).
       const personKey = getErpIdsForEmployee(p as never)[0] ?? null;
       const used = personKey ? leaveDates.get(personKey) : undefined;
       const missedDates = (plan?.entries ?? [])
         .map((e) => e.date)
         .filter((d) => d < today && !(used?.has(d) ?? false));
-      // 2차 — 계획서를 냈고 지정 통보서가 없으면 '해당 없음'(사용 시기를 직원이 정함).
-      const stage2State: StepState | "na" =
-        (!needed && !s2) || (plan?.submittedAt && !s2)
-          ? "na"
-          : stepState({ done: !!s2?.completed, due: schedule.stage2Due, start: planDue ?? schedule.stage1.end, today });
-      // 수당 정산 방식 — 1년 미만 줄은 숨기지 않고 모든 단계를 '해당 없음'으로(알림 집계에서도 빠짐).
-      const payoutPolicy = track === "first_year" && firstYearPolicy === "payout";
+      // 행위만 확인 연도 — 계획 일수 대비 제출일 이후 실제 연가 일수(현재+이전 ERP 계정 합산).
+      const planUsage =
+        actOnly && plan?.submittedAt && !payoutPolicy
+          ? (() => {
+              const planned = plan.totalDays ?? plan.entries.reduce((a, e) => a + (Number(e.days) || 0), 0);
+              if (!personKey) return { planned, used: null, remaining: null };
+              const until = today < `${year}-12-31` ? today : `${year}-12-31`;
+              const n = usedLeaveDaysSince(used, kstDateOf(plan.submittedAt) ?? `${year}-01-01`, until);
+              return { planned, used: n, remaining: Math.max(0, Math.round((planned - n) * 2) / 2) };
+            })()
+          : null;
       rows.push({
         key: `${profileId}:${track}`,
         profileId,
@@ -250,13 +265,14 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
         unusedErp,
         needed,
         stage1: s1,
-        stage1State: payoutPolicy ? "na" : stage1State,
+        stage1State,
         plan,
-        planDue: payoutPolicy ? null : planDue,
-        planState: payoutPolicy ? "na" : planState,
-        missedDates: payoutPolicy ? [] : missedDates,
+        planDue,
+        planState,
+        missedDates: payoutPolicy || actOnly ? [] : missedDates,
+        planUsage,
         stage2: s2,
-        stage2State: payoutPolicy ? "na" : stage2State,
+        stage2State,
         forfeitDays: unusedErp,
         payoutPolicy,
       });
@@ -286,26 +302,39 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
       days: ls.reduce((a, l) => a + Number(l.unused_days ?? 0), 0),
     };
   }
-  return { year, today, rows, syncedLeave, syncedDuties, firstYearPolicy, payoutRun, esignCountsAsEvidence };
+  return { year, today, rows, syncedLeave, syncedDuties, firstYearPolicy, payoutRun, esignCountsAsEvidence, actOnly, actOnlyYears };
 }
 
 // --- 관리자 대시보드 알림(D-14·D-3·경과) ---------------------------------------------
 export type PromotionAlert = { name: string; step: string; due: string; left: number };
+//   '행위만 확인' 연도는 기한 알림(soon14·soon3·overdue)이 없고, 사용계획서 미제출자만 missing 에 담습니다.
 export async function promotionAlerts(year: number): Promise<{
   soon14: PromotionAlert[];
   soon3: PromotionAlert[];
   overdue: PromotionAlert[];
+  missing: PromotionAlert[];
+  actOnly: boolean;
 }> {
   const board = await loadPromotionBoard(year);
-  const out = { soon14: [] as PromotionAlert[], soon3: [] as PromotionAlert[], overdue: [] as PromotionAlert[] };
+  const out = {
+    soon14: [] as PromotionAlert[],
+    soon3: [] as PromotionAlert[],
+    overdue: [] as PromotionAlert[],
+    missing: [] as PromotionAlert[],
+    actOnly: board.actOnly,
+  };
   for (const r of board.rows) {
+    if (board.actOnly) {
+      if (r.planState === "missing") out.missing.push({ name: r.name, step: "사용계획서 미제출", due: board.today, left: 0 });
+      continue;
+    }
     const steps: { label: string; state: StepState | "na"; due: string | null }[] = [
       { label: "1차 촉구", state: r.stage1State, due: r.schedule.stage1.end },
       { label: "사용계획 회신", state: r.planState, due: r.planDue },
       { label: "2차 지정 통보", state: r.stage2State, due: r.schedule.stage2Due },
     ];
     for (const s of steps) {
-      if (!s.due || s.state === "na" || s.state === "done" || s.state === "waiting") continue;
+      if (!s.due || s.state === "na" || s.state === "done" || s.state === "waiting" || s.state === "skipped" || s.state === "missing") continue;
       const left = daysBetween(board.today, s.due);
       const a = { name: r.name, step: s.label, due: s.due, left };
       if (left < 0) out.overdue.push(a);

@@ -36,6 +36,7 @@ import { PDFDocument, PDFRawStream } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { inflateSync } from "node:zlib";
 import { readFileSync } from "node:fs";
+import { annualSchedule, judgeRow, noticeCompleted, parseActOnlyYears, usedLeaveDaysSince } from "../lib/leavePromotion";
 
 let failures = 0;
 function expectEq(label: string, actual: unknown, expected: unknown) {
@@ -760,6 +761,67 @@ async function main() {
   const emptyBuf = await buildLeavePlanWorkbook([]);
   const emptyWb = XLSX.read(new Uint8Array(emptyBuf), { type: "array" });
   expectEq("안내 시트 1개", emptyWb.SheetNames, ["계획서"]);
+
+  console.log("\n--- 연차 사용촉진 판정: 2026(행위만 확인) / 2027(법정 기한) ---");
+  {
+    const acts = parseActOnlyYears("2026");
+    expectEq("설정 '2026' 해석", acts, [2026]);
+    expectEq("설정 공백·중복·잘못된 값", parseActOnlyYears(" 2027, 2026,2026, abc, 1999"), [2026, 2027]);
+    expectEq("설정 없음", parseActOnlyYears(null), []);
+    // 2026 — 통보서 없음, 계획서 제출, 12/10 기준(예전 판정이면 1차 +153일 경과)
+    const base26 = { payoutPolicy: false, needed: true, schedule: annualSchedule(2026), today: "2026-12-10", stage1: null, stage2: null };
+    const j26 = judgeRow({ ...base26, actOnly: acts.includes(2026), plan: { submitted: true } });
+    expectEq("2026 계획서 제출 → 1차 완료·계획 완료·2차 생략", [j26.stage1State, j26.planState, j26.stage2State], ["done", "done", "skipped"]);
+    const j26m = judgeRow({ ...base26, actOnly: true, plan: null });
+    expectEq("2026 계획서 없음 → 미제출·2차 생략", [j26m.stage1State, j26m.planState, j26m.stage2State], ["missing", "missing", "skipped"]);
+    const j26u = judgeRow({ ...base26, actOnly: true, plan: { submitted: false } });
+    expectEq("2026 계획서 발부만(미제출) → 미제출", j26u.stage1State, "missing");
+    const j26p = judgeRow({ ...base26, actOnly: true, payoutPolicy: true, plan: { submitted: true } });
+    expectEq("2026 첫해 수당 정산 줄 → 해당 없음", [j26p.stage1State, j26p.stage2State], ["na", "na"]);
+    expectEq(
+      "2026 판정은 기한 상태(overdue·soon)를 만들지 않음",
+      [j26, j26m, j26u].flatMap((j) => [j.stage1State, j.planState, j.stage2State]).some((x) => x === "overdue" || x === "soon"),
+      false
+    );
+    // 대조 — 같은 상황을 기한 판정하면(설정 연도 아님) 1차 기한 경과.
+    const j26legal = judgeRow({ ...base26, actOnly: acts.includes(2025), plan: { submitted: true } });
+    expectEq("설정 연도가 아니면 기존 판정(1차 기한 경과)", j26legal.stage1State, "overdue");
+
+    // 2027 — 설정에 없음 → 법정 기한 판정 그대로.
+    const base27 = { actOnly: acts.includes(2027), payoutPolicy: false, needed: true, schedule: annualSchedule(2027) };
+    expectEq("2027 은 행위만 확인 아님", base27.actOnly, false);
+    const before = judgeRow({ ...base27, today: "2027-06-20", stage1: null, stage2: null, plan: null });
+    expectEq("2027-06-20 1차 대기·계획 대기", [before.stage1State, before.planState], ["waiting", "waiting"]);
+    const soon = judgeRow({ ...base27, today: "2027-07-05", stage1: null, stage2: null, plan: null });
+    expectEq("2027-07-05 1차 기한 임박", soon.stage1State, "soon");
+    const over = judgeRow({ ...base27, today: "2027-07-20", stage1: null, stage2: null, plan: { submitted: true } });
+    expectEq("2027 통보서 없이 계획서만 제출 → 1차 기한 경과(행위만으로 완료 아님)", over.stage1State, "overdue");
+    const sent = judgeRow({ ...base27, today: "2027-07-15", stage1: { completed: true, sentDate: "2027-07-03" }, stage2: null, plan: { submitted: false } });
+    expectEq("2027 1차 완료(7/3) → 회신기한 7/13, 7/15 계획 기한 경과", [sent.stage1State, sent.planDue, sent.planState], ["done", "2027-07-13", "overdue"]);
+    const s2 = judgeRow({ ...base27, today: "2027-11-02", stage1: { completed: true, sentDate: "2027-07-03" }, stage2: null, plan: { submitted: false } });
+    expectEq("2027 계획서 미제출·2차 없음 → 2차 기한(10/31) 경과", s2.stage2State, "overdue");
+    const s2na = judgeRow({ ...base27, today: "2027-11-02", stage1: { completed: true, sentDate: "2027-07-03" }, stage2: null, plan: { submitted: true } });
+    expectEq("2027 계획서 제출·2차 없음 → 2차 해당 없음", s2na.stage2State, "na");
+    expectEq(
+      "2027 완료 근거는 종이·ERP(전자서명은 설정 켤 때만)",
+      [
+        noticeCompleted({ delivery_method: "paper", signed_receipt_path: "x", erp_document_id: null }),
+        noticeCompleted({ delivery_method: null, signed_receipt_path: null, erp_document_id: null, esign_signed_at: "2027-07-02" }),
+      ],
+      [true, false]
+    );
+
+    // 계획 대비 실제 — 제출일 이후 연가 일수(반차 0.5, 날짜 일치 아님).
+    const used = new Map<string, number>([
+      ["2026-07-01", 1], // 제출 전 — 제외
+      ["2026-08-03", 1],
+      ["2026-09-10", 0.5],
+      ["2026-10-02", 1], // 계획일을 옮겨 쓴 날도 사용으로
+      ["2026-12-24", 1], // 오늘 이후 — 제외
+    ]);
+    expectEq("제출일(7/15) 이후 ~ 오늘(12/10) 사용 일수", usedLeaveDaysSince(used, "2026-07-15", "2026-12-10"), 2.5);
+    expectEq("ERP 기록 없음 → 0", usedLeaveDaysSince(undefined, "2026-07-15", "2026-12-10"), 0);
+  }
 
   console.log(`\n${failures === 0 ? "✅ 전부 통과" : `❌ 실패 ${failures}건`}`);
   process.exit(failures === 0 ? 0 : 1);

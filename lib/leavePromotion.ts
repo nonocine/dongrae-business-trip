@@ -102,13 +102,16 @@ export function scheduleFor(track: PromotionTrack, year: number, joinDate: strin
 }
 
 // --- 상태 -----------------------------------------------------------------
-export type StepState = "done" | "waiting" | "progress" | "soon" | "overdue";
+// missing·skipped 는 '행위만 확인' 연도(leave_promotion_act_only_years)에서만 나옵니다.
+export type StepState = "done" | "waiting" | "progress" | "soon" | "overdue" | "missing" | "skipped";
 export const STEP_LABEL: Record<StepState, string> = {
   done: "완료",
   waiting: "대기",
   progress: "진행",
   soon: "기한 임박",
   overdue: "기한 경과",
+  missing: "미제출",
+  skipped: "올해 생략",
 };
 export const SOON_DAYS = 14;
 
@@ -216,4 +219,75 @@ export function stage2Body(p: {
     "",
     koreanYmd(p.issueDate),
   ].join("\n");
+}
+
+// --- '행위만 확인' 연도 ---------------------------------------------------------------
+//   settings.leave_promotion_act_only_years = "2026" 처럼 쉼표로 구분한 연도.
+//   제도를 처음 만드는 해 — 법정 기한은 판정하지 않고, 했는지(사용계획서 제출)만 봅니다.
+//   * 사용계획서 제출 = 절차 완료(통보서·발송·수령·전자서명 기록, 전자서명 인정 설정과 무관).
+//   * 1차 = 제출이면 '확인됨', 아니면 '미제출'. 2차 = '올해 생략'(알림 제외). 기한 임박·경과 없음.
+//   * 연차수당 산정: 법정 기한을 판정하지 않았으므로 제61조 면제(사용촉진 완료)로 보지 않습니다.
+export const ACT_ONLY_NOTE = "법정 기한 판정 생략 연도";
+export function parseActOnlyYears(v: string | null | undefined): number[] {
+  return [
+    ...new Set(
+      String(v ?? "")
+        .split(/[,\s]+/)
+        .map((x) => Number(x.trim()))
+        .filter((y) => Number.isInteger(y) && y >= 2000 && y <= 2100)
+    ),
+  ].sort((a, b) => a - b);
+}
+
+export type RowJudgeInput = {
+  actOnly: boolean;
+  payoutPolicy: boolean; // 첫해 수당 정산 방식(1년 미만 줄) — 모두 '해당 없음'
+  needed: boolean; // 미사용 연차가 있어 촉진 대상
+  schedule: PromotionSchedule;
+  today: string;
+  stage1: { completed: boolean; sentDate: string | null } | null;
+  stage2: { completed: boolean } | null;
+  plan: { submitted: boolean } | null;
+};
+export type RowJudge = {
+  stage1State: StepState | "na";
+  planState: StepState | "na";
+  stage2State: StepState | "na";
+  planDue: string | null;
+};
+
+// 직원 한 줄의 단계 판정(순수 함수) — 상태판·알림·이행 현황 보고서가 모두 이 결과를 씁니다.
+export function judgeRow(i: RowJudgeInput): RowJudge {
+  if (i.payoutPolicy) return { stage1State: "na", planState: "na", stage2State: "na", planDue: null };
+  const submitted = !!i.plan?.submitted;
+  if (i.actOnly) {
+    if (!i.needed && !i.plan && !i.stage1) return { stage1State: "na", planState: "na", stage2State: "skipped", planDue: null };
+    return {
+      stage1State: submitted ? "done" : "missing",
+      planState: submitted ? "done" : "missing",
+      stage2State: "skipped",
+      planDue: null,
+    };
+  }
+  const { schedule, today } = i;
+  const stage1State: StepState | "na" =
+    !i.needed && !i.stage1 ? "na" : stepState({ done: !!i.stage1?.completed, due: schedule.stage1.end, start: schedule.stage1.start, today });
+  const sentDate = i.stage1?.sentDate ?? null;
+  const planDue = sentDate ? addDays(sentDate, REPLY_DAYS) : null;
+  const planState: StepState | "na" =
+    !i.needed && !i.plan ? "na" : !sentDate && !submitted ? "waiting" : stepState({ done: submitted, due: planDue, today });
+  // 2차 — 계획서를 냈고 지정 통보서가 없으면 '해당 없음'(사용 시기를 직원이 정함).
+  const stage2State: StepState | "na" =
+    (!i.needed && !i.stage2) || (submitted && !i.stage2)
+      ? "na"
+      : stepState({ done: !!i.stage2?.completed, due: schedule.stage2Due, start: planDue ?? schedule.stage1.end, today });
+  return { stage1State, planState, stage2State, planDue };
+}
+
+// 계획 대비 실제(일수) — 계획서 제출일부터 until 까지 ERP 연가 일수 합(반차 0.5 포함, 날짜 일치 아님).
+export function usedLeaveDaysSince(days: Map<string, number> | undefined, since: string, until: string): number {
+  if (!days) return 0;
+  let sum = 0;
+  for (const [d, v] of days) if (d >= since && d <= until) sum += v;
+  return Math.round(sum * 2) / 2;
 }

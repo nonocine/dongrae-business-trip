@@ -54,14 +54,18 @@ const STATE_BADGE: Record<StepState | "na", string> = {
   progress: badgeNavy,
   soon: badgeWarning,
   overdue: badgeDanger,
+  missing: badgeWarning,
+  skipped: badgeNeutral,
   na: badgeNeutral,
 };
-function StateBadge({ state, due, today }: { state: StepState | "na"; due: string | null; today: string }) {
+// 기한 표시(D-n·+n일)는 법정 기한을 판정하는 상태에만 붙입니다.
+const hasDue = (s: StepState | "na") => s === "waiting" || s === "progress" || s === "soon" || s === "overdue";
+function StateBadge({ state, due, today, label }: { state: StepState | "na"; due: string | null; today: string; label?: string }) {
   const left = due ? daysBetween(today, due) : null;
   return (
-    <span className={STATE_BADGE[state]} title={due ? `기한 ${due}` : undefined}>
-      {state === "na" ? "해당 없음" : STEP_LABEL[state]}
-      {state !== "done" && state !== "na" && left != null && (left >= 0 ? ` D-${left}` : ` +${-left}일`)}
+    <span className={STATE_BADGE[state]} title={due && hasDue(state) ? `기한 ${due}` : undefined}>
+      {label ?? (state === "na" ? "해당 없음" : STEP_LABEL[state])}
+      {hasDue(state) && left != null && (left >= 0 ? ` D-${left}` : ` +${-left}일`)}
     </span>
   );
 }
@@ -129,7 +133,12 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
     const due = stage === 1 ? row.schedule.stage1.end : row.schedule.stage2Due;
     return (
       <div className="space-y-1">
-        <StateBadge state={state} due={due} today={board.today} />
+        <StateBadge
+          state={state}
+          due={due}
+          today={board.today}
+          label={board.actOnly && stage === 1 && state === "done" ? "확인됨 · 사용계획서 제출" : undefined}
+        />
         <p className="text-[10px] text-ink-hint">
           {stage === 1 ? `법정 ${md(row.schedule.stage1.start)}~${md(row.schedule.stage1.end)}` : `기한 ${md(row.schedule.stage2Due)}`}
           {stage === 1 && row.schedule.stage1Later && ` · 추가분 ${md(row.schedule.stage1Later.start)}~${md(row.schedule.stage1Later.end)}`}
@@ -144,7 +153,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
         )}
         {esignLabel(n) && <p className={`text-[10px] ${n?.needsPaper ? "font-semibold text-warning" : "text-ink-muted"}`}>{esignLabel(n)}</p>}
         {n?.memo && <p className="whitespace-pre-line text-[10px] text-ink-hint">{n.memo}</p>}
-        {state !== "na" && (
+        {state !== "na" && state !== "skipped" && (
           <div className="flex flex-wrap gap-1">
             {!n?.completed && (
               <button
@@ -193,7 +202,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
   const [openMissed, setOpenMissed] = useState<Set<string>>(new Set());
 
   const statesOf = (r: PromotionRow) => [r.stage1State, r.planState, r.stage2State];
-  const isComplete = (r: PromotionRow) => statesOf(r).every((s) => s === "done" || s === "na");
+  const isComplete = (r: PromotionRow) => statesOf(r).every((s) => s === "done" || s === "na" || s === "skipped");
   const hasOverdue = (r: PromotionRow) => !r.payoutPolicy && statesOf(r).includes("overdue");
   // 정렬 순서: 기한 경과 → 임박 → 진행 → 완료 → 첫해(수당 정산).
   const rankOf = (r: PromotionRow) =>
@@ -221,18 +230,43 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
     progress: "border-navy/30 bg-navy-soft text-navy",
     soon: "border-warning/50 bg-warning-soft text-warning",
     overdue: "border-stamp/50 bg-stamp-soft text-stamp",
+    missing: "border-warning/50 bg-warning-soft text-warning",
+    skipped: "border-line bg-surface text-ink-hint",
     na: "border-line bg-surface text-ink-hint",
   };
-  const pill = (label: string, state: StepState | "na", due: string | null, extra?: string) => {
+  const pill = (label: string, state: StepState | "na", due: string | null, extra?: string, text?: string) => {
     const left = due ? daysBetween(board.today, due) : null;
     return (
-      <span className={`flex min-w-0 flex-1 flex-col rounded-lg border px-2.5 py-1.5 ${PILL[state]}`} title={due ? `기한 ${due}` : undefined}>
+      <span
+        className={`flex min-w-0 flex-1 flex-col rounded-lg border px-2.5 py-1.5 ${PILL[state]}`}
+        title={due && hasDue(state) ? `기한 ${due}` : undefined}
+      >
         <span className="text-[11px] font-semibold">{label}</span>
         <span className="text-xs">
-          {state === "na" ? "해당 없음" : STEP_LABEL[state]}
-          {state !== "done" && state !== "na" && left != null && (left >= 0 ? ` · D-${left}` : ` · +${-left}일`)}
+          {text ?? (state === "na" ? "해당 없음" : STEP_LABEL[state])}
+          {hasDue(state) && left != null && (left >= 0 ? ` · D-${left}` : ` · +${-left}일`)}
           {extra ? ` · ${extra}` : ""}
         </span>
+      </span>
+    );
+  };
+  // 행위만 확인 연도의 '계획 대비 실제' — 빨간색 없이 중립색, 일수로만.
+  const usagePill = (r: PromotionRow) => {
+    const u = r.planUsage;
+    const text = !u
+      ? r.planState === "missing"
+        ? "계획서 미제출"
+        : "해당 없음"
+      : u.used == null
+        ? `계획 ${fmt(u.planned)}일 · ERP 연결 없음`
+        : `계획 ${fmt(u.planned)}일 · 사용 ${fmt(u.used)}일 · 남음 ${fmt(u.remaining)}일`;
+    return (
+      <span
+        className="flex min-w-0 flex-1 flex-col rounded-lg border border-line bg-surface px-2.5 py-1.5 text-ink-body"
+        title="사용계획서 제출일 이후 ERP 연가 일수(반차 0.5 포함) — 완료 판정·알림과 무관"
+      >
+        <span className="text-[11px] font-semibold">계획 대비 실제</span>
+        <span className="text-xs">{text}</span>
       </span>
     );
   };
@@ -246,7 +280,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
   const noticeButtons = (row: PromotionRow, stage: PromotionStage) => {
     const n = stage === 1 ? row.stage1 : row.stage2;
     const state = stage === 1 ? row.stage1State : row.stage2State;
-    if (state === "na") return null;
+    if (state === "na" || state === "skipped") return null;
     return (
       <span className="flex flex-wrap items-center gap-1">
         <span className="text-[10px] text-ink-hint">{stage === 1 ? "1차" : "2차"}</span>
@@ -318,7 +352,9 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           {nameBlock}
           <div className="flex flex-1 flex-col gap-1.5 sm:flex-row sm:items-stretch">
-            {pill("1차 촉구", r.stage1State, r.schedule.stage1.end, r.stage1?.sentAt ? `${md(r.stage1.sentAt.slice(0, 10))} 발송` : undefined)}
+            {board.actOnly
+              ? pill("1차 촉구", r.stage1State, null, undefined, r.stage1State === "done" ? "확인됨 · 사용계획서 제출" : undefined)
+              : pill("1차 촉구", r.stage1State, r.schedule.stage1.end, r.stage1?.sentAt ? `${md(r.stage1.sentAt.slice(0, 10))} 발송` : undefined)}
             {arrow}
             {pill(
               "사용계획",
@@ -327,7 +363,9 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
               r.plan?.submittedAt ? `${fmt(r.plan.totalDays)}일 계획` : r.plan ? "미제출" : undefined
             )}
             {arrow}
-            {plannedDays === 0 ? (
+            {board.actOnly ? (
+              usagePill(r)
+            ) : plannedDays === 0 ? (
               pill("계획 대비 실제", "na", null)
             ) : r.missedDates.length === 0 ? (
               pill("계획 대비 실제", "done", null, "계획대로")
@@ -351,10 +389,14 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
               </button>
             )}
             {arrow}
-            {pill("2차 지정", r.stage2State, r.schedule.stage2Due)}
+            {pill("2차 지정", r.stage2State, board.actOnly ? null : r.schedule.stage2Due)}
           </div>
           <div className="shrink-0 text-right lg:w-28">
-            <p className={`font-mono text-3xl font-bold leading-none ${(r.forfeitDays ?? 0) > 0 ? "text-stamp" : "text-ink-muted"}`}>
+            <p
+              className={`font-mono text-3xl font-bold leading-none ${
+                (r.forfeitDays ?? 0) > 0 ? (board.actOnly ? "text-ink" : "text-stamp") : "text-ink-muted"
+              }`}
+            >
               {fmt(r.forfeitDays)}
               <span className="ml-0.5 text-sm font-semibold">일</span>
             </p>
@@ -445,21 +487,20 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
             />
           </div>
         </div>
-        <div className={`rounded-xl border p-4 shadow-sm ${counts.overdue > 0 ? "border-stamp/50 bg-stamp-soft" : "border-success/40 bg-success-soft"}`}>
+        <div className={counts.overdue > 0 ? "rounded-xl border border-stamp/50 bg-stamp-soft p-4 shadow-sm" : cardCls}>
           <p className="text-xs text-ink-muted">기한 경과</p>
-          {counts.overdue > 0 ? (
-            <p className="mt-1 font-mono text-3xl font-bold text-stamp">
-              {counts.overdue}
-              <span className="ml-0.5 text-sm">건</span>
-            </p>
-          ) : (
-            <p className="mt-2 text-lg font-bold text-success">기한 경과 없음</p>
-          )}
-          <p className="mt-1 text-[11px] text-ink-muted">기한 임박(14일 이내) {counts.soon}건</p>
+          <p className={`mt-1 font-mono text-3xl font-bold ${counts.overdue > 0 ? "text-stamp" : "text-ink"}`}>
+            {counts.overdue}
+            <span className="ml-0.5 text-sm">건</span>
+          </p>
+          <p className="mt-1 text-[11px] text-ink-muted">
+            기한 임박(14일 이내) {counts.soon}건
+            {board.actOnly && ` · 법정 기한 판정 생략 · 계획서 미제출 ${people(active.filter((r) => r.planState === "missing"))}명`}
+          </p>
         </div>
         <div className={cardCls}>
           <p className="text-xs text-ink-muted">12/31 소멸 예정</p>
-          <p className="mt-1 font-mono text-3xl font-bold text-stamp">
+          <p className={`mt-1 font-mono text-3xl font-bold ${board.actOnly ? "text-ink" : "text-stamp"}`}>
             {fmt(forfeitSum)}
             <span className="ml-0.5 text-sm">일</span>
           </p>
@@ -479,6 +520,9 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
       </div>
 
       <YearTimeline year={year} today={board.today} />
+      {board.actOnly && (
+        <p className="-mt-2 text-xs text-ink-muted">{year}년은 행위 여부만 확인합니다(법정 기한 판정 생략).</p>
+      )}
 
       {/* 필터 칩 */}
       <div className="flex flex-wrap gap-1.5">
@@ -554,7 +598,15 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
                         </p>
                       </td>
                       <td className="px-2 py-2 text-xs">
-                        {!r.plan?.entries.length ? (
+                        {board.actOnly ? (
+                          <span className="text-ink-body">
+                            {r.planUsage
+                              ? r.planUsage.used == null
+                                ? `계획 ${fmt(r.planUsage.planned)}일 · ERP 연결 없음`
+                                : `계획 ${fmt(r.planUsage.planned)}일 · 사용 ${fmt(r.planUsage.used)}일 · 남음 ${fmt(r.planUsage.remaining)}일`
+                              : "-"}
+                          </span>
+                        ) : !r.plan?.entries.length ? (
                           <span className="text-ink-hint">-</span>
                         ) : r.missedDates.length === 0 ? (
                           <span className="text-success">계획대로 사용</span>
@@ -566,7 +618,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
                       </td>
                       <td className="px-2 py-2">{noticeCell(r, 2)}</td>
                       <td className="px-2 py-2 text-right">
-                        <span className={`font-mono ${(r.forfeitDays ?? 0) > 0 ? "text-stamp" : ""}`}>{fmt(r.forfeitDays)}</span>
+                        <span className={`font-mono ${(r.forfeitDays ?? 0) > 0 && !board.actOnly ? "text-stamp" : ""}`}>{fmt(r.forfeitDays)}</span>
                         <p className="text-[10px] text-ink-hint">{md(r.schedule.periodEnd)}까지 안 쓰면</p>
                       </td>
                     </>

@@ -4,7 +4,7 @@
 //   탭으로 옮기면서 처음부터 펼쳐 둡니다(화면 탭 정리 2단계).
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { setEsignCountsAsEvidence, setFirstYearPolicy } from "@/app/(app)/hr/leave-plans/promotionActions";
+import { setActOnlyYears, setEsignCountsAsEvidence, setFirstYearPolicy } from "@/app/(app)/hr/leave-plans/promotionActions";
 import { noticeError, noticeSuccess } from "@/lib/ui";
 
 type Policy = "payout" | "carryover";
@@ -112,6 +112,58 @@ export function EsignEvidenceSetting({ value, canEdit }: { value: boolean; canEd
           {pending ? "저장 중…" : "저장"}
         </button>
       )}
+      {msg && <p className={`mt-2 ${msg.ok ? noticeSuccess : noticeError}`}>{msg.text}</p>}
+    </details>
+  );
+}
+
+// '행위만 확인' 연도 — settings.leave_promotion_act_only_years(쉼표 구분). 그 해는 법정 기한을 판정하지 않고
+//   사용계획서 제출 여부만 봅니다. 관장(M0)만 바꿉니다.
+export function ActOnlyYearsSetting({ years, canEdit }: { years: number[]; canEdit: boolean }) {
+  const router = useRouter();
+  const current = years.join(", ");
+  const [text, setText] = useState(current);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <details open className="rounded-xl border border-line bg-card px-4 py-3">
+      <summary className="cursor-pointer text-sm font-semibold text-ink">
+        행위만 확인 연도{" "}
+        <span className="ml-1 text-xs font-normal text-ink-muted">{current || "없음(모든 연도 법정 기한 판정)"}</span>
+      </summary>
+      <p className="mt-2 text-xs text-ink-hint">
+        제도를 처음 만드는 해처럼 법정 기한을 판정하지 않을 연도입니다. 그 해는 사용계획서를 제출했으면 절차 완료로 보고, 2차 지정 통보는 생략하며, 기한
+        임박·경과 알림 대신 계획서 미제출자만 알립니다. 연차수당 산정에서는 사용촉진 면제(수당 제외)를 적용하지 않습니다.
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <input
+          value={text}
+          disabled={!canEdit}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="예: 2026"
+          aria-label="행위만 확인 연도"
+          className="w-48 rounded-md border border-line bg-card px-2 py-1 text-sm"
+        />
+        {canEdit && (
+          <button
+            type="button"
+            disabled={pending || text.trim() === current}
+            onClick={() =>
+              start(async () => {
+                setMsg(null);
+                const r = await setActOnlyYears(text);
+                if (!r.ok) return setMsg({ ok: false, text: r.message });
+                setMsg({ ok: true, text: `저장했습니다(${r.years.join(", ") || "없음"}).` });
+                router.refresh();
+              })
+            }
+            className="rounded-md bg-navy px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {pending ? "저장 중…" : "저장"}
+          </button>
+        )}
+      </div>
+      {!canEdit && <p className="mt-2 text-[11px] text-ink-hint">관장·부장만 바꿀 수 있습니다.</p>}
       {msg && <p className={`mt-2 ${msg.ok ? noticeSuccess : noticeError}`}>{msg.text}</p>}
     </details>
   );

@@ -1,6 +1,6 @@
 import ExcelJS from "exceljs";
 import { loadPromotionBoard, resolveLeavePromotionAccess, type NoticeInfo, type PromotionRow } from "@/lib/leavePromotionServer";
-import { DELIVERY_LABEL, STEP_LABEL, TRACK_LABEL, type StepState } from "@/lib/leavePromotion";
+import { ACT_ONLY_NOTE, DELIVERY_LABEL, STEP_LABEL, TRACK_LABEL, type StepState } from "@/lib/leavePromotion";
 import { buildPromotionReportPdf } from "@/lib/leavePromotionPdf";
 
 // 연차 사용촉진 연도별 이행 현황 보고서 — 직원별 단계·날짜·방식·미사용·소멸.
@@ -39,18 +39,23 @@ const method = (x: NoticeInfo | null) =>
     .filter(Boolean)
     .join(" · ");
 
-function cells(r: PromotionRow): string[] {
+function cells(r: PromotionRow, actOnly: boolean): string[] {
+  const usage = r.planUsage
+    ? r.planUsage.used == null
+      ? `계획 ${n(r.planUsage.planned)}일 · ERP 연결 없음`
+      : `계획 ${n(r.planUsage.planned)}일 · 사용 ${n(r.planUsage.used)}일 · 남음 ${n(r.planUsage.remaining)}일`
+    : "";
   return [
     r.name,
     r.department ?? "",
     TRACK_LABEL[r.track],
     n(r.unusedErp),
-    st(r.stage1State),
+    actOnly && r.stage1State === "done" ? "확인됨(사용계획서 제출)" : st(r.stage1State),
     sent(r.stage1),
     method(r.stage1),
     n(r.stage1?.unusedDays),
     r.plan?.submittedAt ? r.plan.submittedAt.slice(0, 10) : "",
-    r.missedDates.join(", "),
+    actOnly ? usage : r.missedDates.join(", "),
     st(r.stage2State),
     sent(r.stage2),
     method(r.stage2),
@@ -66,17 +71,18 @@ export async function GET(req: Request) {
   if (!Number.isFinite(year) || year < 2000) return new Response("연도가 올바르지 않습니다.", { status: 400 });
   const format = url.searchParams.get("format") === "pdf" ? "pdf" : "xlsx";
   const board = await loadPromotionBoard(year);
-  const rows = board.rows.map(cells);
+  const rows = board.rows.map((r) => cells(r, board.actOnly));
+  const headers = board.actOnly ? HEADERS.map((h) => (h === "계획 미이행 일" ? "계획 대비 실제(일수)" : h)) : HEADERS;
   const stamp = new Date().toLocaleString("ko-KR", { timeZone: "Asia/Seoul" });
-  const subtitle = `근로기준법 제61조 · 취업규칙 제28조⑤·제29조 · 미사용/소멸 예정은 ERP 연차 잔여 기준 · 출력 ${stamp}`;
+  const subtitle = `${board.actOnly ? `[${ACT_ONLY_NOTE}] 사용계획서 제출 여부만 확인 · ` : ""}근로기준법 제61조 · 취업규칙 제28조⑤·제29조 · 미사용/소멸 예정은 ERP 연차 잔여 기준 · 출력 ${stamp}`;
   const filename = `연차사용촉진_이행현황_${year}.${format}`;
   const disp = `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`;
 
   if (format === "pdf") {
     const bytes = await buildPromotionReportPdf({
-      title: `${year}년 연차 사용촉진 이행 현황`,
+      title: `${year}년 연차 사용촉진 이행 현황${board.actOnly ? ` (${ACT_ONLY_NOTE})` : ""}`,
       subtitle,
-      headers: HEADERS,
+      headers,
       widths: WIDTHS,
       rows,
     });
@@ -87,10 +93,10 @@ export async function GET(req: Request) {
 
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(`${year} 이행 현황`);
-  ws.addRow([`${year}년 연차 사용촉진 이행 현황`]).font = { bold: true, size: 14 };
+  ws.addRow([`${year}년 연차 사용촉진 이행 현황${board.actOnly ? ` (${ACT_ONLY_NOTE})` : ""}`]).font = { bold: true, size: 14 };
   ws.addRow([subtitle]).font = { size: 9, color: { argb: "FF666666" } };
   ws.addRow([]);
-  const head = ws.addRow(HEADERS);
+  const head = ws.addRow(headers);
   head.font = { bold: true };
   head.eachCell((c) => {
     c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEEEEE" } };
