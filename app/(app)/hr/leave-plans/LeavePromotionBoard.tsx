@@ -27,6 +27,7 @@ import {
   type StepState,
 } from "@/lib/leavePromotion";
 import { ERP_NOTE } from "@/lib/erp/duty";
+import { EsignSendDialog, PaperBulkDialog, esignLabel } from "@/app/(app)/hr/leave-plans/PromotionBulkDialogs";
 import {
   badgeDanger,
   badgeNavy,
@@ -71,6 +72,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
   const [pending, start] = useTransition();
   const [designating, setDesignating] = useState<PromotionRow | null>(null);
   const [completing, setCompleting] = useState<{ row: PromotionRow; notice: NoticeInfo } | null>(null);
+  const [bulk, setBulk] = useState<"paper" | "esign" | null>(null);
   const year = board.year;
   const thisYear = Number(board.today.slice(0, 4));
 
@@ -83,7 +85,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
       router.refresh();
     });
   }
-  function open(id: string, kind: "pdf" | "receipt") {
+  function open(id: string, kind: "pdf" | "receipt" | "esign") {
     start(async () => {
       const r = await openPromotionFile(id, kind);
       if (!r.ok) return setMsg({ ok: false, text: r.message });
@@ -140,6 +142,7 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
             {stage === 2 && n.designatedDates.length > 0 && ` · 지정 ${n.designatedDates.map(md).join(",")}`}
           </p>
         )}
+        {esignLabel(n) && <p className={`text-[10px] ${n?.needsPaper ? "font-semibold text-warning" : "text-ink-muted"}`}>{esignLabel(n)}</p>}
         {n?.memo && <p className="whitespace-pre-line text-[10px] text-ink-hint">{n.memo}</p>}
         {state !== "na" && (
           <div className="flex flex-wrap gap-1">
@@ -171,6 +174,11 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
             {n?.hasReceipt && (
               <button type="button" className={smBtn} disabled={pending} onClick={() => open(n.id, "receipt")}>
                 수령본
+              </button>
+            )}
+            {n?.hasEsignPdf && (
+              <button type="button" className={smBtn} disabled={pending} onClick={() => open(n.id, "esign")}>
+                서명본
               </button>
             )}
           </div>
@@ -266,6 +274,14 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
           <button type="button" className={smBtn} disabled={pending} onClick={() => open(n.id, "receipt")}>
             수령본
           </button>
+        )}
+        {n?.hasEsignPdf && (
+          <button type="button" className={smBtn} disabled={pending} onClick={() => open(n.id, "esign")}>
+            서명본
+          </button>
+        )}
+        {esignLabel(n) && (
+          <span className={`text-[10px] ${n?.needsPaper ? "font-semibold text-warning" : "text-ink-hint"}`}>{esignLabel(n)}</span>
         )}
       </span>
     );
@@ -378,6 +394,12 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
           기한 임박 <b className="text-warning">{counts.soon}</b> · 기한 경과 <b className="text-stamp">{counts.overdue}</b>
         </span>
         <span className="ml-auto flex flex-wrap gap-1">
+          <button type="button" className={btnPrimary} onClick={() => setBulk("esign")}>
+            촉구서 보내기
+          </button>
+          <button type="button" className={btnSecondary} onClick={() => setBulk("paper")}>
+            종이 수령본 일괄 등록
+          </button>
           <button type="button" className={btnSecondary} onClick={() => setView(view === "cards" ? "table" : "cards")}>
             {view === "cards" ? "표로 보기" : "카드로 보기"}
           </button>
@@ -569,6 +591,28 @@ export default function LeavePromotionBoard({ board }: { board: PromotionBoard }
             const row = designating;
             setDesignating(null);
             create(row, 2, dates);
+          }}
+        />
+      )}
+      {bulk === "paper" && (
+        <PaperBulkDialog
+          board={board}
+          onClose={() => setBulk(null)}
+          onDone={(text) => {
+            setBulk(null);
+            setMsg({ ok: true, text });
+            router.refresh();
+          }}
+        />
+      )}
+      {bulk === "esign" && (
+        <EsignSendDialog
+          board={board}
+          onClose={() => setBulk(null)}
+          onDone={(text) => {
+            setBulk(null);
+            setMsg({ ok: true, text });
+            router.refresh();
           }}
         />
       )}

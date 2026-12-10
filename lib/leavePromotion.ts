@@ -124,14 +124,40 @@ export function stepState(opts: { done: boolean; due: string | null; start?: str
 }
 
 // 완료 = 종이 서명 수령본 또는 ERP 전자결재 문서 연결. 앱·이메일은 완료가 아님.
-export function noticeCompleted(n: {
-  delivery_method: string | null;
-  signed_receipt_path: string | null;
-  erp_document_id: number | string | null;
-}): boolean {
-  if (n.delivery_method === "paper") return !!n.signed_receipt_path;
-  if (n.delivery_method === "erp") return n.erp_document_id != null && String(n.erp_document_id) !== "";
+//   전자서명본(esign_signed_at)은 설정 leave_esign_counts_as_evidence 가 켜졌을 때만(opts.esignCounts) 완료로 셉니다.
+export function noticeCompleted(
+  n: {
+    delivery_method: string | null;
+    signed_receipt_path: string | null;
+    erp_document_id: number | string | null;
+    esign_signed_at?: string | null;
+  },
+  opts?: { esignCounts?: boolean }
+): boolean {
+  if (n.delivery_method === "paper" && !!n.signed_receipt_path) return true;
+  if (n.delivery_method === "erp" && n.erp_document_id != null && String(n.erp_document_id) !== "") return true;
+  if (opts?.esignCounts && !!n.esign_signed_at) return true;
   return false;
+}
+
+// 전자 촉구·서명 상태(화면 표시용).
+export type EsignState = "none" | "sent" | "signed";
+export const ESIGN_REMIND_DAYS = [3, 7] as const;
+export const ESIGN_PAPER_NEEDED = "종이 수령본 필요";
+
+// 종이 수령본 일괄 등록 — 촉구일이 법정 기간 밖인지(경고만, 등록은 허용).
+export function outsideLegalWindow(
+  sentDate: string,
+  schedule: PromotionSchedule,
+  stage: PromotionStage
+): string | null {
+  if (stage === 1) {
+    const windows = [schedule.stage1, ...(schedule.stage1Later ? [schedule.stage1Later] : [])];
+    if (windows.some((w) => sentDate >= w.start && sentDate <= w.end)) return null;
+    return `법정 기간(${windows.map((w) => `${w.start}~${w.end}`).join(", ")}) 밖입니다.`;
+  }
+  const due = schedule.stage2LaterDue && schedule.stage2LaterDue > schedule.stage2Due ? schedule.stage2LaterDue : schedule.stage2Due;
+  return sentDate <= due ? null : `2차 지정 통보 기한(${due})이 지났습니다.`;
 }
 
 // --- 본문(촉구서·지정 통보서) ---------------------------------------------------

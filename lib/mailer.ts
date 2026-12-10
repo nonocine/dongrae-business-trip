@@ -28,17 +28,22 @@ function transport() {
 
 // 첨부 없는 본문 메일 — 채용 접수완료 안내 등.
 //   * 실패 시 throw. 부가기능에서 쓸 때는 호출처에서 try/catch 로 격리하세요.
+//   * from: 발신 주소를 바꿀 때(예: mail@onnainna.kr). Gmail SMTP 는 인증 계정(GMAIL_SENDER)의
+//     '다른 주소에서 메일 보내기(send-as)'에 등록된 주소만 그대로 쓰고, 아니면 인증 계정으로 바꿉니다.
 export async function sendPlainMail(input: {
   to: string;
   subject: string;
   text: string;
+  from?: string;
 }): Promise<void> {
   if (!isMailerConfigured()) {
     throw new Error("발송 설정이 필요합니다. (GMAIL_SENDER / GMAIL_APP_PASSWORD)");
   }
   const tp = transport();
+  const from = (input.from ?? "").trim() || SENDER();
   await tp.sendMail({
-    from: `동래구청소년센터 <${SENDER()}>`,
+    from: `동래구청소년센터 <${from}>`,
+    replyTo: from,
     to: input.to,
     subject: input.subject,
     text: input.text,

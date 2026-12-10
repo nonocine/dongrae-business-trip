@@ -4,7 +4,7 @@ import { enforcePasswordChange } from "@/app/actions";
 import { getLeavePlanOverview } from "@/app/(app)/hr/leave-plans/actions";
 import LeavePlansManager from "@/app/(app)/hr/leave-plans/LeavePlansManager";
 import LeavePromotionBoard from "@/app/(app)/hr/leave-plans/LeavePromotionBoard";
-import LeavePolicySettings from "@/app/(app)/hr/leave-plans/LeavePolicySettings";
+import LeavePolicySettings, { EsignEvidenceSetting } from "@/app/(app)/hr/leave-plans/LeavePolicySettings";
 import { loadPromotionBoard, resolveLeavePromotionAccess } from "@/lib/leavePromotionServer";
 import { kstTodayYmd } from "@/lib/erp/duty";
 import UrlTabs from "@/app/components/UrlTabs";
@@ -75,7 +75,10 @@ export default async function LeavePlansPage({
             label: "설정",
             hidden: !access.isM0,
             content: access.isM0 ? (
-              <LeavePolicySettings policy={board.firstYearPolicy} canEdit />
+              <>
+                <LeavePolicySettings policy={board.firstYearPolicy} canEdit />
+                <EsignEvidenceSetting value={board.esignCountsAsEvidence} canEdit />
+              </>
             ) : null,
           },
         ]}

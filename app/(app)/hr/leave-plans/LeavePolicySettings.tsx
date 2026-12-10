@@ -4,7 +4,7 @@
 //   탭으로 옮기면서 처음부터 펼쳐 둡니다(화면 탭 정리 2단계).
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
-import { setFirstYearPolicy } from "@/app/(app)/hr/leave-plans/promotionActions";
+import { setEsignCountsAsEvidence, setFirstYearPolicy } from "@/app/(app)/hr/leave-plans/promotionActions";
 import { noticeError, noticeSuccess } from "@/lib/ui";
 
 type Policy = "payout" | "carryover";
@@ -65,6 +65,52 @@ export default function LeavePolicySettings({ policy, canEdit }: { policy: Polic
         </button>
       ) : (
         <p className="mt-2 text-[11px] text-ink-hint">관장·부장만 바꿀 수 있습니다.</p>
+      )}
+      {msg && <p className={`mt-2 ${msg.ok ? noticeSuccess : noticeError}`}>{msg.text}</p>}
+    </details>
+  );
+}
+
+// 완료 인정 기준 — 전자서명본을 완료 근거로 인정할지(settings.leave_esign_counts_as_evidence, 기본 끔).
+//   끄면(기본) 완료 = 종이 수령본 또는 ERP 문서번호. 전자서명이 끝나도 "종이 수령본 필요"로 표시됩니다.
+export function EsignEvidenceSetting({ value, canEdit }: { value: boolean; canEdit: boolean }) {
+  const router = useRouter();
+  const [pick, setPick] = useState(value);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pending, start] = useTransition();
+  return (
+    <details open className="rounded-xl border border-line bg-card px-4 py-3">
+      <summary className="cursor-pointer text-sm font-semibold text-ink">
+        완료 인정 기준{" "}
+        <span className="ml-1 text-xs font-normal text-ink-muted">
+          {value ? "종이 수령본 · ERP 문서번호 · 전자서명본" : "종이 수령본 또는 ERP 문서번호"}
+        </span>
+      </summary>
+      <p className="mt-2 text-xs text-ink-hint">
+        서면 통보는 종이가 원칙이고, 전자문서는 전자결재체계가 갖춰지고 도달이 확인될 때만 인정됩니다(고용노동부 근로기준정책과-3801). 전자서명본을 완료로
+        인정하려면 노무 검토 후 켜세요. 꺼져 있으면 전자서명을 마쳐도 &quot;종이 수령본 필요&quot;로 표시되고 기한 알림에 남습니다.
+      </p>
+      <label className="mt-2 flex items-center gap-2 text-sm">
+        <input type="checkbox" disabled={!canEdit} checked={pick} onChange={(e) => setPick(e.target.checked)} />
+        전자서명본(본인 로그인 + 손서명 + 서명 시각·IP·기기 기록)도 완료 근거로 인정
+      </label>
+      {canEdit && (
+        <button
+          type="button"
+          disabled={pending || pick === value}
+          onClick={() =>
+            start(async () => {
+              setMsg(null);
+              const r = await setEsignCountsAsEvidence(pick);
+              if (!r.ok) return setMsg({ ok: false, text: r.message });
+              setMsg({ ok: true, text: "저장했습니다." });
+              router.refresh();
+            })
+          }
+          className="mt-2 rounded-md bg-navy px-3 py-1.5 text-sm font-semibold text-white disabled:opacity-50"
+        >
+          {pending ? "저장 중…" : "저장"}
+        </button>
       )}
       {msg && <p className={`mt-2 ${msg.ok ? noticeSuccess : noticeError}`}>{msg.text}</p>}
     </details>

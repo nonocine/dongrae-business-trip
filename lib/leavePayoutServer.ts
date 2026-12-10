@@ -21,7 +21,7 @@ import { listRolesForDriver } from "@/lib/employeeRolesServer";
 import { erpLastSyncedAt, leaveBalancesOf, loadDutiesOverlapping, resolveErpViewer, type ErpViewer } from "@/lib/erp/view";
 import { kstTodayYmd, kstYmdOf } from "@/lib/erp/duty";
 import { isFirstYear, noticeCompleted } from "@/lib/leavePromotion";
-import { isPayoutStaffVisible } from "@/lib/leaveSettings";
+import { getEsignCountsAsEvidence, isPayoutStaffVisible } from "@/lib/leaveSettings";
 import { getErpIdsForEmployee, priorErpIds } from "@/lib/erp/ids";
 import {
   PROMOTED_EXCLUDE_REASON,
@@ -122,14 +122,14 @@ export function snapshotCalc(snap: CalcSnapshot, basis: WageBasis, days: number)
 export async function planPayoutLines(year: number, basisIn?: unknown): Promise<PlannedLine[]> {
   const basis = normalizeWageBasis(basisIn);
   const today = kstTodayYmd();
-  const [{ data: drivers }, { data: profs }, { data: notices }, { data: contracts }, synced] = await Promise.all([
+  const [{ data: drivers }, { data: profs }, { data: notices }, { data: contracts }, synced, esignCounts] = await Promise.all([
     supabaseAdmin.from("drivers").select("id, name, is_active"),
     supabaseAdmin
       .from("employee_profiles")
       .select("id, driver_id, employment_status, join_date, appointments, erp_employee_id, erp_prior_employee_ids"),
     supabaseAdmin
       .from("leave_promotion_notices")
-      .select("employee_id, stage, delivery_method, signed_receipt_path, erp_document_id")
+      .select("employee_id, stage, delivery_method, signed_receipt_path, erp_document_id, esign_signed_at")
       .eq("year", year)
       .eq("track", "annual"),
     supabaseAdmin
@@ -137,6 +137,7 @@ export async function planPayoutLines(year: number, basisIn?: unknown): Promise<
       .select("id, driver_id, status, employer_signed_at, contract_pdf_url, contract_date, created_at, segments")
       .eq("year", year),
     erpLastSyncedAt("leaveBalances"),
+    getEsignCountsAsEvidence(),
   ]);
   const drv = new Map(((drivers ?? []) as { id: string; name: string; is_active: boolean | null }[]).map((d) => [d.id, d]));
   const people = ((profs ?? []) as Record<string, unknown>[]).filter((p) => {
@@ -168,7 +169,7 @@ export async function planPayoutLines(year: number, basisIn?: unknown): Promise<
   // 사용촉진 완료 — track=annual 1·2차 모두 완료 근거.
   const done = new Map<string, Set<number>>();
   for (const n of (notices ?? []) as Record<string, unknown>[]) {
-    if (!noticeCompleted(n as never)) continue;
+    if (!noticeCompleted(n as never, { esignCounts })) continue;
     const s = done.get(String(n.employee_id)) ?? new Set<number>();
     s.add(Number(n.stage));
     done.set(String(n.employee_id), s);

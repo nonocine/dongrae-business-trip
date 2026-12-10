@@ -32,7 +32,12 @@ const n = (v: number | null | undefined) => (v == null ? "" : Number.isInteger(v
 const st = (s: StepState | "na") => (s === "na" ? "해당 없음" : STEP_LABEL[s]);
 const sent = (x: NoticeInfo | null) => (x?.sentAt ? new Date(new Date(x.sentAt).getTime() + 9 * 3600000).toISOString().slice(0, 10) : "");
 const method = (x: NoticeInfo | null) =>
-  x?.method ? `${DELIVERY_LABEL[x.method]}${x.erpDocumentNumber != null ? ` (${x.erpDocumentNumber}호)` : ""}` : "";
+  [
+    x?.method ? `${DELIVERY_LABEL[x.method]}${x.erpDocumentNumber != null ? ` (${x.erpDocumentNumber}호)` : ""}` : "",
+    x?.esign === "signed" ? `전자서명${x.needsPaper ? "(종이 수령본 필요)" : ""}` : x?.esign === "sent" ? "전자서명 대기" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 function cells(r: PromotionRow): string[] {
   return [

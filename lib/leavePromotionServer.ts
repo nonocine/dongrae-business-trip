@@ -15,7 +15,7 @@ import { listRolesForDriver } from "@/lib/employeeRolesServer";
 import { resolvePersonnelViewer } from "@/lib/personnelAccess";
 import { annualLeaveDatesByEmployee, erpLastSyncedAt, leaveBalancesOf, resolveErpViewer, type ErpViewer } from "@/lib/erp/view";
 import { kstTodayYmd } from "@/lib/erp/duty";
-import { getFirstYearPolicy, type FirstYearPolicy } from "@/lib/leaveSettings";
+import { getEsignCountsAsEvidence, getFirstYearPolicy, type FirstYearPolicy } from "@/lib/leaveSettings";
 import { getErpIdsForEmployee } from "@/lib/erp/ids";
 import {
   REPLY_DAYS,
@@ -26,6 +26,7 @@ import {
   stepState,
   tracksFor,
   type DeliveryMethod,
+  type EsignState,
   type PromotionSchedule,
   type PromotionStage,
   type PromotionTrack,
@@ -70,6 +71,14 @@ export type NoticeInfo = {
   erpDocumentNumber: number | null;
   acknowledgedAt: string | null;
   memo: string | null;
+  // 전자 촉구·서명
+  esign: EsignState;
+  esignSentAt: string | null;
+  esignSignedAt: string | null;
+  hasEsignPdf: boolean;
+  esignReminders: string[];
+  // 전자서명은 끝났지만 설정상 완료 근거가 아니라 종이 수령본이 더 필요한 상태.
+  needsPaper: boolean;
 };
 
 export type PromotionRow = {
@@ -107,10 +116,23 @@ export type PromotionBoard = {
   firstYearPolicy: FirstYearPolicy;
   // 그해 연차수당 산정표(무효 제외 최신) — 요약 카드의 예상 금액. 없으면 null.
   payoutRun: { status: string; amount: number; days: number } | null;
+  // 설정 leave_esign_counts_as_evidence — 전자서명본을 완료 근거로 인정하는지(기본 false).
+  esignCountsAsEvidence: boolean;
 };
 
-function toNotice(r: Record<string, unknown>): NoticeInfo {
+export function toNotice(r: Record<string, unknown>, esignCounts = false): NoticeInfo {
   const dates = Array.isArray(r.designated_dates) ? (r.designated_dates as unknown[]).map(String) : [];
+  const esignSentAt = (r.esign_sent_at as string | null) ?? null;
+  const esignSignedAt = (r.esign_signed_at as string | null) ?? null;
+  const completed = noticeCompleted(
+    {
+      delivery_method: (r.delivery_method as string | null) ?? null,
+      signed_receipt_path: (r.signed_receipt_path as string | null) ?? null,
+      erp_document_id: (r.erp_document_id as number | null) ?? null,
+      esign_signed_at: esignSignedAt,
+    },
+    { esignCounts }
+  );
   return {
     id: String(r.id),
     stage: Number(r.stage) === 2 ? 2 : 1,
@@ -118,11 +140,7 @@ function toNotice(r: Record<string, unknown>): NoticeInfo {
     sentAt: (r.sent_at as string | null) ?? null,
     sentBy: (r.sent_by as string | null) ?? null,
     method: (["paper", "erp", "app", "email"].includes(String(r.delivery_method)) ? r.delivery_method : null) as DeliveryMethod | null,
-    completed: noticeCompleted({
-      delivery_method: (r.delivery_method as string | null) ?? null,
-      signed_receipt_path: (r.signed_receipt_path as string | null) ?? null,
-      erp_document_id: (r.erp_document_id as number | null) ?? null,
-    }),
+    completed,
     unusedDays: Number(r.unused_days ?? 0),
     unusedSource: String(r.unused_source ?? "erp"),
     designatedDates: dates,
@@ -131,6 +149,12 @@ function toNotice(r: Record<string, unknown>): NoticeInfo {
     erpDocumentNumber: r.erp_document_number == null ? null : Number(r.erp_document_number),
     acknowledgedAt: (r.acknowledged_at as string | null) ?? null,
     memo: (r.memo as string | null) ?? null,
+    esign: esignSignedAt ? "signed" : esignSentAt ? "sent" : "none",
+    esignSentAt,
+    esignSignedAt,
+    hasEsignPdf: !!r.esign_pdf_path,
+    esignReminders: Array.isArray(r.esign_reminders) ? (r.esign_reminders as unknown[]).map(String) : [],
+    needsPaper: !!esignSignedAt && !completed,
   };
 }
 
@@ -138,7 +162,7 @@ const kstDateOf = (iso: string | null) => (iso ? new Date(new Date(iso).getTime(
 
 export async function loadPromotionBoard(year: number): Promise<PromotionBoard> {
   const today = kstTodayYmd();
-  const [{ data: drivers }, { data: profs }, { data: notices }, { data: plans }, syncedLeave, syncedDuties, leaveDates, firstYearPolicy] =
+  const [{ data: drivers }, { data: profs }, { data: notices }, { data: plans }, syncedLeave, syncedDuties, leaveDates, firstYearPolicy, esignCountsAsEvidence] =
     await Promise.all([
       supabaseAdmin.from("drivers").select("id, name, rank, is_active"),
       supabaseAdmin
@@ -150,6 +174,7 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
       erpLastSyncedAt("duties"),
       annualLeaveDatesByEmployee(year),
       getFirstYearPolicy(),
+      getEsignCountsAsEvidence(),
     ]);
   const drvMap = new Map(
     ((drivers ?? []) as { id: string; name: string; rank: string | null; is_active: boolean | null }[]).map((d) => [d.id, d])
@@ -162,7 +187,7 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
   const bal = await leaveBalancesOf(erpIds);
   const noticeBy = new Map<string, NoticeInfo>();
   for (const n of (notices ?? []) as Record<string, unknown>[])
-    noticeBy.set(`${n.employee_id}:${n.track}:${n.stage}`, toNotice(n));
+    noticeBy.set(`${n.employee_id}:${n.track}:${n.stage}`, toNotice(n, esignCountsAsEvidence));
   const planBy = new Map(
     ((plans ?? []) as Record<string, unknown>[]).map((p) => [
       String(p.employee_id),
@@ -261,7 +286,7 @@ export async function loadPromotionBoard(year: number): Promise<PromotionBoard> 
       days: ls.reduce((a, l) => a + Number(l.unused_days ?? 0), 0),
     };
   }
-  return { year, today, rows, syncedLeave, syncedDuties, firstYearPolicy, payoutRun };
+  return { year, today, rows, syncedLeave, syncedDuties, firstYearPolicy, payoutRun, esignCountsAsEvidence };
 }
 
 // --- 관리자 대시보드 알림(D-14·D-3·경과) ---------------------------------------------
