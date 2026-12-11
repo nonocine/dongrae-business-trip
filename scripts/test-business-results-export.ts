@@ -2,7 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
-import { buildBusinessReportDocx, buildBusinessReportWorkbook, calculateBusinessReportTotals, type BusinessReportInput } from "../lib/businessResultsExport";
+import { buildBusinessReportWorkbook, calculateBusinessReportTotals, type BusinessReportInput } from "../lib/businessResultsExport";
+import { buildBusinessReportDocx, groupPromotions, programFigures, reportSummaryTotals } from "../lib/businessReportDocx";
 
 const input: BusinessReportInput = {
   // 완전한 합성 데이터. 운영 기관명·직원명·실적은 테스트 파일에 넣지 않는다.
@@ -80,18 +81,43 @@ async function main() {
   // 횟수 합계는 종전대로 D열이어야 한다(열이 바뀌어도 수식이 따라오면 안 된다).
   if (!String(promoSheet?.getCell("D7").formula ?? "").startsWith("SUM(D5:D")) throw new Error("홍보 횟수 합계 수식 검증 실패");
 
-  // Word — 주요 내용은 사라지고, 운영내용의 줄바꿈은 <w:br/> 로 보존되어야 한다.
+  // Word — 센터 양식(#08). 주요 내용은 없고, 운영내용·홍보내용은 줄마다 문단(내어쓰기)으로 나뉜다.
   const zip = await JSZip.loadAsync(Buffer.from(docx));
   const documentXml = (await zip.file("word/document.xml")?.async("string")) ?? "";
   if (documentXml.includes("주요 운영내용") || documentXml.includes("합성 요약")) throw new Error("Word 주요 내용 삭제 검증 실패");
-  const first = documentXml.indexOf("합성 세부 A1 첫째 줄");
-  const second = documentXml.indexOf("합성 세부 A1 둘째 줄");
-  if (first < 0 || second < first || !documentXml.slice(first, second).includes("<w:br")) throw new Error("Word 운영내용 줄바꿈 검증 실패");
-  // Word 홍보 표 — 제목·설명 → '홍보내용' 한 열 + '결과물' 열, 줄바꿈은 <w:br/>.
+  const lineSplit = (a: string, b: string) => {
+    const first = documentXml.indexOf(a);
+    const second = documentXml.indexOf(b);
+    return first >= 0 && second > first && documentXml.slice(first, second).includes("</w:p>");
+  };
+  if (!lineSplit("합성 세부 A1 첫째 줄", "합성 세부 A1 둘째 줄")) throw new Error("Word 운영내용 줄 나눔 검증 실패");
   if (!documentXml.includes("홍보내용") || !documentXml.includes("결과물") || documentXml.includes("합성 설명")) throw new Error("Word 홍보 열 검증 실패");
-  const promoFirst = documentXml.indexOf("가상 홍보 A 첫째 줄");
-  const promoSecond = documentXml.indexOf("가상 홍보 A 둘째 줄");
-  if (promoFirst < 0 || promoSecond < promoFirst || !documentXml.slice(promoFirst, promoSecond).includes("<w:br")) throw new Error("Word 홍보내용 줄바꿈 검증 실패");
+  if (!lineSplit("가상 홍보 A 첫째 줄", "가상 홍보 A 둘째 줄")) throw new Error("Word 홍보내용 줄 나눔 검증 실패");
+  // 용지·여백·글꼴·구획 그림 4개·머리행 반복
+  if (!documentXml.includes('w:w="11906"') || !documentXml.includes('w:h="16838"') || !documentXml.includes('w:top="1701"') || !documentXml.includes('w:left="567"')) throw new Error("Word 용지·여백 검증 실패");
+  if (!documentXml.includes("KoPubWorld바탕체 Light") || !documentXml.includes("HY견고딕")) throw new Error("Word 글꼴 검증 실패");
+  const media = Object.keys(zip.files).filter((n) => n.startsWith("word/media/") && n.endsWith(".png"));
+  if (media.length !== 4) throw new Error(`Word 구획 그림 검증 실패: ${media.length}`);
+  if (!documentXml.includes("<w:tblHeader/>") || !documentXml.includes('w:fill="DFE6F7"')) throw new Error("Word 머리행 검증 실패");
+  if ((documentXml.match(/<w:pageBreakBefore\/>/g) ?? []).length !== 3) throw new Error("Word Ⅱ·Ⅲ·Ⅳ 새 쪽 검증 실패");
+
+  // 사양서 8번 — 같은 숫자는 한 계산에서. 개요 총 이용인원 = 요약표 합계행 실별,
+  //   Ⅲ-5 집계 = 매체별 목록 '계'. 요약표 사업 행 = Ⅱ 합계행은 둘 다 programFigures.
+  const summary = reportSummaryTotals(input.results);
+  if (summary.uses.total !== 271 || summary.uses.youth !== 251) throw new Error(`요약 합계 검산 실패: ${JSON.stringify(summary.uses)}`);
+  if (!documentXml.includes(`총 이용인원 : ${summary.uses.total}명 (청소년 : ${summary.uses.youth}명`)) throw new Error("개요 총 이용인원 검증 실패");
+  const figuresB = programFigures(input.results[1]);
+  if (figuresB.participants.youth !== null || figuresB.participants.total !== 78) throw new Error("청/기 없는 과거 행 표기 검증 실패");
+  const groups = groupPromotions(input.promotions);
+  if (groups.mediaTotal !== 6 || groups.media.get("기타")?.length !== 2) throw new Error("홍보 매체 묶음 검증 실패");
+  // 동전 Pay·회원가입·홍보활동은 요약표 합계 인원에서 빠지고, 횟수는 홍보활동만 빠진다.
+  const excluded = reportSummaryTotals([
+    ...input.results,
+    { category: "분류C", program_name: "가상 동전-PAY", sessions: 0, participants: 10, attendance: 10, youth_uses: 9, other_uses: 1, status: "submitted", author_name: "" },
+    { category: "분류C", program_name: "가상 홍보활동", sessions: 7, participants: 0, attendance: 0, youth_uses: 3, other_uses: 0, status: "submitted", author_name: "" },
+    { category: "분류C", program_name: "가상 홈페이지 회원가입 수", sessions: 2, participants: 5, attendance: 5, youth_uses: 4, other_uses: 1, status: "submitted", author_name: "" },
+  ]);
+  if (excluded.uses.total !== 271 || excluded.sessions !== 10) throw new Error(`요약표 제외 규칙 검증 실패: ${JSON.stringify(excluded)}`);
 
   // 신규 데이터가 전혀 없는 입력도 두 포맷 모두 생성되어야 한다.
   await buildBusinessReportDocx(emptyExtras);

@@ -1,4 +1,4 @@
-import { buildBusinessReportDocx } from "@/lib/businessResultsExport";
+import { buildBusinessReportDocx } from "@/lib/businessReportDocx";
 import { loadBusinessReportForExport } from "../../exportData";
 
 export const runtime = "nodejs";
