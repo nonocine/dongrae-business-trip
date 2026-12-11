@@ -259,6 +259,18 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "everyone" },
   },
   {
+    // 2026-12 연도별 사업(1단계) — 조회·등록·수정은 재직 직원 누구나(가드: resolveBusinessProgramEditor),
+    //   삭제·사용 중지·연도 복사·재원 수정은 canManageBusinessPrograms(화면·서버 액션에서 따로 막음).
+    key: "common-business-years",
+    group: "common",
+    section: "사업·프로그램",
+    label: "연도별 사업",
+    href: "/business-years",
+    icon: "🗂️",
+    desc: "해마다 운영할 사업·분류·재원(보조사업) 정리",
+    show: { kind: "everyone" },
+  },
+  {
     key: "common-clubs",
     group: "common",
     section: "사업·프로그램",

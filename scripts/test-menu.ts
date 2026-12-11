@@ -244,7 +244,7 @@ assert(!sees(ctx(false, ["hr", "facility"]), "admin-erp"), "admin-erp: 일반 �
 // --- 10) 공통 소제목 4개(2026-11) — 순서·소속·연속 -----------------------------
 const EXPECT_SECTIONS: [string, string[]][] = [
   ["소통", ["common-mail", "common-sms", "common-press-news"]],
-  ["사업·프로그램", ["common-business-results", "common-clubs", "saem-instructors"]],
+  ["사업·프로그램", ["common-business-results", "common-business-years", "common-clubs", "saem-instructors"]],
   ["대장·자료", ["common-org-records", "common-seal-register", "common-partners", "common-cards"]],
   ["함께 보기", ["common-duty-board", "common-mutual", "common-credentials"]],
 ];
@@ -253,7 +253,7 @@ assert(
   `공통 소제목 순서가 예상과 다릅니다: ${COMMON_SECTIONS.join(",")}`,
 );
 const commonAll = MENU_ITEMS.filter((i) => i.group === "common");
-assert(commonAll.length === 13, `공통 항목 수가 13개가 아닙니다: ${commonAll.length}`);
+assert(commonAll.length === 14, `공통 항목 수가 14개가 아닙니다: ${commonAll.length}`);
 assert(
   JSON.stringify(commonAll.map((i) => i.key)) === JSON.stringify(EXPECT_SECTIONS.flatMap(([, ks]) => ks)),
   `공통 항목 순서가 소제목 순서와 다릅니다: ${commonAll.map((i) => i.key).join(",")}`,
