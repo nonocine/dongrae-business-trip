@@ -58,3 +58,6 @@ next-env.d.ts
 
 # 로컬 전용 스크립트(캡처 등) — 커밋하지 않음
 /scripts/local/
+
+# 작업 지시문(로컬 보관, 커밋 안 함)
+_instructions/
