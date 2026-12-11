@@ -1,7 +1,7 @@
 // =====================================================================
 // 상단 돋보기 검색 — 메뉴 + '관리 동작' 바로가기 (2026-12 관장 지시: 기능 찾기 쉽게).
 //
-//   * 검색 대상 = ① lib/menu.ts 의 메뉴 항목(이름·설명·그룹 + 아래 MENU_KEYWORDS 동의어)
+//   * 검색 대상 = ① lib/menu.ts 의 메뉴 항목(이름·설명·문 이름 + 아래 MENU_KEYWORDS 동의어)
 //                 ② 아래 SEARCH_SHORTCUTS — 메뉴에는 없는 '화면 안의 관리 동작'
 //                    (예: 기관방문 과거 자료 가져오기, 급여대장 출력 순서, ERP 지금 동기화).
 //   * 권한: 바로가기마다 메뉴와 같은 MenuVisibility 를 붙이고 meetsVisibility 로 거릅니다.
@@ -13,7 +13,7 @@
 //   * 순수 함수 — DB·React 없음(scripts/test-menu.ts 가 검증).
 // =====================================================================
 
-import { MENU_GROUP_LABEL, MENU_ITEMS, canSeeMenuItem, meetsVisibility, type MenuContext, type MenuVisibility } from "@/lib/menu";
+import { MENU_DOOR_INFO, MENU_ITEMS, canSeeMenuItem, meetsVisibility, type MenuContext, type MenuVisibility } from "@/lib/menu";
 
 export type SearchShortcut = {
   key: string;
@@ -156,24 +156,6 @@ export const SEARCH_SHORTCUTS: SearchShortcut[] = [
 
   // --- 관리(관장·부장) ---
   {
-    key: "act-backup",
-    label: "데이터 백업",
-    href: "/hr/backup",
-    icon: "💾",
-    desc: "주간 백업 결과 확인·지금 백업(구글 드라이브 보관)",
-    keywords: ["백업", "백업 상태", "구글 드라이브", "내보내기", "복구"],
-    show: { kind: "m0" }, // resolveBackupAccess = isM0Grant
-  },
-  {
-    key: "act-sensitive-log",
-    label: "민감정보 열람 기록",
-    href: "/admin/sensitive",
-    icon: "🔒",
-    desc: "주민번호 보기·계좌 복사·계좌 엑셀 내보내기 기록",
-    keywords: ["민감정보", "열람 기록", "주민번호", "계좌", "개인정보", "로그"],
-    show: { kind: "m0" }, // canViewSensitiveAdmin = isM0
-  },
-  {
     key: "act-accounts",
     label: "직원 계정 관리",
     href: "/admin?tab=accounts",
@@ -181,15 +163,6 @@ export const SEARCH_SHORTCUTS: SearchShortcut[] = [
     desc: "관리자 대시보드 › 직원 계정 — 계정 추가·비활성·비밀번호 초기화",
     keywords: ["계정", "비밀번호 초기화", "퇴사자", "로그인"],
     show: MANAGER,
-  },
-  {
-    key: "act-press-homepage",
-    label: "보도자료 홈페이지 게시",
-    href: "/press-news/homepage",
-    icon: "🌐",
-    desc: "언론보도 기사 골라 홈페이지 보도자료에 올리기·갱신",
-    keywords: ["홈페이지 게시", "보도자료", "언론보도 게시"],
-    show: { kind: "m0" }, // isPressHomepageM0
   },
 
   // --- 전 직원 ---
@@ -202,15 +175,6 @@ export const SEARCH_SHORTCUTS: SearchShortcut[] = [
     keywords: ["실적 다시 불러오기", "대관 실적", "기관방문 실적", "자동 행"],
     show: { kind: "everyone" },
   },
-  {
-    key: "act-password",
-    label: "비밀번호 변경",
-    href: "/profile/password",
-    icon: "🔑",
-    desc: "내 로그인 비밀번호 바꾸기",
-    keywords: ["비밀번호", "암호", "PIN"],
-    show: { kind: "everyone" },
-  },
 ];
 
 // 메뉴 항목 동의어 — 메뉴 key 별(메뉴 이름·설명에 없는 말로 찾을 때).
@@ -220,6 +184,13 @@ export const MENU_KEYWORDS: Record<string, string[]> = {
   "admin-roles": ["직무 부여", "권한등급", "권한 지정", "M0"],
   "admin-seal": ["도장", "직인 이미지"],
   "common-seal-register": ["도장", "날인"],
+  // 2026-12 메뉴로 올라온 예전 검색 바로가기(act-backup·act-sensitive-log·act-press-homepage·act-password)의 동의어.
+  "admin-backup": ["백업", "백업 상태", "구글 드라이브", "내보내기", "복구"],
+  "admin-sensitive": ["민감정보", "열람 기록", "주민번호", "계좌", "개인정보", "로그"],
+  "comms-press-homepage": ["홈페이지 게시", "보도자료", "언론보도 게시"],
+  "my-password": ["비밀번호", "암호"],
+  "my-pin": ["PIN", "간편 로그인"],
+  "recruitment-manage": ["채용", "공고", "지원자"],
 };
 
 export type SearchEntry = {
@@ -228,7 +199,7 @@ export type SearchEntry = {
   href: string;
   icon: string;
   desc: string;
-  // 결과 줄 오른쪽 작은 글씨 — 메뉴 그룹 이름 또는 '관리 동작'.
+  // 결과 줄 오른쪽 작은 글씨 — 메뉴의 문 이름 또는 '관리 동작'.
   where: string;
   keywords: string[];
   kind: "menu" | "action";
@@ -240,7 +211,7 @@ export function buildSearchIndex(ctx: MenuContext): SearchEntry[] {
   const seen = new Set<string>();
   for (const it of MENU_ITEMS) {
     if (!it.href || it.pending || !canSeeMenuItem(it, ctx)) continue;
-    // 같은 경로·이름이 여러 그룹에 있으면(공통·관리자 양쪽 메일함 등) 하나만.
+    // 같은 경로·이름이 여러 문에 있으면(감사·평가 문의 바로가기 등) 하나만 — 원래 항목이 앞에 있습니다.
     const dedupe = `${it.href}|${it.label}`;
     if (seen.has(dedupe)) continue;
     seen.add(dedupe);
@@ -250,7 +221,7 @@ export function buildSearchIndex(ctx: MenuContext): SearchEntry[] {
       href: it.href,
       icon: it.icon,
       desc: it.desc,
-      where: MENU_GROUP_LABEL[it.group],
+      where: MENU_DOOR_INFO[it.door].label,
       keywords: MENU_KEYWORDS[it.key] ?? [],
       kind: "menu",
     });

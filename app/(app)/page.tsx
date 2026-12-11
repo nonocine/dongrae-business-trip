@@ -6,6 +6,7 @@ import PinSuggestBanner from "@/app/components/PinSuggestBanner";
 import { getTrustedDeviceHint, getPinStatus } from "@/app/auth/pinActions";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import { listPublishedRecruitmentSummaries } from "@/app/recruitment/[slug]/actions";
+import { getShellData } from "@/app/(app)/shellData";
 
 export const dynamic = "force-dynamic";
 
@@ -254,9 +255,12 @@ export default async function Home({
   //   ★ 헤더와 <main> 껍데기는 (app)/layout.tsx 가 그립니다. 위쪽 비로그인
   //     분기는 그 레이아웃이 껍데기를 씌우지 않으므로 자기 <main> 을 직접
   //     그리고, 여기(로그인 후)는 폭만 잡는 컨테이너면 됩니다.
+  // '채용 진행 중' 배너 — 2026-12 관장 결정: 채용은 M0 만(메뉴·검색·가드와 같은 기준).
+  //   로그인 전 첫 화면의 공개 채용 카드는 그대로입니다(위 분기).
+  const { ctx } = await getShellData();
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-5 sm:py-6">
-      {recruitmentCount > 0 && <RecruitmentBanner count={recruitmentCount} />}
+      {ctx.isM0 && recruitmentCount > 0 && <RecruitmentBanner count={recruitmentCount} />}
       {suggestPin && <PinSuggestBanner />}
       <EmployeeDashboard name={session.name} />
     </div>

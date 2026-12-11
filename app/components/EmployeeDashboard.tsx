@@ -4,19 +4,10 @@ import { getMyProfile, getMyPhotoUrl } from "@/app/(app)/profile/hr/actions";
 import { getMyLeavePlanNotice } from "@/app/(app)/profile/hr/leavePlanActions";
 import { listAnnouncements } from "@/app/(app)/announcements/actions";
 import { getMyJudgeAssignments } from "@/app/(app)/hr/recruitment/[slug]/actions";
-import { getMyCredentialSummary } from "@/app/(app)/hr/credentials/actions";
 // 메뉴 권한·배지는 좌측 사이드바와 같은 계산을 씁니다(요청당 1회).
 import { getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
 import PendingTasksCard from "@/app/components/PendingTasksCard";
-import { dueLabel } from "@/lib/trainings";
-import {
-  MENU_GROUP_LABEL,
-  menuItemDesc,
-  menuItemsFor,
-  roleMenuGroupsFor,
-  type MenuContext,
-  type MenuItem,
-} from "@/lib/menu";
+import { buildMenuTree, type MenuNavDoor, type MenuNavItem } from "@/lib/menuTree";
 import { cardCls } from "@/lib/ui";
 import HomeDutyBoard, { HomeDutyBoardSkeleton } from "@/app/components/HomeDutyBoard";
 
@@ -30,40 +21,6 @@ import HomeDutyBoard, { HomeDutyBoardSkeleton } from "@/app/components/HomeDutyB
 // ISO 타임스탬프 → "2026.06.30" (공지 목록 미리보기용 컴팩트 표기).
 function fmtDay(iso: string): string {
   return iso ? iso.slice(0, 10).replaceAll("-", ".") : "";
-}
-
-// 동작하는 메뉴 카드(링크).
-function MenuCard({
-  href,
-  icon,
-  title,
-  desc,
-}: {
-  href: string;
-  icon: string;
-  title: string;
-  desc: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className="group flex items-start gap-3 rounded-xl border border-line bg-card p-4 text-left shadow-sm transition hover:border-navy hover:bg-navy-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2"
-    >
-      <span aria-hidden className="text-2xl">
-        {icon}
-      </span>
-      <span className="min-w-0">
-        <span className="block text-sm font-semibold text-ink">{title}</span>
-        <span className="mt-0.5 block text-xs text-ink-muted">{desc}</span>
-      </span>
-      <span
-        aria-hidden
-        className="ml-auto shrink-0 self-center text-ink-hint transition group-hover:translate-x-0.5 group-hover:text-navy"
-      >
-        →
-      </span>
-    </Link>
-  );
 }
 
 // 일수 표기(0.5 단위) — lib/leavePlan 의 formatDays 와 같은 규칙.
@@ -120,37 +77,6 @@ function AlertCard({
   );
 }
 
-// 아직 기능이 없는 카드 — 클릭 비활성 + "준비 중" 배지.
-function PendingCard({
-  icon,
-  title,
-  desc,
-}: {
-  icon: string;
-  title: string;
-  desc: string;
-}) {
-  return (
-    <div
-      aria-disabled
-      className="flex cursor-not-allowed items-start gap-3 rounded-xl border border-dashed border-line bg-surface p-4 text-left opacity-70"
-    >
-      <span aria-hidden className="text-2xl grayscale">
-        {icon}
-      </span>
-      <span className="min-w-0">
-        <span className="flex items-center gap-1.5">
-          <span className="text-sm font-semibold text-ink-muted">{title}</span>
-          <span className="rounded-full bg-line px-1.5 py-0.5 text-[10px] font-semibold text-ink-hint">
-            준비 중
-          </span>
-        </span>
-        <span className="mt-0.5 block text-xs text-ink-hint">{desc}</span>
-      </span>
-    </div>
-  );
-}
-
 function SectionHeading({ children }: { children: ReactNode }) {
   return (
     <h3 className="mb-2 text-sm font-bold tracking-wide text-navy">
@@ -159,61 +85,78 @@ function SectionHeading({ children }: { children: ReactNode }) {
   );
 }
 
-// lib/menu.ts 의 항목 하나 → 카드 하나.
-//   문구는 menuItemDesc 가 정합니다(배지 숫자 → 화면이 덮은 문구 → 기본 문구).
-function MenuItemCard({
-  item,
-  badges,
-  descOverrides,
-}: {
-  item: MenuItem;
-  badges?: Record<string, number | undefined>;
-  descOverrides?: Record<string, string>;
-}) {
-  const desc = menuItemDesc(item, badges, descOverrides);
+// 문 안의 메뉴 한 줄 — 링크(준비 중이면 흐린 줄).
+function DoorItemLink({ item }: { item: MenuNavItem }) {
+  const body = (
+    <>
+      <span aria-hidden className="shrink-0 text-base">
+        {item.icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      {item.homeDoor && <span className="shrink-0 text-[10px] text-ink-hint">↗ {item.homeDoor}</span>}
+      {!!item.badge && item.badge > 0 && (
+        <span className="shrink-0 rounded-full bg-stamp-soft px-1.5 py-0.5 text-[10px] font-bold text-stamp">
+          {item.badge > 999 ? "999+" : item.badge}
+        </span>
+      )}
+      {item.pending && (
+        <span className="shrink-0 rounded-full bg-line px-1.5 py-0.5 text-[10px] font-semibold text-ink-hint">준비 중</span>
+      )}
+    </>
+  );
   if (item.pending) {
-    return <PendingCard icon={item.icon} title={item.label} desc={desc} />;
+    return (
+      <span aria-disabled className="flex cursor-not-allowed items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ink-hint">
+        {body}
+      </span>
+    );
   }
   return (
-    <MenuCard
+    <Link
       href={item.href}
-      icon={item.icon}
-      title={item.label}
-      desc={desc}
-    />
+      title={item.desc}
+      className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-ink-body transition hover:bg-navy-soft/50 hover:text-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy"
+    >
+      {body}
+    </Link>
   );
 }
 
-// 한 그룹의 카드들 — 대시보드 전역에서 같은 2열 격자를 씁니다.
-//   * '내 의무교육' 도 이제 lib/menu.ts 의 항목이라 배열 순서(거래처관리 다음)
-//     그대로 나옵니다. 화면이 따로 끼워 넣지 않습니다.
-//   * children: 격자 맨 뒤(연차 사용계획서 알림 — 메뉴가 아니라 할 일).
-function MenuGrid({
-  items,
-  badges,
-  descOverrides,
-  children,
-}: {
-  items: MenuItem[];
-  badges?: Record<string, number | undefined>;
-  descOverrides?: Record<string, string>;
-  children?: ReactNode;
-}) {
+// 문 하나 = 큰 카드 하나(2026-12 "문" 구조). 안에 이 사람이 볼 수 있는 그 문의 메뉴가 다 들어 있습니다.
+//   이전 기능(활동일지 계열)은 카드에 넣지 않습니다(사이드바 관리 문 안에만).
+function DoorCard({ door }: { door: MenuNavDoor }) {
+  const items = door.items.filter((i) => !i.legacy);
   return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      {items.map((item) => (
-        <MenuItemCard
-          key={item.key}
-          item={item}
-          badges={badges}
-          descOverrides={descOverrides}
-        />
-      ))}
-      {children}
-    </div>
+    <section className="flex flex-col rounded-xl border border-line bg-card p-4 shadow-sm">
+      <div className="mb-2 flex items-start gap-3">
+        <span aria-hidden className="text-3xl leading-none">
+          {door.icon}
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="flex items-center gap-1.5 text-base font-bold text-ink">
+            {door.label}
+            {door.badge > 0 && (
+              <span className="rounded-full bg-stamp px-1.5 py-0.5 text-[10px] font-bold text-white">
+                {door.badge > 999 ? "999+" : door.badge}
+              </span>
+            )}
+          </h3>
+          <p className="mt-0.5 text-xs text-ink-muted">{door.desc}</p>
+        </div>
+      </div>
+      <ul className="grid grid-cols-1 gap-0.5 border-t border-line/70 pt-2">
+        {items.map((it, i) => (
+          <li key={it.key}>
+            {it.section && it.section !== items[i - 1]?.section && (
+              <p className="px-2 pb-0.5 pt-1.5 text-[10px] font-semibold text-ink-hint">{it.section}</p>
+            )}
+            <DoorItemLink item={it} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
-
 
 export default async function EmployeeDashboard({
   name,
@@ -244,51 +187,19 @@ export default async function EmployeeDashboard({
     getMyPendingTasks(),
   ]);
 
-  // 공용 비밀번호 — 내가 열람 가능한 건수만(항목 이름·비번은 받지 않습니다).
-  const credentialSummary = await getMyCredentialSummary();
-
   const driver = my?.driver ?? null;
   const profile = my?.profile ?? null;
 
   const displayName = driver?.name ?? name ?? "";
   const rank = shell.rank;
   const isM0 = shell.ctx.isM0;
-  const badges = shell.badges;
 
-  // --- 메뉴 구성 (lib/menu.ts 단일 출처) ---
-  //   메뉴 '정의' 는 menu.ts 가, '데이터' 는 getShellData 가 담당합니다.
-  const menuCtx: MenuContext = shell.ctx;
-  //   card:false 인 항목(활동일지 계열)은 여기서 빠집니다.
-  const myItems = menuItemsFor("my", menuCtx, "card");
-  const commonItems = menuItemsFor("common", menuCtx, "card");
-  const roleGroups = roleMenuGroupsFor(menuCtx, "card");
-  const adminItems = menuItemsFor("admin", menuCtx, "card");
-
-  // 숫자 하나로 표현되지 않는 문구만 화면이 덮습니다(키는 MenuItem.key).
-  const descOverrides: Record<string, string> = {};
-  if (credentialSummary) {
-    descOverrides["common-credentials"] = credentialSummary.canManage
-      ? `전 ${credentialSummary.count}건 관리 — 등록·열람자 지정`
-      : credentialSummary.count > 0
-        ? `열람 가능 ${credentialSummary.count}건 — 비밀번호 확인·복사`
-        : "열람 가능한 항목이 없습니다 — 내 계정 비번을 등록할 수 있습니다";
-  }
-  // 내 의무교육 — 문구는 예전 카드와 같습니다. 항목 자체가 보일지는
-  //   lib/menu.ts(when: "myTrainings")가 사이드바와 같은 조건으로 정합니다.
-  const trainingSummary = shell.myTrainingSummary;
-  if (trainingSummary && trainingSummary.total > 0) {
-    descOverrides["my-trainings"] =
-      trainingSummary.notMet === 0
-        ? "올해 교육 모두 완료 ✓"
-        : `${trainingSummary.done}/${trainingSummary.total} 완료 · 미이수 ${trainingSummary.notMet}건${
-            trainingSummary.nearest
-              ? ` · 가장 임박: ${trainingSummary.nearest.name} ${dueLabel(
-                  trainingSummary.nearest.due_date,
-                  trainingSummary.nearest.dday,
-                )}`
-              : ""
-          }`;
-  }
+  // --- 문 구성 (lib/menu.ts 단일 출처, 2026-12 "문" 구조) ---
+  //   사이드바와 같은 트리 — 볼 메뉴가 하나라도 있는 문만 들어 있습니다.
+  //   내 것(mine)은 이름 칩 아래, 모두의 도구(tools)는 맨 아래 줄에 따로 그립니다.
+  const tree = buildMenuTree(shell.ctx, shell.badges);
+  const workDoors = tree.doors.filter((d) => d.door !== "mine" && d.door !== "tools");
+  const toolsDoor = tree.doors.find((d) => d.door === "tools");
 
   // 핵심 인사정보가 모두 비어있으면 입력 안내를 강조.
   //   ★ '내 프로필' 카드는 첫 화면에서 내렸지만(내 인사기록카드에서 봅니다),
@@ -324,7 +235,7 @@ export default async function EmployeeDashboard({
           )}
         </div>
         <p className="mt-1.5 text-sm text-ink-muted">
-          오늘도 좋은 하루 되세요. 내 정보와 담당 업무를 확인할 수 있습니다.
+          오늘도 좋은 하루 되세요. 아래 문에서 할 일을 고르거나, 위 검색칸에서 기능을 찾으세요.
         </p>
         {/* 미입력 안내 — 예전 '내 프로필' 카드 안에 있던 안내를 여기로 옮겼습니다.
             카드 전체(사진·이름·직급·이메일·입사일·연락처·직무)는 매일 확인할
@@ -345,6 +256,20 @@ export default async function EmployeeDashboard({
       {/* 확인할 일 — 인사말 바로 아래(복무 현황판·공지사항보다 위). 대상자에게만, 0건이면 숨김. */}
       <PendingTasksCard tasks={pendingTasks} />
 
+      {/* LP-2. 연차 사용계획서 — 발부됐고 아직 제출 안 한 건이 있을 때만(할 일 알림). */}
+      {leavePlanNotice && (
+        <AlertCard
+          href="/profile/hr#leave-plan"
+          icon="🌴"
+          title={`${leavePlanNotice.year}년 연차 사용계획서 작성`}
+          desc={`미사용 연차 ${formatLeaveDays(leavePlanNotice.unusedDays)}일${
+            leavePlanNotice.periodEnd
+              ? ` · 잔여기간 ${leavePlanNotice.periodEnd}까지`
+              : ""
+          } — 아직 제출하지 않았습니다`}
+          urgent={leavePlanNotice.dueSoon}
+        />
+      )}
       {/* 내 심사 배정 — 면접 심사위원으로 배정된 공고가 1건 이상일 때만 노출.
           배정 없는 대다수 직원에겐 카드 자체가 안 보임. 클릭 시 심사화면으로 진입하고,
           거기서 기존 requireInterviewJudge 판정이 이어서 최종 검증합니다. */}
@@ -384,6 +309,15 @@ export default async function EmployeeDashboard({
             ))}
           </ul>
         </section>
+      )}
+
+      {/* 업무 문 — 권한에 맞는 문만 큰 카드로(안에 볼 메뉴가 하나라도 있을 때만). lib/menu.ts. */}
+      {workDoors.length > 0 && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {workDoors.map((d) => (
+            <DoorCard key={d.door} door={d} />
+          ))}
+        </div>
       )}
 
       {/* 복무 현황판 — ERP 복무. 이 구역만 따로 불러와(스트리밍) 메인 화면을 늦추지 않습니다.
@@ -437,71 +371,28 @@ export default async function EmployeeDashboard({
         )}
       </section>
 
-      {/* 내 정보 — 전 직원, 나 자신에 관한 것. 카드 목록은 lib/menu.ts(group="my"). */}
-      <section className={cardCls}>
-        <SectionHeading>{MENU_GROUP_LABEL.my}</SectionHeading>
-        <MenuGrid
-          items={myItems}
-          badges={badges}
-          descOverrides={descOverrides}
-        >
-          {/* LP-2. 연차 사용계획서 — 발부됐고 아직 제출 안 한 건이 있을 때만. */}
-          {leavePlanNotice && (
-            <AlertCard
-              href="/profile/hr#leave-plan"
-              icon="🌴"
-              title={`${leavePlanNotice.year}년 연차 사용계획서 작성`}
-              desc={`미사용 연차 ${formatLeaveDays(leavePlanNotice.unusedDays)}일${
-                leavePlanNotice.periodEnd
-                  ? ` · 잔여기간 ${leavePlanNotice.periodEnd}까지`
-                  : ""
-              } — 아직 제출하지 않았습니다`}
-              urgent={leavePlanNotice.dueSoon}
-            />
-          )}
-        </MenuGrid>
-      </section>
-
-      {/* 공통 영역 — 전 직원 동일, 업무 도구. 카드 목록은 lib/menu.ts(group="common"). */}
-      <section className={cardCls}>
-        <SectionHeading>{MENU_GROUP_LABEL.common}</SectionHeading>
-        <MenuGrid
-          items={commonItems}
-          badges={badges}
-          descOverrides={descOverrides}
-        />
-      </section>
-
-      {/* 담당 업무 — 가진 직무가 있을 때만. 그룹·순서는 lib/menu.ts 가 정합니다. */}
-      {roleGroups.length > 0 && (
+      {/* 모두의 도구 — 맨 아래 한 줄(전 직원). */}
+      {toolsDoor && (
         <section className={cardCls}>
-          <SectionHeading>담당 업무</SectionHeading>
-          <div className="space-y-4">
-            {roleGroups.map((g) => (
-              <div key={g.group}>
-                <p className="mb-2 text-xs font-semibold text-ink-muted">
-                  {g.label}
-                </p>
-                <MenuGrid
-                  items={g.items}
-                  badges={badges}
-                  descOverrides={descOverrides}
-                />
-              </div>
+          <SectionHeading>
+            {toolsDoor.icon} {toolsDoor.label}
+          </SectionHeading>
+          <div className="flex flex-wrap gap-2">
+            {toolsDoor.items.map((it) => (
+              <Link
+                key={it.key}
+                href={it.href}
+                title={it.desc}
+                className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-ink-body transition hover:border-navy hover:bg-navy-soft/40 hover:text-navy"
+              >
+                <span aria-hidden>{it.icon}</span>
+                {it.label}
+                {!!it.badge && it.badge > 0 && (
+                  <span className="rounded-full bg-stamp-soft px-1.5 text-[10px] font-bold text-stamp">{it.badge}</span>
+                )}
+              </Link>
             ))}
           </div>
-        </section>
-      )}
-
-      {/* 관리자 영역 — M0(관장·부장·마스터)만. lib/menu.ts(group="admin"). */}
-      {adminItems.length > 0 && (
-        <section className={cardCls}>
-          <SectionHeading>{MENU_GROUP_LABEL.admin}</SectionHeading>
-          <MenuGrid
-            items={adminItems}
-            badges={badges}
-            descOverrides={descOverrides}
-          />
         </section>
       )}
     </div>

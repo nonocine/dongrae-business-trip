@@ -5,21 +5,21 @@
 //     메뉴 조건과 라우트 가드가 어긋나면 두 가지로 터집니다.
 //       · 메뉴가 넓으면  → 눌렀는데 홈으로 튕긴다
 //       · 메뉴가 좁으면  → 들어갈 수 있는데 진입점이 없다(주소를 직접 쳐야 함)
-//     후자가 실제로 있었습니다. /hr/facility/* · /hr/salary 는 가드가
-//     `isM0 || 직무` 인데 메뉴는 직무만 봐서, facility 직무가 없는 관장에게
-//     비품관리·안전점검·운행기록·대관예약이 아예 안 보였습니다.
-//     지금 운영 인원은 관장·부장이 그 직무를 갖고 있어 화면으로는 드러나지
-//     않으므로(직무를 떼는 순간 드러남) 여기서 조건 자체를 확인합니다.
+//
+//   2026-12 "문" 구조 개편 — 아래를 추가로 확인합니다.
+//     · 모든 주소가 정확히 한 문에만 있음(바로가기 shortcutOf 제외)
+//     · 같은 주소 항목을 합친 뒤에도, 예전에 보이던 사람은 여전히 봄(채용 제외)
+//     · 채용은 M0 만
 // =====================================================================
 
 import {
-  COMMON_SECTIONS,
-  MENU_GROUPS,
+  MENU_DOORS,
   MENU_ITEMS,
   canSeeMenuItem,
-  menuItemsFor,
-  roleMenuGroupsFor,
+  meetsVisibility,
+  menuItemsForDoor,
   type MenuContext,
+  type MenuVisibility,
 } from "../lib/menu";
 import { buildMenuTree } from "../lib/menuTree";
 import { findActive } from "../lib/menuActive";
@@ -35,272 +35,276 @@ const ctx = (isM0: boolean, roles: string[], isPersonnel = false): MenuContext =
   isPersonnel,
 });
 
-function sees(c: MenuContext, key: string): boolean {
-  const item = MENU_ITEMS.find((i) => i.key === key);
-  if (!item) throw new Error(`메뉴 항목이 없습니다: ${key}`);
-  return canSeeMenuItem(item, c);
+function item(key: string) {
+  const it = MENU_ITEMS.find((i) => i.key === key);
+  if (!it) throw new Error(`메뉴 항목이 없습니다: ${key}`);
+  return it;
+}
+const sees = (c: MenuContext, key: string) => canSeeMenuItem(item(key), c);
+const hrefOf = (k: string) => item(k).href;
+
+// --- 0) 기본 — key 중복·경로·문 ------------------------------------------
+const keys = MENU_ITEMS.map((i) => i.key);
+assert(new Set(keys).size === keys.length, "MENU_ITEMS 의 key 가 중복됩니다(화면 React key 로도 쓰입니다).");
+for (const i of MENU_ITEMS) {
+  assert(i.pending === true || i.href.length > 0, `${i.key}: 경로가 비어 있는데 pending 이 아닙니다.`);
+  assert((MENU_DOORS as readonly string[]).includes(i.door), `${i.key}: 모르는 문(${i.door}).`);
+  if (i.shortcutOf) {
+    const orig = MENU_ITEMS.find((o) => o.key === i.shortcutOf);
+    assert(!!orig, `${i.key}: shortcutOf 대상(${i.shortcutOf})이 없습니다.`);
+    assert(!orig!.shortcutOf, `${i.key}: 바로가기의 바로가기는 안 됩니다.`);
+    assert(orig!.href.split("?")[0] === i.href.split("?")[0], `${i.key}: 바로가기 주소가 원래 화면과 다릅니다.`);
+  }
+}
+// 배열이 문 순서대로 — 같은 문 항목은 붙어 있어야 화면 순서가 예측됩니다.
+{
+  const order = MENU_ITEMS.map((i) => MENU_DOORS.indexOf(i.door));
+  assert(order.every((v, i) => i === 0 || v >= order[i - 1]), "MENU_ITEMS 가 문 순서(MENU_DOORS)대로가 아닙니다.");
+  // 소제목도 붙어 있어야 합니다.
+  for (const d of MENU_DOORS) {
+    const secs = MENU_ITEMS.filter((i) => i.door === d).map((i) => i.section ?? "");
+    const seen = new Set<string>();
+    secs.forEach((s, i) => {
+      if (i > 0 && s !== secs[i - 1]) {
+        assert(!seen.has(s), `${d}: 소제목 '${s}' 항목이 떨어져 있습니다.`);
+      }
+      seen.add(secs[i - 1] ?? "");
+    });
+  }
 }
 
-// --- 1) c) 수정 — 가드가 `isM0 || 직무` 인 항목 -------------------------
-const M0_OR_ROLE = [
-  ["facility-assets", "facility"],
-  ["facility-safety", "facility"],
-  ["facility-driving", "facility"],
-  ["facility-rentals", "facility"],
-  ["facility-institution-visits", "facility"],
-  ["accounting-salary", "accounting"],
-  ["bangka-members", "bangka"],
-  ["bangka-posts", "bangka"],
-  ["bangka-meals", "bangka"],
-  ["bangka-events", "bangka"],
-] as const;
-
-for (const [key, role] of M0_OR_ROLE) {
-  // ★ 직무가 없는 M0(=관장) 도 보여야 합니다. 이게 고친 버그입니다.
-  assert(
-    sees(ctx(true, []), key),
-    `${key}: 직무 없는 M0 에게 보여야 합니다(가드가 isM0 || ${role}).`,
-  );
-  // 직무만 있는 일반 직원도 보여야 합니다.
-  assert(
-    sees(ctx(false, [role]), key),
-    `${key}: ${role} 직무 보유자에게 보여야 합니다.`,
-  );
-  // 둘 다 아니면 안 보입니다.
-  assert(
-    !sees(ctx(false, ["saem"]), key),
-    `${key}: M0 도 ${role} 직무도 아니면 보이면 안 됩니다.`,
-  );
+// --- 1) 모든 주소가 정확히 한 문에만(바로가기 제외) -----------------------
+{
+  const byHref = new Map<string, string[]>();
+  for (const i of MENU_ITEMS) {
+    if (i.pending || i.shortcutOf) continue;
+    byHref.set(i.href, [...(byHref.get(i.href) ?? []), `${i.key}(${i.door})`]);
+  }
+  for (const [h, ks] of byHref) assert(ks.length === 1, `주소 ${h} 가 여러 곳에 있습니다: ${ks.join(", ")}`);
 }
 
-// --- 2) 인사 파일 메뉴 — 2026-10 관장 결정: 인사 파일 열람(personnel) 기준 ---------
-//   M0 의 진입점은 '관리자 영역' 카드가 따로 맡습니다(중복 노출 방지).
-for (const key of ["hr-records", "hr-certificates"]) {
-  assert(
-    !sees(ctx(true, [], true), key),
-    `${key}: M0 의 '담당 업무' 에는 나오면 안 됩니다(관리자 영역이 맡음).`,
-  );
-  assert(sees(ctx(false, [], true), key), `${key}: 인사 파일 열람 보유자에게 보여야 합니다.`);
+// --- 2) 문 배정 -------------------------------------------------------
+const EXPECT_DOORS: Record<string, string[]> = {
+  mine: ["my-profile", "my-contracts", "my-certificates", "my-trainings", "my-password", "my-pin"],
+  tools: ["common-duty-board", "common-announcements", "common-credentials", "common-cards", "common-partners", "common-mutual"],
+  docs: ["common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-draft", "docs-inbound", "docs-outbound"],
+  business: [
+    "common-business-years", "common-business-results", "common-clubs", "saem-instructors",
+    "bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events",
+  ],
+  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget", "hr-leave-payout"],
+  people: [
+    "admin-records", "hr-certificates", "hr-discipline", "hr-evaluations", "hr-contracts", "hr-leave-promotion",
+    "hr-duty-dashboard", "hr-trainings", "admin-external-judges", "mutual-manage", "recruitment-manage",
+  ],
+  facility: ["facility-assets", "facility-safety", "facility-driving", "facility-rentals", "facility-institution-visits"],
+  comms: ["common-mail", "common-sms", "common-press-news", "admin-press", "comms-press-homepage"],
+  audit: [
+    "audit-business-years", "audit-business-results", "audit-org-records", "audit-visit-stats",
+    "audit-inspection", "audit-supervision", "audit-evaluation",
+  ],
+  admin: ["admin-console", "admin-roles", "admin-erp", "admin-backup", "admin-sensitive", "legacy-activities", "legacy-new"],
+};
+for (const d of MENU_DOORS) {
+  const got = MENU_ITEMS.filter((i) => i.door === d).map((i) => i.key);
+  assert(JSON.stringify(got) === JSON.stringify(EXPECT_DOORS[d]), `${d} 문 항목이 예상과 다릅니다:\n  ${got.join(",")}`);
+}
+assert(MENU_ITEMS.filter((i) => i.door === "business" && i.key.startsWith("bangka-")).every((i) => i.section === "방과후아카데미"), "방과후아카데미 소제목이 빠졌습니다.");
+assert(MENU_ITEMS.filter((i) => i.door === "audit" && !i.pending).every((i) => !!i.shortcutOf), "감사·평가 문의 링크는 모두 바로가기여야 합니다.");
+assert(hrefOf("audit-visit-stats") === "/hr/facility/institution-visits?tab=stats", "기관방문 통계 바로가기 주소가 다릅니다.");
+assert(
+  MENU_ITEMS.filter((i) => i.legacy).every((i) => i.door === "admin" && i.show.kind === "managerAdmin"),
+  "이전 기능은 관리 문 안, 관장에게만이어야 합니다.",
+);
+// 새 항목 주소 — 이미 있던 화면 주소 그대로.
+assert(hrefOf("my-password") === "/profile/password" && hrefOf("my-pin") === "/profile/pin", "내 것 새 항목 주소가 다릅니다.");
+assert(hrefOf("common-announcements") === "/announcements", "공지사항 주소가 다릅니다.");
+assert(hrefOf("comms-press-homepage") === "/press-news/homepage" && item("comms-press-homepage").show.kind === "m0", "보도자료 홈페이지 게시는 /press-news/homepage, M0 여야 합니다.");
+assert(hrefOf("admin-backup") === "/hr/backup" && item("admin-backup").show.kind === "m0", "데이터 백업은 /hr/backup, M0 여야 합니다.");
+assert(hrefOf("admin-sensitive") === "/admin/sensitive" && item("admin-sensitive").show.kind === "m0", "민감정보 열람 기록은 /admin/sensitive, M0 여야 합니다.");
+
+// --- 3) 합친 뒤에도 예전에 보이던 사람은 여전히 봄(채용 제외) -------------------
+//   예전(2026-12 개편 직전) lib/menu.ts 의 60개 항목 — [주소, 조건]. 주소가 같은 항목이 여럿이면
+//   그중 하나라도 보이던 사람은 지금도 그 주소를 어딘가(바로가기 포함)에서 봐야 합니다.
+//   'my-trainings' 의 데이터 조건(when)은 그대로라 hasMyTrainings 를 켠 상태로 비교합니다.
+const OLD: [string, MenuVisibility][] = [
+  ["/profile/hr", { kind: "everyone" }],
+  ["/profile/hr#contracts", { kind: "everyone" }],
+  ["/profile/hr#my-certificates", { kind: "everyone" }],
+  ["/profile/hr#my-trainings", { kind: "everyone" }],
+  ["/mail", { kind: "everyone" }],
+  ["/sms", { kind: "smsSender" }],
+  ["/press-news", { kind: "everyone" }],
+  ["/business-results", { kind: "everyone" }],
+  ["/business-years", { kind: "everyone" }],
+  ["/hr/clubs", { kind: "everyone" }],
+  ["/hr/saems/instructors", { kind: "everyone" }],
+  ["/hr/org-records", { kind: "everyone" }],
+  ["/seal-register", { kind: "everyone" }],
+  ["/hr/partners", { kind: "everyone" }],
+  ["/hr/cards", { kind: "everyone" }],
+  ["/duties", { kind: "everyone" }],
+  ["/hr/mutual/ledger", { kind: "everyone" }],
+  ["/hr/credentials", { kind: "everyone" }],
+  ["/hr/facility/assets", { kind: "m0OrRole", role: "facility" }],
+  ["/hr/facility/safety", { kind: "m0OrRole", role: "facility" }],
+  ["/hr/facility/driving", { kind: "m0OrRole", role: "facility" }],
+  ["/hr/facility/rentals", { kind: "m0OrRole", role: "facility" }],
+  ["/hr/facility/institution-visits", { kind: "m0OrRole", role: "facility" }],
+  ["/hr/salary", { kind: "m0OrRoleOrPersonnel", role: "accounting" }],
+  ["/hr/payouts", { kind: "m0OrRole", role: "accounting" }],
+  ["/hr/leave-plans", { kind: "personnel" }],
+  ["/hr?tab=records", { kind: "personnelStaff" }],
+  ["/hr/certificates", { kind: "personnelStaff" }],
+  ["/hr/discipline", { kind: "m0" }],
+  ["/hr/evaluations", { kind: "m0" }],
+  ["/hr/contracts", { kind: "roleOrPersonnel", role: "hr" }],
+  ["/hr/leave-plans", { kind: "m0OrRole", role: "hr" }],
+  ["/hr/leave-payout", { kind: "m0OrAnyRole", roles: ["hr", "erp_finance"] }],
+  ["/hr/duty-dashboard", { kind: "m0OrRole", role: "hr" }],
+  ["/hr/trainings", { kind: "roleOrPersonnel", role: "hr" }],
+  ["/hr/mutual/ledger", { kind: "role", role: "mutual" }],
+  ["/hr?tab=recruitment", { kind: "role", role: "recruitment" }],
+  ["/bangka/members", { kind: "m0OrRole", role: "bangka" }],
+  ["/bangka/enroll", { kind: "m0OrRole", role: "bangka" }],
+  ["/bangka/posts", { kind: "m0OrRole", role: "bangka" }],
+  ["/bangka/meals", { kind: "m0OrRole", role: "bangka" }],
+  ["/bangka/events", { kind: "m0OrRole", role: "bangka" }],
+  ["/mail", { kind: "m0" }],
+  ["/hr?tab=recruitment", { kind: "m0" }],
+  ["/hr?tab=records", { kind: "m0Personnel" }],
+  ["/hr/trainings", { kind: "m0" }],
+  ["/hr/external-judges", { kind: "m0" }],
+  ["/hr/mutual/ledger", { kind: "m0" }],
+  ["/hr/certificates", { kind: "m0Personnel" }],
+  ["/hr/contracts", { kind: "m0" }],
+  ["/hr/seal", { kind: "m0" }],
+  ["/hr/saems/instructors", { kind: "m0" }],
+  ["/business-results", { kind: "m0" }],
+  ["/press", { kind: "managerAdmin" }],
+  ["/admin/erp", { kind: "managerAdmin" }],
+  ["/admin", { kind: "managerAdmin" }],
+  ["/activities", { kind: "managerAdmin" }],
+  ["/new", { kind: "managerAdmin" }],
+];
+assert(OLD.length === 58, `예전 목록 수가 다릅니다(58 + 준비 중 예산·admin-roles 같은 주소 = 60): ${OLD.length}`);
+{
+  // 사람 유형 전부 — M0 여부 × 열람 권한 × 관장 × 문자 × 직무 묶음.
+  const ROLE_SETS = [[], ["hr"], ["facility"], ["accounting"], ["mutual"], ["recruitment"], ["bangka"], ["erp_finance"], ["saem"], ["business_admin"], ["hr", "mutual", "facility"]];
+  const people: MenuContext[] = [];
+  for (const isM0 of [false, true])
+    for (const isPersonnel of [false, true])
+      for (const isManagerAdmin of [false, true])
+        for (const canSendSms of [false, true])
+          for (const roles of ROLE_SETS)
+            people.push({ isM0, roles: new Set(roles), isPersonnel, isManagerAdmin, canSendSms, hasMyTrainings: true });
+  let checked = 0;
+  for (const c of people) {
+    const nowHrefs = new Set(MENU_ITEMS.filter((i) => !i.pending && canSeeMenuItem(i, c)).map((i) => i.href));
+    for (const [h, show] of OLD) {
+      if (h === "/hr?tab=recruitment") continue; // 채용은 M0 만으로 일부러 좁혔습니다(아래 4).
+      if (!meetsVisibility(show, c)) continue;
+      checked++;
+      assert(
+        nowHrefs.has(h),
+        `예전에 보이던 ${h} 가 안 보입니다 — isM0=${c.isM0} personnel=${c.isPersonnel} 관장=${c.isManagerAdmin} 직무=${[...(c.roles as Set<string>)].join("+") || "-"}`,
+      );
+    }
+  }
+  assert(checked > 1000, "비교한 경우가 너무 적습니다.");
+}
+
+// --- 4) 채용은 M0 만 --------------------------------------------------
+{
+  const recruitHrefs = MENU_ITEMS.filter((i) => i.href.includes("tab=recruitment"));
+  assert(recruitHrefs.length === 1 && recruitHrefs[0].key === "recruitment-manage", "채용 관리 항목은 하나여야 합니다.");
+  assert(sees(ctx(true, []), "recruitment-manage"), "M0 는 채용 관리를 봅니다.");
+  assert(!sees(ctx(false, ["recruitment"]), "recruitment-manage"), "recruitment 직무만으로는 채용 관리가 안 보여야 합니다.");
+  assert(!sees(ctx(false, ["hr"], true), "recruitment-manage"), "인사 담당·열람 권한자도 M0 가 아니면 채용 관리가 안 보여야 합니다.");
+  assert(sees(ctx(true, []), "admin-external-judges") && !sees(ctx(false, ["recruitment"]), "admin-external-judges"), "외부 심사위원도 M0 만.");
+  // 검색에도 안 나옵니다.
+  const recr = buildSearchIndex(ctx(false, ["recruitment", "hr"], true));
+  assert(!recr.some((e) => e.href.includes("tab=recruitment") || e.href === "/hr/external-judges"), "M0 아닌 사람 검색에 채용이 나오면 안 됩니다.");
+  assert(buildSearchIndex(ctx(true, [])).some((e) => e.href === "/hr?tab=recruitment"), "M0 검색에는 채용 관리가 나와야 합니다.");
+}
+
+// --- 5) 조건 — 가드가 `isM0 || 직무` 인 항목 ------------------------------
+for (const [key, role] of [
+  ["facility-assets", "facility"], ["facility-safety", "facility"], ["facility-driving", "facility"],
+  ["facility-rentals", "facility"], ["facility-institution-visits", "facility"], ["accounting-salary", "accounting"],
+  ["bangka-members", "bangka"], ["bangka-posts", "bangka"], ["bangka-meals", "bangka"], ["bangka-events", "bangka"],
+] as const) {
+  assert(sees(ctx(true, []), key), `${key}: 직무 없는 M0 에게 보여야 합니다(가드가 isM0 || ${role}).`);
+  assert(sees(ctx(false, [role]), key), `${key}: ${role} 직무 보유자에게 보여야 합니다.`);
+  assert(!sees(ctx(false, ["saem"]), key), `${key}: M0 도 ${role} 직무도 아니면 보이면 안 됩니다.`);
+}
+// 인사 파일 — 열람 권한(personnel) 기준. hr·회계 직무만으로는 안 보임.
+for (const key of ["admin-records", "hr-certificates"]) {
+  assert(sees(ctx(true, [], true), key) && sees(ctx(false, [], true), key), `${key}: 인사 파일 열람 보유자(M0 포함)에게 보여야 합니다.`);
+  assert(!sees(ctx(true, []), key), `${key}: 열람 권한 없는 M0 권한등급에는 안 보입니다.`);
   assert(!sees(ctx(false, ["hr", "accounting"]), key), `${key}: hr·회계 직무만으로는 보이면 안 됩니다.`);
 }
-// 서식·일정 담당(hr 직무)은 계약서·의무교육 화면에 들어옵니다(직원별 내용은 가드가 막음).
-for (const key of ["hr-contracts", "hr-trainings"]) {
-  assert(!sees(ctx(true, []), key), `${key}: 직무 없는 M0 의 '담당 업무' 에는 나오면 안 됩니다.`);
-  assert(sees(ctx(false, ["hr"]), key), `${key}: hr 직무에게 보여야 합니다(서식·일정).`);
-  assert(sees(ctx(false, [], true), key), `${key}: 인사 파일 열람 보유자에게 보여야 합니다.`);
-  assert(!sees(ctx(false, ["accounting"]), key), `${key}: 회계 직무만으로는 보이면 안 됩니다.`);
-}
-// 연차 사용촉진 — 직원별 연차는 인사 파일. 회계 직무만으로는 안 보입니다.
-assert(sees(ctx(true, [], true), "accounting-leave-plans"), "관장·부장은 연차 사용촉진을 봅니다.");
-assert(sees(ctx(false, [], true), "accounting-leave-plans"), "인사 파일 열람 보유자는 연차 사용촉진을 봅니다.");
-assert(!sees(ctx(false, ["accounting"]), "accounting-leave-plans"), "회계 직무만으로는 연차 사용촉진이 안 보입니다.");
-assert(!sees(ctx(true, []), "accounting-leave-plans"), "인사 파일 열람이 없는 M0 권한등급에는 안 보입니다.");
-// 급여 — 회계 직무(호봉표·기준값)·인사 파일 열람 둘 다 들어옵니다.
-assert(sees(ctx(false, [], true), "accounting-salary"), "인사 파일 열람 보유자는 급여 화면에 들어옵니다.");
-// 관리자 영역의 인사 파일 항목 — M0 이면서 인사 파일 열람.
-for (const key of ["admin-records", "admin-roles", "admin-certificates"]) {
-  assert(sees(ctx(true, [], true), key), `${key}: 관장·부장에게 보여야 합니다.`);
-  assert(!sees(ctx(true, []), key), `${key}: 인사 파일 열람 없는 M0 권한등급에는 안 보입니다.`);
-  assert(!sees(ctx(false, [], true), key), `${key}: M0 아닌 보유자는 담당 업무 쪽으로 들어옵니다.`);
-}
-assert(
-  sees(ctx(false, ["recruitment"]), "recruitment-manage"),
-  "recruitment 직무는 채용 관리를 봐야 합니다.",
-);
-assert(
-  !sees(ctx(false, ["hr"]), "recruitment-manage"),
-  "hr 직무에게 채용 관리가 보이면 안 됩니다(영역이 다릅니다).",
-);
-
-// --- 3) 공통·관리자 --------------------------------------------------
-assert(sees(ctx(false, []), "common-mail"), "공통은 전 직원에게 보입니다.");
-assert(
-  !sees(ctx(false, ["hr"]), "admin-records"),
-  "관리자 영역은 M0 만 봅니다.",
-);
-assert(sees(ctx(true, []), "admin-contracts"), "M0 는 관리자 영역을 봅니다.");
-
-// --- 4) 직무가 하나도 없는 일반 직원 ----------------------------------
-//   공통만 보이고 '담당 업무'·'관리자 영역' 은 비어 있어야 합니다.
-const plain = ctx(false, []);
-assert(
-  roleMenuGroupsFor(plain, "card").length === 0,
-  "직무가 없으면 '담당 업무' 그룹이 하나도 없어야 합니다.",
-);
-assert(
-  menuItemsFor("admin", plain, "card").length === 0,
-  "직무가 없으면 관리자 영역이 비어야 합니다.",
-);
-assert(
-  menuItemsFor("common", plain, "card").length > 0,
-  "공통은 누구에게나 있어야 합니다.",
-);
-
-// --- 5) 직무 없는 M0 가 보는 '담당 업무' -------------------------------
-//   시설·회계가 나오고(가드가 isM0 를 받아주므로), 채용은 관리자 영역이 맡아
-//   나오지 않습니다. 인사 그룹은 상벌·인사위원회·인사평가(M0 전용, 관장 지시)
-//   때문에 나옵니다 — 그 두 항목이 생기며 이 기대값이 낡아 있었습니다.
-//   방과후아카데미도 가드가 isM0 || bangka 라 나옵니다.
-const m0NoRole = roleMenuGroupsFor(ctx(true, []), "card").map((g) => g.group);
-assert(
-  JSON.stringify(m0NoRole) === JSON.stringify(["facility", "accounting", "hr", "bangka"]),
-  `직무 없는 M0 의 담당 업무 그룹이 예상과 다릅니다: ${m0NoRole.join(",")}`,
-);
-
-// --- 6) 키 중복 방지 ---------------------------------------------------
-const keys = MENU_ITEMS.map((i) => i.key);
-assert(
-  new Set(keys).size === keys.length,
-  "MENU_ITEMS 의 key 가 중복됩니다(화면 React key 로도 쓰입니다).",
-);
-// pending 이 아닌 항목은 경로가 있어야 합니다.
-for (const i of MENU_ITEMS) {
-  assert(
-    i.pending === true || i.href.length > 0,
-    `${i.key}: 경로가 비어 있는데 pending 이 아닙니다.`,
-  );
-}
-
-// --- 7) 사이드바·메인 카드 표시 여부 (2026-10 단일화) --------------------
-//   두 화면이 같은 배열을 읽으므로, 차이는 항목의 sidebar / card 값뿐이어야 합니다.
-const sideOnly = MENU_ITEMS.filter((i) => i.sidebar !== false && i.card === false).map((i) => i.key);
-const cardOnly = MENU_ITEMS.filter((i) => i.card !== false && i.sidebar === false).map((i) => i.key);
-assert(
-  JSON.stringify(sideOnly) === JSON.stringify(["legacy-activities", "legacy-new"]),
-  `사이드바 전용 항목이 예상과 다릅니다: ${sideOnly.join(",")}`,
-);
-assert(cardOnly.length === 0, `메인 카드 전용 항목이 생겼습니다: ${cardOnly.join(",")}`);
-for (const [isM0, roles] of [[true, []], [false, ["hr"]], [false, []]] as const) {
-  const c = { ...ctx(isM0, [...roles]), hasMyTrainings: true };
-  for (const g of ["my", "common", "admin"] as const) {
-    const a = menuItemsFor(g, c, "sidebar").map((i) => i.key).join(",");
-    const b = menuItemsFor(g, c, "card").map((i) => i.key).join(",");
-    assert(a === b, `${g}: 사이드바와 메인 카드의 항목·순서가 다릅니다.
-  ${a}
-  ${b}`);
-  }
-}
-
-// --- 8) 내 정보 그룹(2026-11) — 공통 바로 위, 전 직원, 나 자신에 관한 것 ----------
-assert(
-  MENU_GROUPS.indexOf("my") === MENU_GROUPS.indexOf("common") - 1,
-  "'내 정보' 그룹은 공통 바로 위여야 합니다.",
-);
-const withT = { ...ctx(false, []), hasMyTrainings: true };
-const myKeys = menuItemsFor("my", withT, "sidebar").map((i) => i.key);
-assert(
-  JSON.stringify(myKeys) === JSON.stringify(["my-profile", "my-contracts", "my-certificates", "my-trainings"]),
-  `내 정보 항목이 예상과 다릅니다: ${myKeys.join(",")}`,
-);
-// 옮긴 항목은 공통에 남지 않습니다 — 공통에는 /profile/hr 링크가 없어야 합니다.
-const commonHrefs = menuItemsFor("common", withT, "sidebar").map((i) => i.href);
-assert(
-  !commonHrefs.some((h) => h.startsWith("/profile/")),
-  `공통에 '나 자신' 항목이 남았습니다: ${commonHrefs.filter((h) => h.startsWith("/profile/")).join(",")}`,
-);
-// 주소는 바꾸지 않았습니다 — 인사기록카드 탭 해시 그대로.
-const hrefOf = (k: string) => MENU_ITEMS.find((i) => i.key === k)?.href;
-assert(hrefOf("my-profile") === "/profile/hr", "내 인사기록카드 주소가 바뀌었습니다.");
-assert(hrefOf("my-contracts") === "/profile/hr#contracts", "내 계약서 주소가 바뀌었습니다.");
-assert(hrefOf("my-certificates") === "/profile/hr#my-certificates", "증명서 발급 주소가 바뀌었습니다.");
-assert(hrefOf("my-trainings") === "/profile/hr#my-trainings", "내 의무교육 주소가 바뀌었습니다.");
-// 내 의무교육 — 교육이 있을 때만.
-assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면(undefined) 내 의무교육을 숨겨야 합니다.");
-assert(
-  !sees({ ...ctx(false, []), hasMyTrainings: false }, "my-trainings"),
-  "올해 교육이 없으면 내 의무교육을 숨겨야 합니다.",
-);
-// 직무 없는 일반 직원도 내 정보가 보입니다.
-assert(menuItemsFor("my", ctx(false, []), "card").length > 0, "내 정보는 누구에게나 있어야 합니다.");
-
-// --- 9) 이전 기능(활동일지·활동 작성) — 관장(managerAdmin)에게만 ------------------
-for (const key of ["legacy-activities", "legacy-new"]) {
+assert(!sees(ctx(false, ["accounting"]), "hr-leave-promotion"), "회계 직무만으로는 연차 사용촉진이 안 보입니다.");
+// 감사·평가 — M0 또는 business_admin, 기관방문 통계는 시설 가드도 함께.
+assert(sees(ctx(true, []), "audit-business-years") && sees(ctx(false, ["business_admin"]), "audit-business-years"), "감사·평가는 M0·business_admin 에게 보여야 합니다.");
+assert(!sees(ctx(false, ["hr"]), "audit-business-years"), "감사·평가는 그 밖의 직원에게 안 보입니다.");
+assert(!sees(ctx(false, ["business_admin"]), "audit-visit-stats"), "시설 직무 없는 business_admin 에게 기관방문 통계(가드 isM0||facility)가 보이면 튕깁니다.");
+assert(sees(ctx(false, ["business_admin", "facility"]), "audit-visit-stats"), "business_admin + facility 는 기관방문 통계를 봅니다.");
+// 이전 기능·ERP·관리자 대시보드 — 관장(managerAdmin)만.
+for (const key of ["legacy-activities", "legacy-new", "admin-erp", "admin-console"]) {
   assert(sees({ ...ctx(true, []), isManagerAdmin: true }, key), `${key}: 관장에게는 보여야 합니다.`);
   assert(!sees(ctx(true, [], true), key), `${key}: 관장이 아닌 M0(부장)에게는 숨깁니다.`);
-  assert(!sees(ctx(false, ["hr", "facility"]), key), `${key}: 직원 메뉴에서는 숨깁니다.`);
 }
-const staffTree = buildMenuTree(ctx(false, ["facility"]), {});
-assert(staffTree.legacy.length === 0, "직원의 메뉴 트리에는 '이전 기능' 이 없어야 합니다.");
-const bossTree = buildMenuTree({ ...ctx(true, [], true), isManagerAdmin: true }, {});
-assert(bossTree.legacy.length === 2, "관장의 메뉴 트리에는 '이전 기능' 2개가 있어야 합니다.");
-assert(
-  bossTree.groups[0]?.group === "my" && bossTree.groups[1]?.group === "common",
-  `사이드바 그룹 순서가 예상과 다릅니다: ${bossTree.groups.map((g) => g.group).join(",")}`,
-);
+// 내 의무교육 — 교육이 있을 때만.
+assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 의무교육을 숨깁니다.");
 
-// --- 9-1) ERP 연동 상태(2026-12) — /admin/erp 가드(isManagerAdmin)와 같게 ---------------
-assert(hrefOf("admin-erp") === "/admin/erp", "ERP 연동 상태 주소가 /admin/erp 가 아닙니다.");
-assert(sees({ ...ctx(true, []), isManagerAdmin: true }, "admin-erp"), "admin-erp: 관장·master 에게 보여야 합니다.");
-assert(!sees(ctx(true, [], true), "admin-erp"), "admin-erp: 관장이 아닌 M0(부장)에게는 숨깁니다(페이지가 튕김).");
-assert(!sees(ctx(false, ["hr", "facility"]), "admin-erp"), "admin-erp: 일반 직원에게는 숨깁니다.");
+// --- 6) 트리·문 열림 -----------------------------------------------------
 {
-  const adminKeys = MENU_ITEMS.filter((i) => i.group === "admin").map((i) => i.key);
-  assert(
-    adminKeys.indexOf("admin-erp") >= 0 && adminKeys.indexOf("admin-erp") === adminKeys.indexOf("admin-console") - 1,
-    `admin-erp 는 관리자 대시보드 바로 위여야 합니다: ${adminKeys.join(",")}`,
-  );
+  // 직무 없는 일반 직원 — 내 것·모두의 도구·결재·문서·사업·소통 문만.
+  const plain = buildMenuTree(ctx(false, []), {}).doors.map((d) => d.door);
+  assert(JSON.stringify(plain) === JSON.stringify(["mine", "tools", "docs", "business", "comms"]), `일반 직원의 문이 예상과 다릅니다: ${plain.join(",")}`);
+  // 관장 — 모든 문.
+  const boss = buildMenuTree({ ...ctx(true, [], true), isManagerAdmin: true, canSendSms: true }, {}).doors.map((d) => d.door);
+  assert(JSON.stringify(boss) === JSON.stringify([...MENU_DOORS]), `관장의 문이 예상과 다릅니다: ${boss.join(",")}`);
+  // 준비 중만 있는 문은 열지 않습니다 — business_admin 직무만 있는 직원의 감사·평가는 바로가기가 있어 열림.
+  assert(buildMenuTree(ctx(false, ["business_admin"]), {}).doors.some((d) => d.door === "audit"), "business_admin 에게 감사·평가 문이 열려야 합니다.");
+  // 회계 문 — 예산(준비 중)만 보이는 사람은 없지만, 준비 중만 있으면 닫혀야 합니다.
+  assert(menuItemsForDoor("accounting", ctx(false, ["accounting"])).some((i) => !i.pending), "회계 직무는 회계 문에 들어갈 메뉴가 있어야 합니다.");
+  // 바로가기 원래 문 표시 — 볼 수 있을 때만.
+  const aud = buildMenuTree(ctx(true, []), {}).doors.find((d) => d.door === "audit")!;
+  assert(aud.items.find((i) => i.key === "audit-business-years")?.homeDoor === "사업", "감사·평가 바로가기에 원래 문(사업)이 표시돼야 합니다.");
+  const toolsPlain = buildMenuTree(ctx(false, []), {}).doors.find((d) => d.door === "tools")!;
+  assert(toolsPlain.items.find((i) => i.key === "common-mutual")?.homeDoor === undefined, "상조회 관리를 못 보는 직원에게 '원래 문' 표시가 나오면 안 됩니다.");
+  // 배지 — 문 합계, 바로가기는 두 번 세지 않음.
+  const b = buildMenuTree(ctx(true, [], true), { "/mail": 3, "/hr/certificates": 2, "/seal-register": 1 });
+  assert(b.doors.find((d) => d.door === "comms")?.badge === 3, "소통·홍보 문 배지가 메일 미처리 수가 아닙니다.");
+  assert(b.doors.find((d) => d.door === "people")?.badge === 2, "사람 문 배지가 증명서 승인 대기 수가 아닙니다.");
 }
 
-// --- 10) 공통 소제목 4개(2026-11) — 순서·소속·연속 -----------------------------
-const EXPECT_SECTIONS: [string, string[]][] = [
-  ["소통", ["common-mail", "common-sms", "common-press-news"]],
-  ["사업·프로그램", ["common-business-results", "common-business-years", "common-clubs", "saem-instructors"]],
-  ["대장·자료", ["common-org-records", "common-seal-register", "common-partners", "common-cards"]],
-  ["함께 보기", ["common-duty-board", "common-mutual", "common-credentials"]],
-];
-assert(
-  JSON.stringify([...COMMON_SECTIONS]) === JSON.stringify(EXPECT_SECTIONS.map(([s]) => s)),
-  `공통 소제목 순서가 예상과 다릅니다: ${COMMON_SECTIONS.join(",")}`,
-);
-const commonAll = MENU_ITEMS.filter((i) => i.group === "common");
-assert(commonAll.length === 14, `공통 항목 수가 14개가 아닙니다: ${commonAll.length}`);
-assert(
-  JSON.stringify(commonAll.map((i) => i.key)) === JSON.stringify(EXPECT_SECTIONS.flatMap(([, ks]) => ks)),
-  `공통 항목 순서가 소제목 순서와 다릅니다: ${commonAll.map((i) => i.key).join(",")}`,
-);
-for (const [sec, ks] of EXPECT_SECTIONS) {
-  for (const k of ks) {
-    assert(MENU_ITEMS.find((i) => i.key === k)?.section === sec, `${k}: 소제목이 '${sec}' 이 아닙니다.`);
-  }
-}
-assert(
-  MENU_ITEMS.filter((i) => i.group !== "common").every((i) => i.section == null),
-  "소제목은 공통에만 씁니다.",
-);
-// 권한 조건은 그대로 — 문자 발송만 smsSender, 나머지는 전 직원.
-assert(
-  commonAll.every((i) => (i.key === "common-sms" ? i.show.kind === "smsSender" : i.show.kind === "everyone")),
-  "공통 항목의 권한 조건이 바뀌었습니다.",
-);
-// 트리에도 소제목이 실려 내려갑니다(사이드바·드로어가 같은 값을 그림).
-const treeCommon = buildMenuTree({ ...ctx(false, []), canSendSms: true }, {}).groups.find((g) => g.group === "common");
-assert(
-  JSON.stringify([...new Set(treeCommon?.items.map((i) => i.section))]) === JSON.stringify([...COMMON_SECTIONS]),
-  "메뉴 트리의 공통 소제목이 예상과 다릅니다.",
-);
-
-// --- 11) 해시 선택 표시 — /profile/hr 안 탭 해시에 맞는 '내 정보' 항목 하나만 ----------
+// --- 7) 현재 위치 → 문 자동 판단 -------------------------------------------
 {
-  const t = buildMenuTree(ctx(false, []), {});
   const empty = new URLSearchParams();
-  const at = (hash: string) => findActive(t.groups, t.legacy, "/profile/hr", empty, hash).key;
-  assert(at("") === "my-profile", "해시 없으면 내 인사기록카드가 켜져야 합니다.");
-  assert(at("#contracts") === "my-contracts", "#contracts 면 내 계약서가 켜져야 합니다.");
-  assert(at("#my-certificates") === "my-certificates", "#my-certificates 면 증명서 발급이 켜져야 합니다.");
-  assert(at("#certs") === "my-certificates", "탭이 쓰는 #certs 도 증명서 발급으로 잡혀야 합니다.");
-  assert(at("#duty-record") === "my-profile", "#duty-record(복무 기록 탭)은 내 인사기록카드로 잡혀야 합니다.");
-  const tt = buildMenuTree({ ...ctx(false, []), hasMyTrainings: true }, {});
-  assert(
-    findActive(tt.groups, tt.legacy, "/profile/hr", empty, "#my-trainings").key === "my-trainings",
-    "#my-trainings 면 내 의무교육이 켜져야 합니다.",
-  );
-  assert(
-    findActive(tt.groups, tt.legacy, "/mail", empty, "#contracts").key === "common-mail",
-    "다른 경로에서는 해시가 선택에 끼어들면 안 됩니다.",
-  );
+  const boss = buildMenuTree({ ...ctx(true, [], true), isManagerAdmin: true, canSendSms: true }, {});
+  const at = (t: typeof boss, p: string, q = "", h = "") => findActive(t, p, new URLSearchParams(q), h);
+  assert(at(boss, "/").door === "", "메인에서는 어느 문도 켜지지 않아야 합니다(문 목록).");
+  assert(at(boss, "/business-years").door === "business", "연도별 사업은 사업 문(원래 집)이 켜져야 합니다.");
+  assert(at(boss, "/hr/facility/institution-visits", "tab=stats").door === "facility", "기관방문 통계 탭은 시설·안전 문(원래 집)이어야 합니다.");
+  assert(at(boss, "/hr", "tab=records").key === "admin-records", "/hr?tab=records 는 직원 인사관리(사람 문)여야 합니다.");
+  assert(at(boss, "/hr", "").key === "admin-records", "/hr(탭 없음)은 records 로 열리므로 직원 인사관리여야 합니다.");
+  assert(at(boss, "/hr", "tab=recruitment").key === "recruitment-manage", "/hr?tab=recruitment 는 채용 관리여야 합니다.");
+  assert(at(boss, "/hr/mutual/ledger").door === "people", "상조회 관리를 볼 수 있으면 사람 문이 켜져야 합니다.");
+  const plain = buildMenuTree(ctx(false, []), {});
+  assert(at(plain, "/hr/mutual/ledger").door === "tools", "일반 직원은 상조회 화면에서 모두의 도구가 켜져야 합니다.");
+  assert(at(plain, "/profile/hr").key === "my-profile" && at(plain, "/profile/hr").door === "mine", "/profile/hr 는 내 것 문이어야 합니다.");
+  assert(at(plain, "/profile/hr", "", "#contracts").key === "my-contracts", "#contracts 면 내 계약서가 켜져야 합니다.");
+  assert(at(plain, "/profile/hr", "", "#certs").key === "my-certificates", "탭이 쓰는 #certs 도 증명서 발급으로 잡혀야 합니다.");
+  assert(at(plain, "/profile/hr", "", "#duty-record").key === "my-profile", "#duty-record 은 내 인사기록카드로 잡혀야 합니다.");
+  assert(at(plain, "/mail", "", "#contracts").key === "common-mail", "다른 경로에서는 해시가 선택에 끼어들면 안 됩니다.");
+  assert(at(boss, "/hr/facility/safety/123").key === "facility-safety", "하위 경로도 그 항목으로 잡혀야 합니다.");
+  void empty;
 }
 
-// --- 12) 상단 검색 — 관리 동작 찾기·초성·권한 ----------------------------------------
+// --- 8) 상단 검색 — 관리 동작 찾기·초성·권한 ----------------------------------------
 {
   const boss: MenuContext = { ...ctx(true, [], true), isManagerAdmin: true, canSendSms: true };
   const staff = ctx(false, []);
@@ -319,38 +323,41 @@ assert(
   assert(top(bi, "연차 사용촉진")[0] === "/hr/leave-plans", "'연차 사용촉진' 은 /hr/leave-plans 여야 합니다.");
   assert(top(bi, "백업")[0] === "/hr/backup", "'백업' 은 /hr/backup 이어야 합니다.");
   assert(top(bi, "ㅇㅊ ㅊㅈ")[0] === "/hr/leave-plans", "초성 'ㅇㅊ ㅊㅈ' 은 연차 사용촉진이어야 합니다.");
+  assert(top(si, "비밀번호 변경")[0] === "/profile/password", "'비밀번호 변경' 은 /profile/password 여야 합니다.");
+  assert(top(si, "공지")[0] === "/announcements", "'공지' 로 공지사항이 나와야 합니다.");
+  // 같은 주소·이름은 한 번만(감사·평가 바로가기가 원래 항목과 겹치지 않게).
+  assert(bi.filter((e) => e.href === "/business-years").length === 1, "연도별 사업이 검색에 두 번 나옵니다.");
+  assert(bi.find((e) => e.href === "/business-years")?.where === "사업", "연도별 사업의 검색 분류는 원래 문(사업)이어야 합니다.");
   // 권한 — 일반 직원에게는 관리 동작이 보이지 않습니다(브라우저로 내려가지도 않음).
   const hrefsOf = (idx: typeof si) => new Set(idx.map((e) => e.href));
-  for (const h of ["/admin/erp", "/hr/backup", "/admin/sensitive", "/hr/seal", "/sms", "/admin?tab=accounts"]) {
+  for (const h of ["/admin/erp", "/hr/backup", "/admin/sensitive", "/hr/seal", "/sms", "/admin?tab=accounts", "/press-news/homepage"]) {
     assert(!hrefsOf(si).has(h), `일반 직원 검색 대상에 ${h} 가 있으면 안 됩니다.`);
   }
   assert(top(si, "백업").length === 0 && top(si, "기관방문 과거").length === 0, "일반 직원에게 백업·과거 자료 가져오기가 검색되면 안 됩니다.");
-  // 시설관리 직무만 — 기관방문 결과 확인·통계는 보이고, 과거 자료 가져오기(관장·master)는 안 보임.
   const fac = buildSearchIndex(ctx(false, ["facility"]));
   assert(fac.some((e) => e.key === "act-visit-check") && !fac.some((e) => e.key === "act-visit-backfill"), "시설관리 직무 검색 권한이 어긋납니다.");
-  // 기관방문 대장 출력(시설관리)·마감(관장·master).
   const keysOf = (idx: typeof bi, q: string) => searchEntries(idx, q, 5).map((e) => e.key);
   assert(keysOf(bi, "기관방문 대장 출력")[0] === "act-visit-ledger-print", "'기관방문 대장 출력' 첫 결과는 대장 출력이어야 합니다.");
   assert(keysOf(bi, "기관방문 마감")[0] === "act-visit-ledger-close", "'기관방문 마감' 첫 결과는 대장 마감이어야 합니다.");
-  assert(keysOf(fac, "기관방문 대장 출력").includes("act-visit-ledger-print"), "시설관리 직무에게 대장 출력이 검색돼야 합니다.");
   assert(!fac.some((e) => e.key === "act-visit-ledger-close"), "시설관리 직무(관장 아님)에게 대장 마감이 검색되면 안 됩니다.");
-  // 부장(M0, 관리자 대시보드 아님) — managerAdmin 동작은 안 보임.
   const bujang = buildSearchIndex(ctx(true, [], true));
   assert(!bujang.some((e) => e.href === "/admin/erp"), "M0(관장 아님)에게 ERP 동기화가 검색되면 안 됩니다.");
-  // 바로가기 key 는 메뉴 key 와도 겹치지 않아야 합니다(React key).
+  // 바로가기 key 는 메뉴 key 와도 겹치지 않아야 합니다(React key). 메뉴가 된 주소는 바로가기에서 뺐습니다.
   const allKeys = [...MENU_ITEMS.map((i) => i.key), ...SEARCH_SHORTCUTS.map((s) => s.key)];
   assert(new Set(allKeys).size === allKeys.length, "검색 바로가기 key 가 중복됩니다.");
   assert(SEARCH_SHORTCUTS.every((s) => s.href.startsWith("/")), "검색 바로가기 경로가 비었습니다.");
+  for (const h of ["/hr/backup", "/admin/sensitive", "/press-news/homepage", "/profile/password"]) {
+    assert(!SEARCH_SHORTCUTS.some((s) => s.href === h), `${h} 는 이제 메뉴 항목이라 검색 바로가기에서 빠져야 합니다.`);
+  }
 }
 
-console.log(`✓ isM0 || 직무 항목 ${M0_OR_ROLE.length}개 — 직무 없는 M0 도 보임`);
-console.log("✓ 직무 전용 항목은 M0 의 담당 업무에 끼어들지 않음");
-console.log("✓ 직무 없는 일반 직원 — 공통만, 담당 업무·관리자 영역 없음");
-console.log(`✓ key 중복 없음(${keys.length}개) · 경로 누락 없음`);
-console.log("✓ 사이드바·메인 카드 — 차이는 표시 여부(활동일지 계열 사이드바 전용)뿐");
-console.log("✓ 내 정보 — 공통 바로 위, 4개 항목, 주소 그대로, 공통에 /profile 링크 없음");
-console.log("✓ 이전 기능 — 관장에게만, 직원 메뉴에서 숨김");
-console.log("✓ 공통 소제목 4개 — 순서·소속·권한 그대로, 트리에 실림");
-console.log("✓ /profile/hr 해시별 선택 표시 — 탭에 맞는 '내 정보' 항목 하나");
+console.log(`✓ key 중복 없음(${keys.length}개) · 경로 누락 없음 · 문 순서대로`);
+console.log("✓ 모든 주소가 정확히 한 문에만(바로가기 제외)");
+console.log("✓ 문 10개 배정 — 설계_메뉴_문배정 그대로");
+console.log("✓ 같은 주소 합친 뒤에도 예전에 보이던 사람은 여전히 봄(채용 제외)");
+console.log("✓ 채용은 M0 만 — 메뉴·검색");
+console.log("✓ isM0 || 직무 · 인사 파일 · 감사·평가 · 관장 전용 조건");
+console.log("✓ 문 열림(볼 메뉴가 있을 때만)·배지 합계·원래 문 표시");
+console.log("✓ 지금 주소 → 문 자동 판단(바로가기보다 원래 집 우선)");
 console.log("✓ 상단 검색 — 관리 동작·초성 검색, 권한 없는 항목 제외");
 console.log("\n메뉴 노출 조건 검증 통과");

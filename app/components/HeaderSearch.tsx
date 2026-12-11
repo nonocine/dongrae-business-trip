@@ -58,14 +58,17 @@ export default function HeaderSearch({ entries }: { entries: SearchEntry[] }) {
         onClick={() => setOpen(true)}
         aria-label="메뉴·기능 검색"
         title="메뉴·기능 검색 (Ctrl+K)"
-        className="inline-flex h-9 items-center gap-1.5 rounded-full px-2 text-sm text-ink-muted transition hover:bg-surface md:border md:border-line md:px-3"
+        // 2026-12 — 아이콘 버튼 대신 눈에 띄는 넓은 검색칸 모양(누르면 검색 창이 열립니다).
+        className="flex h-10 w-full items-center gap-2 rounded-full border border-navy/30 bg-surface px-4 text-left text-sm text-ink-muted shadow-sm transition hover:border-navy hover:bg-navy-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy"
       >
-        <svg aria-hidden viewBox="0 0 20 20" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2">
+        <svg aria-hidden viewBox="0 0 20 20" className="h-4 w-4 shrink-0 text-navy" fill="none" stroke="currentColor" strokeWidth="2">
           <circle cx="8.5" cy="8.5" r="5.5" />
           <path d="m13 13 4 4" strokeLinecap="round" />
         </svg>
-        <span className="hidden text-xs md:inline">기능 찾기</span>
-        <kbd className="hidden rounded border border-line px-1 text-[10px] text-ink-hint lg:inline">Ctrl K</kbd>
+        <span className="min-w-0 flex-1 truncate">
+          기능 찾기<span className="hidden sm:inline"> — 메뉴 이름·하려는 일로 검색</span> (초성도 됩니다)
+        </span>
+        <kbd className="hidden shrink-0 rounded border border-line bg-card px-1.5 text-[10px] text-ink-hint md:inline">Ctrl K</kbd>
       </button>
 
       {open && (

@@ -98,9 +98,11 @@ export type HrAccess = {
 };
 
 // 직무 → 열어 줄 영역. (인사 영역은 직무가 아니라 personnel 판정 — 아래)
-const HR_SCOPE_BY_ROLE: Record<string, HrScope> = {
-  recruitment: "recruitment",
-};
+// ★ 2026-12 관장 결정: 채용 영역(recruitment)은 M0 만 — recruitment 직무로는 더 이상 열리지 않습니다.
+//   (메뉴 lib/menu.ts recruitment-manage·검색·첫 화면 배너와 같은 기준. 배정된 면접 심사위원은
+//    app/recruitment/[slug]/interview 가 judge 배정으로 따로 통과시킵니다.)
+//   직무 → 영역 매핑이 다시 생기면 여기에 넣습니다.
+const HR_SCOPE_BY_ROLE: Record<string, HrScope> = {};
 
 // 접근 컨텍스트 — 권한이 없으면 null.
 async function resolveHrAccess(): Promise<HrAccess | null> {

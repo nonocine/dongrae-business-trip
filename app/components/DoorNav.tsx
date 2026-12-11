@@ -1,0 +1,216 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { MENU_HOME, type MenuNavDoor, type MenuNavItem, type MenuTree } from "@/lib/menuTree";
+import { findActive } from "@/lib/menuActive";
+import { goToHash, useLocationHash } from "@/lib/useLocationHash";
+
+// =====================================================================
+// 문(door) 메뉴 — PC 좌측 사이드바와 폰 드로어가 같은 컴포넌트를 씁니다(2026-12).
+//
+//   · 첫 화면(어느 문에도 속하지 않는 주소)에서는 '문 목록' 을 보여 줍니다.
+//   · 어떤 문의 화면에 있으면 그 문의 메뉴만 + 맨 위 "← 전체 문".
+//     지금 어느 문인지는 주소로 자동 판단합니다(lib/menuActive findActive).
+//   · 문 목록에서 문을 누르면 이동 없이 그 문의 메뉴를 펼쳐 보여 줍니다.
+//     이 선택은 '지금 주소' 에 묶여 있어, 다른 화면으로 가면 다시 주소 기준으로 돌아갑니다.
+//   · 내 것(mine)은 이름 칩 아래에 있으므로 문 목록에는 넣지 않습니다
+//     (그 화면에 있을 때는 내 것 메뉴를 보여 줍니다).
+// =====================================================================
+
+type Variant = "sidebar" | "drawer";
+
+export default function DoorNav({
+  tree,
+  variant,
+  onGo,
+}: {
+  tree: MenuTree;
+  variant: Variant;
+  // 드로어 — 링크를 누르면 닫습니다.
+  onGo?: () => void;
+}) {
+  const pathname = usePathname() ?? "/";
+  const search = useSearchParams();
+  const hash = useLocationHash();
+  const active = findActive(tree, pathname, search, hash);
+  const here = `${pathname}?${search.toString()}${hash}`;
+
+  // 사용자가 고른 문(null = 전체 문 목록) — 고른 그 주소에서만 유효합니다.
+  const [picked, setPicked] = useState<{ door: string | null; at: string } | null>(null);
+  const [legacyOpen, setLegacyOpen] = useState<boolean | null>(null);
+  const currentDoor = picked && picked.at === here ? picked.door : active.door || null;
+  const door = currentDoor ? tree.doors.find((d) => d.door === currentDoor) : undefined;
+
+  const rowPad = variant === "drawer" ? "px-3 py-2.5" : "px-2.5 py-1.5";
+
+  if (!door) {
+    const work = tree.doors.filter((d) => d.door !== "mine" && d.door !== "tools");
+    const tools = tree.doors.find((d) => d.door === "tools");
+    return (
+      <div className="flex flex-col gap-0.5">
+        <NavLink
+          item={{ key: MENU_HOME.key, label: MENU_HOME.label, href: MENU_HOME.href, icon: MENU_HOME.icon, desc: "" }}
+          active={pathname === "/"}
+          pathname={pathname}
+          rowPad={rowPad}
+          onGo={onGo}
+        />
+        <p className={`pt-2 pb-0.5 text-[11px] font-bold tracking-wide text-navy ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
+          업무 문
+        </p>
+        {work.map((d) => (
+          <DoorRow key={d.door} door={d} rowPad={rowPad} onOpen={() => setPicked({ door: d.door, at: here })} />
+        ))}
+        {tools && (
+          <div className="mt-2 border-t border-line pt-2">
+            <DoorRow door={tools} rowPad={rowPad} onOpen={() => setPicked({ door: tools.door, at: here })} />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const normal = door.items.filter((i) => !i.legacy);
+  const legacy = door.items.filter((i) => i.legacy);
+  const legacyShown = legacyOpen ?? legacy.some((i) => i.key === active.key);
+
+  return (
+    <div className="flex flex-col gap-0.5">
+      <button
+        type="button"
+        onClick={() => setPicked({ door: null, at: here })}
+        className={`flex items-center gap-1.5 rounded-lg text-left text-xs font-semibold text-ink-muted transition hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
+      >
+        <span aria-hidden>←</span> 전체 문
+      </button>
+      <p className={`flex items-center gap-1.5 pt-1.5 pb-1 text-sm font-bold text-navy ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
+        <span aria-hidden className="text-base">
+          {door.icon}
+        </span>
+        {door.label}
+      </p>
+      {normal.map((it, i) => (
+        <div key={it.key}>
+          {it.section && it.section !== normal[i - 1]?.section && (
+            <p className={`pb-0.5 pt-1.5 text-[10px] font-semibold text-ink-hint ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
+              {it.section}
+            </p>
+          )}
+          <NavLink item={it} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} />
+        </div>
+      ))}
+      {legacy.length > 0 && (
+        <div className="mt-2 border-t border-line pt-2">
+          <button
+            type="button"
+            aria-expanded={legacyShown}
+            onClick={() => setLegacyOpen(!legacyShown)}
+            className={`flex w-full items-center justify-between rounded-lg pb-1 text-left text-[11px] font-semibold text-ink-hint hover:bg-surface ${variant === "drawer" ? "px-3" : "px-2.5"}`}
+          >
+            이전 기능
+            <span aria-hidden className={`text-[10px] transition-transform ${legacyShown ? "rotate-90" : ""}`}>
+              ▶
+            </span>
+          </button>
+          {legacyShown &&
+            legacy.map((it) => (
+              <NavLink key={it.key} item={it} active={it.key === active.key} muted pathname={pathname} rowPad={rowPad} onGo={onGo} />
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 문 목록의 한 줄 — 누르면 그 문의 메뉴를 펼칩니다(이동 없음).
+function DoorRow({ door, rowPad, onOpen }: { door: MenuNavDoor; rowPad: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={door.desc}
+      className={`flex w-full items-center gap-2 rounded-lg text-left text-sm font-semibold text-ink-body transition hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
+    >
+      <span aria-hidden className="shrink-0 text-base">
+        {door.icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{door.label}</span>
+      {door.badge > 0 && (
+        <span className="shrink-0 rounded-full bg-stamp-soft px-1.5 py-0.5 text-[10px] font-bold text-stamp">
+          {door.badge > 999 ? "999+" : door.badge}
+        </span>
+      )}
+      <span aria-hidden className="shrink-0 text-[10px] text-ink-hint">
+        ▶
+      </span>
+    </button>
+  );
+}
+
+// 메뉴 한 줄 — 일반/이전 기능/준비 중을 같은 모양으로 그립니다.
+function NavLink({
+  item,
+  active,
+  muted,
+  pathname,
+  rowPad,
+  onGo,
+}: {
+  item: MenuNavItem;
+  active: boolean;
+  muted?: boolean;
+  pathname: string;
+  rowPad: string;
+  onGo?: () => void;
+}) {
+  const body = (
+    <>
+      <span aria-hidden className="shrink-0 text-base">
+        {item.icon}
+      </span>
+      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+      {item.homeDoor && <span className="shrink-0 text-[10px] text-ink-hint">↗ {item.homeDoor}</span>}
+      {!!item.badge && item.badge > 0 && (
+        <span
+          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+            active ? "bg-navy text-white" : "bg-stamp-soft text-stamp"
+          }`}
+        >
+          {item.badge > 999 ? "999+" : item.badge}
+        </span>
+      )}
+      {item.pending && (
+        <span className="shrink-0 rounded-full bg-line px-1.5 py-0.5 text-[10px] font-semibold text-ink-hint">준비 중</span>
+      )}
+    </>
+  );
+
+  if (item.pending) {
+    return (
+      <span className={`flex cursor-not-allowed items-center gap-2 rounded-lg text-sm text-ink-hint ${rowPad}`}>{body}</span>
+    );
+  }
+  return (
+    <Link
+      href={item.href}
+      title={item.desc || undefined}
+      // 같은 페이지 해시 이동(/profile/hr#contracts ↔ #my-trainings)은 직접 옮겨 탭이 바뀌게.
+      onClick={(e) => {
+        if (goToHash(item.href, pathname)) e.preventDefault();
+        onGo?.();
+      }}
+      aria-current={active ? "page" : undefined}
+      className={`flex items-center gap-2 rounded-lg text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad} ${
+        active
+          ? "bg-navy-soft font-bold text-navy"
+          : muted
+            ? "text-ink-muted hover:bg-surface"
+            : "font-medium text-ink-body hover:bg-surface"
+      }`}
+    >
+      {body}
+    </Link>
+  );
+}
