@@ -10,7 +10,7 @@ import { badgeNavy, cardCls, inputCls, labelCls, tableHeadCls, tableRowCls } fro
 import { won } from "@/lib/businessYearOptions";
 import type { BusinessYearData, YearSubsidy } from "@/lib/businessYearData";
 import { addSubsidy, removeSubsidy, saveSubsidy } from "./actions";
-import { LocalPager, MoneyInput, MsgLine, PAGE_SIZE, digitsOf, type Msg } from "./shared";
+import { LocalPager, MoneyInput, MsgLine, PAGE_SIZE, digitsOf, setQuery, useQueryParams, useDirtyFlag, type Msg } from "./shared";
 
 const AMOUNTS = [
   ["amount_national", "국비"],
@@ -86,7 +86,11 @@ const toInput = (f: SubForm) => ({
 const period = (a: string | null, b: string | null) => (a || b ? `${a ?? ""} ~ ${b ?? ""}` : "");
 
 export default function SubsidiesTab({ data, canManage }: { data: BusinessYearData; canManage: boolean }) {
-  const [page, setPage] = useState(1);
+  // 쪽 번호 = ?spage=.
+  const sp = useQueryParams();
+  const spg = Number(sp?.get("spage"));
+  const page = Number.isInteger(spg) && spg > 0 ? spg : 1;
+  const setPage = (p: number) => setQuery({ spage: p > 1 ? String(p) : null }, "push");
   const [editing, setEditing] = useState<string | "new" | null>(null);
   const list = data.subsidies;
   const last = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
@@ -249,6 +253,7 @@ export default function SubsidiesTab({ data, canManage }: { data: BusinessYearDa
 function SubsidyEditor({ year, row, onDone }: { year: number; row: YearSubsidy | null; onDone: () => void }) {
   const router = useRouter();
   const [form, setForm] = useState<SubForm>(() => (row ? formOf(row) : EMPTY));
+  useDirtyFlag("subsidy-editor", JSON.stringify(form) !== JSON.stringify(row ? formOf(row) : EMPTY));
   const [msg, setMsg] = useState<Msg>(null);
   const [pending, start] = useTransition();
   const set = <K extends keyof SubForm>(k: K, v: SubForm[K]) => setForm((f) => ({ ...f, [k]: v }));

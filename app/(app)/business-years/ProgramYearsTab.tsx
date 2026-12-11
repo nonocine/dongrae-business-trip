@@ -3,7 +3,7 @@
 // [연도별 사업] 탭 — 검색·필터 → 분류별 목록(20개씩) → 상세·수정.
 //   조회·추가·수정은 재직 직원 누구나, 삭제는 canManage(관장·부장·사업 관리 담당)만.
 //   삭제는 연도별 사업 행만 지우고 사업 등록부(business_programs)는 그대로 둡니다.
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Tabs from "@/app/components/Tabs";
 import Button from "@/app/components/Button";
@@ -16,6 +16,7 @@ import {
   cardCls,
   inputCls,
   labelCls,
+  noticeWarning,
   tableHeadCls,
   tableRowCls,
   rowLinkCls,
@@ -32,7 +33,21 @@ import {
 } from "@/lib/businessYearOptions";
 import type { BusinessYearData, ProgramYear } from "@/lib/businessYearData";
 import { addProgramYear, removeProgramYear, saveProgramYear } from "./actions";
-import { LocalPager, MoneyInput, MsgLine, PAGE_SIZE, digitsOf, type Msg } from "./shared";
+import {
+  LocalPager,
+  MoneyInput,
+  MsgLine,
+  PAGE_SIZE,
+  clearUnsaved,
+  confirmLeave,
+  digitsOf,
+  leaveProgramDetail,
+  openProgramDetail,
+  setQuery,
+  useQueryParams,
+  useDirtyFlag,
+  type Msg,
+} from "./shared";
 
 const NO_GOAL = "__none__";
 
@@ -156,15 +171,37 @@ export default function ProgramYearsTab({
   data: BusinessYearData;
   canManage: boolean;
 }) {
-  const [q, setQ] = useState("");
-  const [fGoal, setFGoal] = useState("");
-  const [fType, setFType] = useState("");
-  const [fAudit, setFAudit] = useState("");
-  const [fManager, setFManager] = useState("");
-  const [fStatus, setFStatus] = useState("");
-  const [page, setPage] = useState(1);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 화면 상태는 주소에서 읽습니다 — ?q ?goal ?type ?audit ?mgr ?status ?page ?edit (shared.tsx setQuery).
+  const sp = useQueryParams();
+  const urlQ = sp?.get("q") ?? "";
+  const fGoal = sp?.get("goal") ?? "";
+  const fType = sp?.get("type") ?? "";
+  const fAudit = sp?.get("audit") ?? "";
+  const fManager = sp?.get("mgr") ?? "";
+  const fStatus = sp?.get("status") ?? "";
+  const pageParam = Number(sp?.get("page"));
+  const page = Number.isInteger(pageParam) && pageParam > 0 ? pageParam : 1;
+  const selectedId = sp?.get("edit") || null;
   const [adding, setAdding] = useState(false);
+
+  // 검색어는 입력 칸에 바로 반영하고, 주소에는 잠시 뒤 replace(글자마다 기록이 쌓이지 않게).
+  //   뒤로 가기 등으로 주소의 q 가 바뀌면 입력 칸도 따라갑니다.
+  const [q, setQ] = useState(urlQ);
+  const [seenQ, setSeenQ] = useState(urlQ);
+  if (seenQ !== urlQ) {
+    setSeenQ(urlQ);
+    setQ(urlQ);
+  }
+  useEffect(() => {
+    if (q === urlQ) return;
+    const t = window.setTimeout(() => setQuery({ q: q.trim() ? q : null, page: null }, "replace"), 300);
+    return () => window.clearTimeout(t);
+  }, [q, urlQ]);
+  const setFilter = (key: string, v: string) => setQuery({ [key]: v || null, page: null }, "replace");
+  const setPage = (p: number) => {
+    setQuery({ page: p > 1 ? String(p) : null }, "push");
+    window.scrollTo({ top: 0 });
+  };
 
   const goalById = useMemo(() => new Map(data.goals.map((g) => [g.id, g])), [data.goals]);
   const subById = useMemo(() => new Map(data.subsidies.map((s) => [s.id, s])), [data.subsidies]);
@@ -234,11 +271,6 @@ export default function ProgramYearsTab({
     g.rows.push(p);
   }
 
-  const resetPage = <T,>(fn: (v: T) => void) => (v: T) => {
-    fn(v);
-    setPage(1);
-  };
-
   const selected = selectedId ? data.programYears.find((p) => p.id === selectedId) ?? null : null;
   if (selected) {
     return (
@@ -247,23 +279,31 @@ export default function ProgramYearsTab({
         data={data}
         row={selected}
         canManage={canManage}
-        onClose={() => setSelectedId(null)}
+        onClose={(afterLeave) => leaveProgramDetail(selected.id, afterLeave)}
       />
     );
   }
 
   return (
     <div className="space-y-4">
+      {selectedId && (
+        <p className={noticeWarning}>
+          열려던 사업을 {data.year}년 목록에서 찾지 못했습니다(방금 추가했다면 잠시 뒤 열립니다).{" "}
+          <button type="button" className="underline" onClick={() => setQuery({ edit: null }, "replace")}>
+            목록 보기
+          </button>
+        </p>
+      )}
       {/* 검색·필터 */}
       <section className={cardCls} aria-label="검색·필터">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
           <label className={`${labelCls} col-span-2 md:col-span-3 lg:col-span-1`}>
             검색(이름·별칭)
-            <input className={inputCls} value={q} onChange={(e) => resetPage(setQ)(e.target.value)} placeholder="사업명" />
+            <input className={inputCls} value={q} onChange={(e) => setQ(e.target.value)} placeholder="사업명" />
           </label>
           <label className={labelCls}>
             분류
-            <select className={inputCls} value={fGoal} onChange={(e) => resetPage(setFGoal)(e.target.value)}>
+            <select className={inputCls} value={fGoal} onChange={(e) => setFilter("goal", e.target.value)}>
               <option value="">전체</option>
               {data.goals.map((g) => (
                 <option key={g.id} value={g.id}>
@@ -275,7 +315,7 @@ export default function ProgramYearsTab({
           </label>
           <label className={labelCls}>
             유형
-            <select className={inputCls} value={fType} onChange={(e) => resetPage(setFType)(e.target.value)}>
+            <select className={inputCls} value={fType} onChange={(e) => setFilter("type", e.target.value)}>
               <option value="">전체</option>
               {PROGRAM_TYPES.map((t) => (
                 <option key={t.value} value={t.value}>
@@ -286,7 +326,7 @@ export default function ProgramYearsTab({
           </label>
           <label className={labelCls}>
             행감 분류
-            <select className={inputCls} value={fAudit} onChange={(e) => resetPage(setFAudit)(e.target.value)}>
+            <select className={inputCls} value={fAudit} onChange={(e) => setFilter("audit", e.target.value)}>
               <option value="">전체</option>
               {AUDIT_CATEGORIES.map((a) => (
                 <option key={a} value={a}>
@@ -297,7 +337,7 @@ export default function ProgramYearsTab({
           </label>
           <label className={labelCls}>
             담당자
-            <select className={inputCls} value={fManager} onChange={(e) => resetPage(setFManager)(e.target.value)}>
+            <select className={inputCls} value={fManager} onChange={(e) => setFilter("mgr", e.target.value)}>
               <option value="">전체</option>
               {managerOptions.map((d) => (
                 <option key={d.id} value={d.id}>
@@ -308,7 +348,7 @@ export default function ProgramYearsTab({
           </label>
           <label className={labelCls}>
             상태
-            <select className={inputCls} value={fStatus} onChange={(e) => resetPage(setFStatus)(e.target.value)}>
+            <select className={inputCls} value={fStatus} onChange={(e) => setFilter("status", e.target.value)}>
               <option value="">전체</option>
               {PROGRAM_YEAR_STATUSES.map((s) => (
                 <option key={s.value} value={s.value}>
@@ -349,7 +389,7 @@ export default function ProgramYearsTab({
           data={data}
           onDone={(id) => {
             setAdding(false);
-            setSelectedId(id);
+            openProgramDetail(id);
           }}
         />
       )}
@@ -395,11 +435,11 @@ export default function ProgramYearsTab({
                         key={p.id}
                         className={`${tableRowCls} ${rowLinkCls}`}
                         tabIndex={0}
-                        onClick={() => setSelectedId(p.id)}
+                        onClick={() => openProgramDetail(p.id)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
                             e.preventDefault();
-                            setSelectedId(p.id);
+                            openProgramDetail(p.id);
                           }
                         }}
                       >
@@ -437,7 +477,7 @@ export default function ProgramYearsTab({
               <ul className="divide-y divide-rule md:hidden">
                 {g.rows.map((p) => (
                   <li key={p.id}>
-                    <button type="button" className={`w-full px-4 py-3 text-left ${rowLinkCls}`} onClick={() => setSelectedId(p.id)}>
+                    <button type="button" className={`w-full px-4 py-3 text-left ${rowLinkCls}`} onClick={() => openProgramDetail(p.id)}>
                       <div className="flex items-start justify-between gap-2">
                         <span className="font-medium text-ink">
                           {nameOf(p)}
@@ -620,6 +660,7 @@ function AddProgramYear({ data, onDone }: { data: BusinessYearData; onDone: (id:
 // 상세·수정 — 기본 / 감사·평가 / 계획·예산 / 성과지표 / 메모
 // ---------------------------------------------------------------------
 type DetailTab = "basic" | "audit" | "plan" | "kpi" | "note";
+const DIRTY_KEY = "program-year-detail";
 
 function ProgramYearDetail({
   data,
@@ -630,7 +671,7 @@ function ProgramYearDetail({
   data: BusinessYearData;
   row: ProgramYear;
   canManage: boolean;
-  onClose: () => void;
+  onClose: (afterLeave?: () => void) => void;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<DetailTab>("basic");
@@ -647,6 +688,7 @@ function ProgramYearDetail({
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
 
   const dirty = JSON.stringify(form) !== JSON.stringify(formOf(row));
+  useDirtyFlag(DIRTY_KEY, dirty);
   const drivers = data.drivers.filter((d) => d.is_active || d.id === form.manager_driver_id);
   const goals = data.goals.filter((g) => g.is_active || g.id === form.goal_id);
 
@@ -658,8 +700,9 @@ function ProgramYearDetail({
         setMsg({ ok: false, text: res.message });
         return;
       }
-      setMsg({ ok: true, text: "저장했습니다." });
-      router.refresh();
+      // 저장이 끝나면 보던 목록(같은 연도·탭·쪽·필터)으로 돌아갑니다.
+      clearUnsaved(DIRTY_KEY);
+      onClose(() => router.refresh());
     });
   };
 
@@ -677,13 +720,13 @@ function ProgramYearDetail({
         setMsg({ ok: false, text: res.message });
         return;
       }
-      router.refresh();
-      onClose();
+      clearUnsaved(DIRTY_KEY);
+      onClose(() => router.refresh());
     });
   };
 
   const close = () => {
-    if (dirty && !window.confirm("저장하지 않은 내용이 있습니다. 목록으로 돌아갈까요?")) return;
+    if (!confirmLeave()) return;
     onClose();
   };
 

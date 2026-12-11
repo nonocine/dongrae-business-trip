@@ -11,7 +11,7 @@ import { badgeNeutral, badgeSuccess, cardCls, inputCls, labelCls } from "@/lib/u
 import { GOAL_KINDS, labelOf } from "@/lib/businessYearOptions";
 import type { BusinessYearData, YearGoal } from "@/lib/businessYearData";
 import { addGoal, removeGoal, saveGoal, setGoalActive } from "./actions";
-import { LocalPager, MsgLine, PAGE_SIZE, type Msg } from "./shared";
+import { LocalPager, MsgLine, PAGE_SIZE, setQuery, useQueryParams, useDirtyFlag, type Msg } from "./shared";
 
 type GoalForm = { name: string; goal_kind: string; sort_order: string; note: string };
 
@@ -23,7 +23,11 @@ const formOf = (g: YearGoal): GoalForm => ({
 });
 
 export default function GoalsTab({ data, canManage }: { data: BusinessYearData; canManage: boolean }) {
-  const [page, setPage] = useState(1);
+  // 쪽 번호 = ?gpage= (연도별 사업 목록의 ?page 와 따로).
+  const sp = useQueryParams();
+  const gp = Number(sp?.get("gpage"));
+  const page = Number.isInteger(gp) && gp > 0 ? gp : 1;
+  const setPage = (p: number) => setQuery({ gpage: p > 1 ? String(p) : null }, "push");
   const [adding, setAdding] = useState(false);
   const goals = data.goals;
   const last = Math.max(1, Math.ceil(goals.length / PAGE_SIZE));
@@ -132,6 +136,7 @@ function GoalRow({ goal, canManage }: { goal: YearGoal; canManage: boolean }) {
   const [form, setForm] = useState<GoalForm>(() => formOf(goal));
   const [msg, setMsg] = useState<Msg>(null);
   const [pending, start] = useTransition();
+  useDirtyFlag(`goal-${goal.id}`, editing && JSON.stringify(form) !== JSON.stringify(formOf(goal)));
 
   const run = (fn: () => Promise<{ ok: true } | { ok: false; message: string }>, after?: () => void) => {
     setMsg(null);
