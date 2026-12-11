@@ -392,7 +392,12 @@ export default function SmsSender({
                       {bundles.flatMap((b) =>
                         (peopleByBundle.get(b.uid) ?? []).map((p) => (
                           <tr key={`${b.uid}-${p.key}`} className="border-b border-rule/70 last:border-0">
-                            <td className={`px-2 py-1.5 ${p.hasPhone && !p.duplicate ? "" : "text-ink-hint"}`}>{p.name}</td>
+                            <td className={`px-2 py-1.5 ${p.hasPhone && !p.duplicate ? "" : "text-ink-hint"}`}>
+                              {p.name}
+                              {p.tag && (
+                                <span className={`ml-1.5 ${p.tag === "본인" ? badgeNavy : badgeWarning}`}>{p.tag}</span>
+                              )}
+                            </td>
                             <td className="px-2 py-1.5 text-xs">{p.sourceLabel}</td>
                             <td className="px-2 py-1.5 text-xs">
                               {!p.hasPhone ? "번호 없음(제외)" : p.duplicate ? "중복(제외)" : "보냄"}

@@ -67,6 +67,8 @@ export async function computeRecipients(
     restricted += r.restricted ?? 0;
     const excluded = new Set(b.excluded);
     let count = 0;
+    // 번호 구분별 실제 보낸 수(중복·번호 없음 제외) — 이력 요약 "(본인 120, 보호자·비상 80)".
+    const tagCounts = new Map<string, number>();
     for (const p of r.people) {
       if (excluded.has(p.key)) continue;
       const d = normalizeSmsPhone(p.phone ?? "");
@@ -78,6 +80,7 @@ export async function computeRecipients(
         seen.add(d);
         phones.push(d);
         count += 1;
+        if (p.tag) tagCounts.set(p.tag, (tagCounts.get(p.tag) ?? 0) + 1);
       }
       if (valid && (p.ref.ref_id || p.ref.source === "manual"))
         refs.push({ ...p.ref, phone: p.ref.source === "manual" ? d : null, name: p.name });
@@ -88,10 +91,12 @@ export async function computeRecipients(
         sourceLabel: src.label,
         hasPhone: valid,
         duplicate: dup,
+        ...(p.tag ? { tag: p.tag } : {}),
       });
     }
     chips.push({ uid: b.uid, label: r.label, count, color: src.color });
-    summaryParts.push(`${r.short ?? r.label} ${count}`);
+    const tagText = [...tagCounts].map(([t, n]) => `${t} ${n}`).join(", ");
+    summaryParts.push(`${r.short ?? r.label} ${count}${tagText ? `(${tagText})` : ""}`);
   }
 
   return {

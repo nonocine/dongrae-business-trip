@@ -65,7 +65,16 @@ export default function ListPicker({ meta, onAdd }: PickerProps) {
       {data && data.filters.length > 0 && (
         <div className="flex flex-wrap items-end gap-3">
           {data.filters.map((f) =>
-            f.kind === "select" ? (
+            f.kind === "checkbox" ? (
+              <label key={f.key} className="flex items-center gap-1.5 pb-2 text-sm text-ink-body">
+                <input
+                  type="checkbox"
+                  checked={(filter[f.key] ?? f.value) === "1"}
+                  onChange={(e) => load({ ...filter, [f.key]: e.target.checked ? "1" : "" })}
+                />
+                {f.label}
+              </label>
+            ) : f.kind === "select" ? (
               <label key={f.key} className="min-w-[9rem]">
                 <span className={labelCls}>{f.label}</span>
                 <select

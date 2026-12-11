@@ -140,7 +140,8 @@ export type SmsSourceMeta = {
 export type SmsFilterDef = {
   key: string;
   label: string;
-  kind: "select" | "radio";
+  // checkbox: 켜면 값 "1", 끄면 "" — options 는 쓰지 않습니다(빈 배열).
+  kind: "select" | "radio" | "checkbox";
   options: { value: string; label: string }[];
   value: string;
 };
@@ -194,6 +195,8 @@ export type SmsPreviewPerson = {
   sourceLabel: string;
   hasPhone: boolean;
   duplicate: boolean; // 앞 묶음과 같은 번호
+  // 번호 구분 — 예: "본인" / "보호자·비상"(동래미래 수강생). 없으면 표시 안 함.
+  tag?: string;
 };
 
 export type SmsPreviewResult = {

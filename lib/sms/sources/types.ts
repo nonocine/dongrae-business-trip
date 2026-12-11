@@ -29,6 +29,8 @@ export type ResolvedPerson = {
   // 정규화 전 번호도 괜찮습니다(공용 코드가 숫자만 남기고 검사). 없으면 null.
   phone: string | null;
   ref: SmsPersonRef;
+  // 번호 구분(화면 표시·발송 이력 요약) — 예: "본인" / "보호자·비상". 없으면 구분 없음.
+  tag?: string;
 };
 
 export type ResolvedBundle = {
