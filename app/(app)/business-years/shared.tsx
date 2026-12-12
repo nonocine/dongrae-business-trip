@@ -9,7 +9,7 @@ import { noticeError, noticeSuccess, inputCls } from "@/lib/ui";
 // ---------------------------------------------------------------------
 // 주소 = 화면 상태
 //   ?year= (서버 자료 — router.push) · ?tab= (useUrlTab) · ?page= · ?q= · ?goal= · ?type= ·
-//   ?audit= · ?mgr= · ?status= · ?edit=<연도별 사업 id> · ?gpage= · ?spage=
+//   ?audit= · ?mgr= · ?status= · ?edit=<연도별 사업 id> · ?dtab=<상세 탭(예산 등)> · ?gpage= · ?spage=
 //   year 밖의 값은 서버 자료가 같으므로 window.history 로만 바꿉니다(서버 왕복 없음).
 //   Next 가 pushState/replaceState 를 useSearchParams 와 연동합니다
 //   (node_modules/next/dist/docs/01-app/01-getting-started/04-linking-and-navigating.md, Native History API).
@@ -88,7 +88,7 @@ export function leaveProgramDetail(id: string, afterLeave?: () => void) {
     }
     window.history.back();
   } else {
-    setQuery({ edit: null }, "replace");
+    setQuery({ edit: null, dtab: null }, "replace");
     afterLeave?.();
   }
 }

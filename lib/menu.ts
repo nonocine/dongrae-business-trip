@@ -53,7 +53,7 @@ export const MENU_DOOR_INFO: Record<MenuDoor, { label: string; icon: string; des
   tools: { label: "모두의 도구", icon: "🧰", desc: "복무 현황판·공지사항·공용 비밀번호·명함·거래처·상조회" },
   docs: { label: "결재·문서", icon: "📁", desc: "직인·기관 대장·직인 등록, 결재 문서" },
   business: { label: "사업", icon: "🎯", desc: "연도별 사업·사업실적·동아리·강사·방과후아카데미" },
-  accounting: { label: "회계", icon: "💰", desc: "급여·강사비·예산·연차수당" },
+  accounting: { label: "회계", icon: "💰", desc: "급여·강사비·예산·과목 맞춤 검사·연차수당" },
   people: { label: "사람", icon: "👥", desc: "인사기록·증명서·계약서·연차·의무교육·채용" },
   facility: { label: "시설·안전", icon: "🏛️", desc: "비품·안전점검·운행·대관·기관방문" },
   comms: { label: "소통·홍보", icon: "📣", desc: "공용 메일함·문자·언론보도·보도자료" },
@@ -135,6 +135,8 @@ const mailDesc = (n: number | undefined): string =>
 // 감사·평가 문 — M0 또는 사업 관리(business_admin) 직무.
 const AUDIT: MenuVisibility = { kind: "any", of: [{ kind: "m0" }, { kind: "role", role: "business_admin" }] };
 const FACILITY: MenuVisibility = { kind: "m0OrRole", role: "facility" };
+// 과목 맞춤 검사(/business-years/budget-match) — 가드 canManageBusinessPrograms 와 같은 M0 · business_admin.
+const BUDGET_MATCH: MenuVisibility = { kind: "any", of: [{ kind: "m0" }, { kind: "role", role: "business_admin" }] };
 const BANGKA: MenuVisibility = { kind: "m0OrRole", role: "bangka" };
 
 export const MENU_ITEMS: MenuItem[] = [
@@ -416,14 +418,26 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "m0OrRole", role: "accounting" },
   },
   {
+    // 과목 맞춤 검사 — 가드: canManageBusinessPrograms(M0 · master · business_admin), 아래 BUDGET_MATCH.
+    key: "accounting-budget-match",
+    door: "accounting",
+    label: "과목 맞춤 검사",
+    href: "/business-years/budget-match",
+    icon: "🧮",
+    desc: "과목별 사업 예산 합계와 연간 예산 맞춰 보기",
+    show: BUDGET_MATCH,
+  },
+  {
+    // '예산'(예전 준비 중) — 과목 맞춤 검사로 연결합니다. 예전 조건(M0·회계 직무)과 화면 가드를 함께 봅니다(all) —
+    //   회계 직무만 있고 business_admin 이 아니면 화면에서 막히므로 숨깁니다.
     key: "accounting-budget",
     door: "accounting",
     label: "예산",
-    href: "",
+    href: "/business-years/budget-match",
     icon: "📊",
-    desc: "예산 관리",
-    show: { kind: "m0OrRole", role: "accounting" },
-    pending: true,
+    desc: "예산 — 과목별 사업 예산 합계와 연간 예산 맞춰 보기",
+    show: { kind: "all", of: [{ kind: "m0OrRole", role: "accounting" }, BUDGET_MATCH] },
+    shortcutOf: "accounting-budget-match",
   },
   {
     // 연차수당 산정 — 가드(lib/leavePayoutServer)와 같은 M0·hr·erp_finance.
@@ -662,6 +676,16 @@ export const MENU_ITEMS: MenuItem[] = [
     desc: "기관방문 통계·엑셀",
     show: { kind: "all", of: [AUDIT, FACILITY] },
     shortcutOf: "facility-institution-visits",
+  },
+  {
+    key: "audit-budget-match",
+    door: "audit",
+    label: "과목 맞춤 검사",
+    href: "/business-years/budget-match",
+    icon: "🧮",
+    desc: "과목별 사업 예산 합계와 연간 예산 맞춰 보기",
+    show: { kind: "all", of: [AUDIT, BUDGET_MATCH] },
+    shortcutOf: "accounting-budget-match",
   },
   { key: "audit-inspection", door: "audit", label: "행정사무감사 자료", href: "", icon: "🏛", desc: "행정사무감사 요구자료 정리", show: AUDIT, pending: true },
   { key: "audit-supervision", door: "audit", label: "지도점검 자료", href: "", icon: "🔎", desc: "지도점검 대비 자료 정리", show: AUDIT, pending: true },

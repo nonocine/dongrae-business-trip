@@ -11,6 +11,7 @@ import { useUrlTab } from "@/app/components/UrlTabs";
 import Button from "@/app/components/Button";
 import { cardCls, inputCls, labelCls, noticeWarning } from "@/lib/ui";
 import type { BusinessYearData, CopyPreview } from "@/lib/businessYearData";
+import type { BudgetBrief } from "@/lib/businessBudgetData";
 import { copyFromPreviousYear, getYearCopyPreview } from "./actions";
 import GoalsTab from "./GoalsTab";
 import ProgramYearsTab from "./ProgramYearsTab";
@@ -19,9 +20,11 @@ import { MsgLine, confirmLeave, useLeaveGuard, type Msg } from "./shared";
 
 export default function BusinessYearsClient({
   data,
+  budgets,
   canManage,
 }: {
   data: BusinessYearData;
+  budgets: Record<string, BudgetBrief>;
   canManage: boolean;
 }) {
   const router = useRouter();
@@ -43,12 +46,12 @@ export default function BusinessYearsClient({
     if (!confirmLeave()) return;
     const q = new URLSearchParams(window.location.search);
     q.set("year", y);
-    for (const k of ["page", "gpage", "spage", "edit", "goal"]) q.delete(k);
+    for (const k of ["page", "gpage", "spage", "edit", "dtab", "goal"]) q.delete(k);
     start(() => router.push(`${pathname}?${q.toString()}`));
   };
 
   const panels: Record<TabKey, ReactNode> = {
-    programs: <ProgramYearsTab data={data} canManage={canManage} />,
+    programs: <ProgramYearsTab data={data} budgets={budgets} canManage={canManage} />,
     goals: <GoalsTab data={data} canManage={canManage} />,
     subsidies: <SubsidiesTab data={data} canManage={canManage} />,
   };

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import { resolveBusinessProgramEditor } from "@/lib/businessProgramAccess";
 import { loadBusinessYearData } from "@/lib/businessYearData";
+import { loadBudgetBriefs } from "@/lib/businessBudgetData";
 import { defaultFiscalYear } from "@/lib/businessYearOptions";
 import { kstTodayYmd } from "@/lib/trainings";
 import { noticeError } from "@/lib/ui";
@@ -41,6 +42,16 @@ export default async function BusinessYearsPage({
             사업실적
           </Link>
           에서 입력합니다.
+          {actor?.canManage && (
+            <>
+              {" "}
+              과목별 합계는{" "}
+              <Link href="/business-years/budget-match" className="text-navy hover:underline">
+                과목 맞춤 검사
+              </Link>
+              에서 봅니다.
+            </>
+          )}
         </p>
       </div>
       <Link href="/" className="shrink-0 text-sm text-ink-muted hover:underline">
@@ -59,8 +70,9 @@ export default async function BusinessYearsPage({
   }
 
   let data;
+  let budgets;
   try {
-    data = await loadBusinessYearData(year);
+    [data, budgets] = await Promise.all([loadBusinessYearData(year), loadBudgetBriefs(year)]);
   } catch (e) {
     return (
       <div className="mx-auto w-full max-w-6xl px-4 py-6">
@@ -75,7 +87,7 @@ export default async function BusinessYearsPage({
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6">
       {header}
-      <BusinessYearsClient data={data} canManage={actor.canManage} />
+      <BusinessYearsClient data={data} budgets={budgets} canManage={actor.canManage} />
     </div>
   );
 }

@@ -32,7 +32,9 @@ import {
   type ProgramType,
 } from "@/lib/businessYearOptions";
 import type { BusinessYearData, ProgramYear } from "@/lib/businessYearData";
+import type { BudgetBrief } from "@/lib/businessBudgetData";
 import { addProgramYear, removeProgramYear, saveProgramYear } from "./actions";
+import BudgetTab from "./BudgetTab";
 import {
   LocalPager,
   MoneyInput,
@@ -166,9 +168,11 @@ function toInput(f: Form) {
 // ---------------------------------------------------------------------
 export default function ProgramYearsTab({
   data,
+  budgets,
   canManage,
 }: {
   data: BusinessYearData;
+  budgets: Record<string, BudgetBrief>;
   canManage: boolean;
 }) {
   // 화면 상태는 주소에서 읽습니다 — ?q ?goal ?type ?audit ?mgr ?status ?page ?edit (shared.tsx setQuery).
@@ -424,7 +428,9 @@ export default function ProgramYearsTab({
                       <th className="px-2 py-2 text-left">담당</th>
                       <th className="px-2 py-2 text-right">회차</th>
                       <th className="px-2 py-2 text-right">인원</th>
-                      <th className="px-2 py-2 text-right">예산</th>
+                      <th className="px-2 py-2 text-right">계획 예산</th>
+                      <th className="px-2 py-2 text-right">현재 예산</th>
+                      <th className="px-2 py-2 text-right">집행률</th>
                       <th className="px-2 py-2 text-left">재원</th>
                       <th className="px-3 py-2 text-left">상태</th>
                     </tr>
@@ -462,6 +468,13 @@ export default function ProgramYearsTab({
                         <td className="px-2 py-2 text-right tabular-nums">{p.planned_sessions ?? ""}</td>
                         <td className="px-2 py-2 text-right tabular-nums">{won(p.planned_participants)}</td>
                         <td className="px-2 py-2 text-right tabular-nums">{won(p.planned_budget)}</td>
+                        <td className="px-2 py-2 text-right tabular-nums">
+                          {budgets[p.id]?.exp_current ? won(budgets[p.id].exp_current) : ""}
+                          {budgets[p.id]?.locked && <span className="ml-1 text-[10px] text-success" title="처음 계획 확정">확정</span>}
+                        </td>
+                        <td className="px-2 py-2 text-right tabular-nums">
+                          {budgets[p.id]?.exec_rate !== null && budgets[p.id]?.exec_rate !== undefined ? `${budgets[p.id].exec_rate}%` : ""}
+                        </td>
                         <td className="px-2 py-2 text-ink-body">
                           {p.subsidy_id ? subById.get(p.subsidy_id)?.name ?? "" : ""}
                         </td>
@@ -500,7 +513,10 @@ export default function ProgramYearsTab({
                         {[
                           p.planned_sessions !== null ? `${p.planned_sessions}회` : null,
                           p.planned_participants !== null ? `${won(p.planned_participants)}명` : null,
-                          p.planned_budget !== null ? `${won(p.planned_budget)}원` : null,
+                          p.planned_budget !== null ? `계획 ${won(p.planned_budget)}원` : null,
+                          budgets[p.id]?.exp_current
+                            ? `현재 ${won(budgets[p.id].exp_current)}원${budgets[p.id].exec_rate !== null ? `(집행 ${budgets[p.id].exec_rate}%)` : ""}`
+                            : null,
                           p.subsidy_id ? subById.get(p.subsidy_id)?.name : null,
                         ]
                           .filter(Boolean)
@@ -659,7 +675,10 @@ function AddProgramYear({ data, onDone }: { data: BusinessYearData; onDone: (id:
 // ---------------------------------------------------------------------
 // 상세·수정 — 기본 / 감사·평가 / 계획·예산 / 성과지표 / 메모
 // ---------------------------------------------------------------------
-type DetailTab = "basic" | "audit" | "plan" | "kpi" | "note";
+// 상세 탭 = ?dtab=(기본 탭은 주소에서 뺌). 상세 안에서 탭을 바꿀 때는 replace —
+//   뒤로 가기 한 번에 목록으로 돌아가게(상세 열기만 push, shared.tsx leaveProgramDetail).
+const DETAIL_TABS = ["basic", "audit", "plan", "budget", "kpi", "note"] as const;
+type DetailTab = (typeof DETAIL_TABS)[number];
 const DIRTY_KEY = "program-year-detail";
 
 function ProgramYearDetail({
@@ -674,13 +693,18 @@ function ProgramYearDetail({
   onClose: (afterLeave?: () => void) => void;
 }) {
   const router = useRouter();
-  const [tab, setTab] = useState<DetailTab>("basic");
+  const sp = useQueryParams();
+  const dtab = sp?.get("dtab") ?? "";
+  const tab: DetailTab = (DETAIL_TABS as readonly string[]).includes(dtab) ? (dtab as DetailTab) : "basic";
+  const setTab = (k: DetailTab) => setQuery({ dtab: k === "basic" ? null : k }, "replace");
   const [form, setForm] = useState<Form>(() => formOf(row));
   // 저장 뒤 서버 값(공백 정리·빈 지표 줄 제거)으로 다시 맞춥니다 — row 는 새로 고칠 때만 바뀝니다.
+  //   예산 탭 저장도 목록을 새로 받으므로(revalidatePath) row 가 새 객체가 됩니다 —
+  //   이 사업의 값이 실제로 바뀌었을 때만 입력 칸을 맞춰, 다른 탭에서 입력 중이던 값을 지키지 않게 합니다.
   const [seenRow, setSeenRow] = useState(row);
   if (seenRow !== row) {
     setSeenRow(row);
-    setForm(formOf(row));
+    if (JSON.stringify(formOf(row)) !== JSON.stringify(formOf(seenRow))) setForm(formOf(row));
   }
   const [msg, setMsg] = useState<Msg>(null);
   const [saving, startSave] = useTransition();
@@ -779,13 +803,16 @@ function ProgramYearDetail({
         items={[
           { key: "basic", label: "기본" },
           { key: "audit", label: "감사·평가" },
-          { key: "plan", label: "계획·예산" },
+          { key: "plan", label: "계획·재원" },
+          { key: "budget", label: "예산" },
           { key: "kpi", label: "성과지표", count: kpis.length },
           { key: "note", label: "메모" },
         ]}
       />
 
-      <section className={cardCls}>
+      {tab === "budget" && <BudgetTab programYearId={row.id} canManage={canManage} />}
+
+      <section className={cardCls} hidden={tab === "budget"}>
         {tab === "basic" && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <label className={labelCls}>
@@ -984,11 +1011,13 @@ function ProgramYearDetail({
         )}
       </section>
 
-      <div className="flex justify-end">
-        <Button loading={saving} onClick={save} disabled={!dirty}>
-          저장
-        </Button>
-      </div>
+      {tab !== "budget" && (
+        <div className="flex justify-end">
+          <Button loading={saving} onClick={save} disabled={!dirty}>
+            저장
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

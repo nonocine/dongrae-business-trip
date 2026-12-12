@@ -93,7 +93,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
     "common-business-years", "common-business-results", "common-clubs", "saem-instructors",
     "bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events",
   ],
-  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget", "hr-leave-payout"],
+  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "hr-leave-payout"],
   people: [
     "admin-records", "hr-certificates", "hr-discipline", "hr-evaluations", "hr-contracts", "hr-leave-promotion",
     "hr-duty-dashboard", "hr-trainings", "admin-external-judges", "mutual-manage", "recruitment-manage",
@@ -101,7 +101,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
   facility: ["facility-assets", "facility-safety", "facility-driving", "facility-rentals", "facility-institution-visits"],
   comms: ["common-mail", "common-sms", "common-press-news", "admin-press", "comms-press-homepage"],
   audit: [
-    "audit-business-years", "audit-business-results", "audit-org-records", "audit-visit-stats",
+    "audit-business-years", "audit-business-results", "audit-org-records", "audit-visit-stats", "audit-budget-match",
     "audit-inspection", "audit-supervision", "audit-evaluation",
   ],
   admin: ["admin-console", "admin-roles", "admin-erp", "admin-backup", "admin-sensitive", "legacy-activities", "legacy-new"],
@@ -252,6 +252,22 @@ assert(sees(ctx(true, []), "audit-business-years") && sees(ctx(false, ["business
 assert(!sees(ctx(false, ["hr"]), "audit-business-years"), "감사·평가는 그 밖의 직원에게 안 보입니다.");
 assert(!sees(ctx(false, ["business_admin"]), "audit-visit-stats"), "시설 직무 없는 business_admin 에게 기관방문 통계(가드 isM0||facility)가 보이면 튕깁니다.");
 assert(sees(ctx(false, ["business_admin", "facility"]), "audit-visit-stats"), "business_admin + facility 는 기관방문 통계를 봅니다.");
+// 과목 맞춤 검사 — 가드 canManageBusinessPrograms(M0·business_admin). 회계 문 '예산' 은 그 화면으로 연결.
+{
+  assert(hrefOf("accounting-budget-match") === "/business-years/budget-match", "과목 맞춤 검사 주소가 다릅니다.");
+  assert(!item("accounting-budget").pending && hrefOf("accounting-budget") === "/business-years/budget-match", "회계 문 '예산' 은 과목 맞춤 검사로 연결돼야 합니다.");
+  assert(item("audit-budget-match").shortcutOf === "accounting-budget-match", "감사·평가 문의 과목 맞춤 검사는 바로가기여야 합니다.");
+  for (const key of ["accounting-budget-match", "audit-budget-match"]) {
+    assert(sees(ctx(true, []), key) && sees(ctx(false, ["business_admin"]), key), `${key}: M0·business_admin 에게 보여야 합니다.`);
+    assert(!sees(ctx(false, ["accounting"]), key) && !sees(ctx(false, ["hr"], true), key), `${key}: 그 밖의 직원에게는 안 보입니다(화면 가드).`);
+  }
+  assert(sees(ctx(true, []), "accounting-budget") && sees(ctx(false, ["accounting", "business_admin"]), "accounting-budget"), "'예산' 은 M0·(회계+사업 관리)에게 보여야 합니다.");
+  assert(!sees(ctx(false, ["accounting"]), "accounting-budget"), "회계 직무만으로는 '예산'(과목 맞춤 검사 가드에 막힘)이 안 보여야 합니다.");
+  const bossCtx: MenuContext = { ...ctx(true, [], true), isManagerAdmin: true };
+  const at = findActive(buildMenuTree(bossCtx, {}), "/business-years/budget-match", new URLSearchParams());
+  assert(at.key === "accounting-budget-match" && at.door === "accounting", `과목 맞춤 검사에서는 회계 문이 켜져야 합니다: ${at.key}`);
+  assert(buildSearchIndex(bossCtx).filter((e) => e.href === "/business-years/budget-match" && e.label === "과목 맞춤 검사").length === 1, "과목 맞춤 검사가 검색에 두 번 나옵니다.");
+}
 // 이전 기능·ERP·관리자 대시보드 — 관장(managerAdmin)만.
 for (const key of ["legacy-activities", "legacy-new", "admin-erp", "admin-console"]) {
   assert(sees({ ...ctx(true, []), isManagerAdmin: true }, key), `${key}: 관장에게는 보여야 합니다.`);
