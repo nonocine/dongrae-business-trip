@@ -35,6 +35,7 @@ import type { BusinessYearData, ProgramYear } from "@/lib/businessYearData";
 import type { BudgetBrief } from "@/lib/businessBudgetData";
 import { addProgramYear, removeProgramYear, saveProgramYear } from "./actions";
 import BudgetTab from "./BudgetTab";
+import RoundsTab from "./RoundsTab";
 import {
   LocalPager,
   MoneyInput,
@@ -169,10 +170,13 @@ function toInput(f: Form) {
 export default function ProgramYearsTab({
   data,
   budgets,
+  roundCounts,
   canManage,
 }: {
   data: BusinessYearData;
   budgets: Record<string, BudgetBrief>;
+  // 연도별 사업 id → 회차(business_rounds) 수.
+  roundCounts: Record<string, number>;
   canManage: boolean;
 }) {
   // 화면 상태는 주소에서 읽습니다 — ?q ?goal ?type ?audit ?mgr ?status ?page ?edit (shared.tsx setQuery).
@@ -282,6 +286,7 @@ export default function ProgramYearsTab({
         key={selected.id}
         data={data}
         row={selected}
+        roundCount={roundCounts[selected.id] ?? 0}
         canManage={canManage}
         onClose={(afterLeave) => leaveProgramDetail(selected.id, afterLeave)}
       />
@@ -426,7 +431,8 @@ export default function ProgramYearsTab({
                       <th className="px-2 py-2 text-center">공약</th>
                       <th className="px-2 py-2 text-left">인증</th>
                       <th className="px-2 py-2 text-left">담당</th>
-                      <th className="px-2 py-2 text-right">회차</th>
+                      <th className="px-2 py-2 text-right" title="계획 회차">계획 회차</th>
+                      <th className="px-2 py-2 text-right" title="회차 탭에 만든 회차 수">회차 수</th>
                       <th className="px-2 py-2 text-right">인원</th>
                       <th className="px-2 py-2 text-right">계획 예산</th>
                       <th className="px-2 py-2 text-right">현재 예산</th>
@@ -466,6 +472,7 @@ export default function ProgramYearsTab({
                           {p.manager_driver_id ? driverById.get(p.manager_driver_id)?.name ?? "" : ""}
                         </td>
                         <td className="px-2 py-2 text-right tabular-nums">{p.planned_sessions ?? ""}</td>
+                        <td className="px-2 py-2 text-right tabular-nums">{roundCounts[p.id] ? roundCounts[p.id] : ""}</td>
                         <td className="px-2 py-2 text-right tabular-nums">{won(p.planned_participants)}</td>
                         <td className="px-2 py-2 text-right tabular-nums">{won(p.planned_budget)}</td>
                         <td className="px-2 py-2 text-right tabular-nums">
@@ -511,7 +518,8 @@ export default function ProgramYearsTab({
                       </p>
                       <p className="mt-0.5 text-xs text-ink-muted">
                         {[
-                          p.planned_sessions !== null ? `${p.planned_sessions}회` : null,
+                          p.planned_sessions !== null ? `계획 ${p.planned_sessions}회` : null,
+                          roundCounts[p.id] ? `회차 ${roundCounts[p.id]}개` : null,
                           p.planned_participants !== null ? `${won(p.planned_participants)}명` : null,
                           p.planned_budget !== null ? `계획 ${won(p.planned_budget)}원` : null,
                           budgets[p.id]?.exp_current
@@ -677,18 +685,20 @@ function AddProgramYear({ data, onDone }: { data: BusinessYearData; onDone: (id:
 // ---------------------------------------------------------------------
 // 상세 탭 = ?dtab=(기본 탭은 주소에서 뺌). 상세 안에서 탭을 바꿀 때는 replace —
 //   뒤로 가기 한 번에 목록으로 돌아가게(상세 열기만 push, shared.tsx leaveProgramDetail).
-const DETAIL_TABS = ["basic", "audit", "plan", "budget", "kpi", "note"] as const;
+const DETAIL_TABS = ["basic", "audit", "plan", "budget", "rounds", "kpi", "note"] as const;
 type DetailTab = (typeof DETAIL_TABS)[number];
 const DIRTY_KEY = "program-year-detail";
 
 function ProgramYearDetail({
   data,
   row,
+  roundCount,
   canManage,
   onClose,
 }: {
   data: BusinessYearData;
   row: ProgramYear;
+  roundCount: number;
   canManage: boolean;
   onClose: (afterLeave?: () => void) => void;
 }) {
@@ -805,14 +815,16 @@ function ProgramYearDetail({
           { key: "audit", label: "감사·평가" },
           { key: "plan", label: "계획·재원" },
           { key: "budget", label: "예산" },
+          { key: "rounds", label: "회차", count: roundCount },
           { key: "kpi", label: "성과지표", count: kpis.length },
           { key: "note", label: "메모" },
         ]}
       />
 
       {tab === "budget" && <BudgetTab programYearId={row.id} canManage={canManage} />}
+      {tab === "rounds" && <RoundsTab programYearId={row.id} />}
 
-      <section className={cardCls} hidden={tab === "budget"}>
+      <section className={cardCls} hidden={tab === "budget" || tab === "rounds"}>
         {tab === "basic" && (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <label className={labelCls}>
@@ -1011,7 +1023,7 @@ function ProgramYearDetail({
         )}
       </section>
 
-      {tab !== "budget" && (
+      {tab !== "budget" && tab !== "rounds" && (
         <div className="flex justify-end">
           <Button loading={saving} onClick={save} disabled={!dirty}>
             저장

@@ -21,10 +21,12 @@ import { MsgLine, confirmLeave, useLeaveGuard, type Msg } from "./shared";
 export default function BusinessYearsClient({
   data,
   budgets,
+  roundCounts,
   canManage,
 }: {
   data: BusinessYearData;
   budgets: Record<string, BudgetBrief>;
+  roundCounts: Record<string, number>;
   canManage: boolean;
 }) {
   const router = useRouter();
@@ -51,7 +53,7 @@ export default function BusinessYearsClient({
   };
 
   const panels: Record<TabKey, ReactNode> = {
-    programs: <ProgramYearsTab data={data} budgets={budgets} canManage={canManage} />,
+    programs: <ProgramYearsTab data={data} budgets={budgets} roundCounts={roundCounts} canManage={canManage} />,
     goals: <GoalsTab data={data} canManage={canManage} />,
     subsidies: <SubsidiesTab data={data} canManage={canManage} />,
   };

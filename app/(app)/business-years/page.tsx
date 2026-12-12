@@ -4,6 +4,7 @@ import { enforcePasswordChange, getSession } from "@/app/actions";
 import { resolveBusinessProgramEditor } from "@/lib/businessProgramAccess";
 import { loadBusinessYearData } from "@/lib/businessYearData";
 import { loadBudgetBriefs } from "@/lib/businessBudgetData";
+import { loadRoundCounts } from "@/lib/businessRoundData";
 import { defaultFiscalYear } from "@/lib/businessYearOptions";
 import { kstTodayYmd } from "@/lib/trainings";
 import { noticeError } from "@/lib/ui";
@@ -71,8 +72,10 @@ export default async function BusinessYearsPage({
 
   let data;
   let budgets;
+  let roundCounts;
   try {
     [data, budgets] = await Promise.all([loadBusinessYearData(year), loadBudgetBriefs(year)]);
+    roundCounts = await loadRoundCounts(data.programYears.map((p) => p.id));
   } catch (e) {
     return (
       <div className="mx-auto w-full max-w-6xl px-4 py-6">
@@ -87,7 +90,7 @@ export default async function BusinessYearsPage({
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6">
       {header}
-      <BusinessYearsClient data={data} budgets={budgets} canManage={actor.canManage} />
+      <BusinessYearsClient data={data} budgets={budgets} roundCounts={roundCounts} canManage={actor.canManage} />
     </div>
   );
 }
