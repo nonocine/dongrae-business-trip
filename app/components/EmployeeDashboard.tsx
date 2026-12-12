@@ -5,7 +5,8 @@ import { getMyLeavePlanNotice } from "@/app/(app)/profile/hr/leavePlanActions";
 import { listAnnouncements } from "@/app/(app)/announcements/actions";
 import { getMyJudgeAssignments } from "@/app/(app)/hr/recruitment/[slug]/actions";
 // 메뉴 권한·배지는 좌측 사이드바와 같은 계산을 씁니다(요청당 1회).
-import { getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
+import { getMyMenuFavorites, getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
+import HomeFavorites from "@/app/components/HomeFavorites";
 import PendingTasksCard from "@/app/components/PendingTasksCard";
 import { buildMenuTree, type MenuNavDoor } from "@/lib/menuTree";
 import { cardCls } from "@/lib/ui";
@@ -130,6 +131,7 @@ export default async function EmployeeDashboard({
     judgeAssignments,
     leavePlanNotice,
     pendingTasks,
+    favorites,
   ] = await Promise.all([
     getShellData(),
     getMyProfile(),
@@ -139,6 +141,8 @@ export default async function EmployeeDashboard({
     getMyLeavePlanNotice(),
     // 확인할 일 — 대상자(M0·hr 직무)가 아니면 빈 목록(lib/pendingTasks).
     getMyPendingTasks(),
+    // 내 즐겨찾기 — 사이드바와 같은 목록(요청당 1회).
+    getMyMenuFavorites(),
   ]);
 
   const driver = my?.driver ?? null;
@@ -268,6 +272,9 @@ export default async function EmployeeDashboard({
 
       {/* 업무 문 — 권한에 맞는 문만 큰 타일로(볼 메뉴가 하나라도 있을 때만). lib/menu.ts.
           휴대폰 2개 · 태블릿 3개 · PC 4개씩. */}
+      {/* 즐겨찾기 줄 — 문 타일 위. 직원 줄이 있는 계정만(즐겨찾기는 사람별 DB). */}
+      {shell.driverId && <HomeFavorites tree={tree} initial={favorites} />}
+
       {workDoors.length > 0 && (
         <nav aria-label="업무 문" className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
           {workDoors.map((d) => (

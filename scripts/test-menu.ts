@@ -21,7 +21,7 @@ import {
   type MenuContext,
   type MenuVisibility,
 } from "../lib/menu";
-import { buildMenuTree } from "../lib/menuTree";
+import { buildMenuTree, favoriteItems } from "../lib/menuTree";
 import { EMPLOYEE_ROLES, isEmployeeRoleKey } from "../lib/employeeRoles";
 import { findActive, matchScore } from "../lib/menuActive";
 import { PENDING_TASK_DOOR, doorTaskCounts } from "../lib/pendingTaskDoors";
@@ -414,6 +414,22 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   }
 }
 
+// ---------------------------------------------------------------------
+// 8. 내 즐겨찾기 — 고정한 차례대로, 지금 볼 수 없는 메뉴·준비 중·없는 key 는 빠짐(2026-12 사이드바 2차)
+// ---------------------------------------------------------------------
+{
+  const plain = buildMenuTree(ctx(false, []), {});
+  const visible = plain.doors.flatMap((d) => d.items).filter((it) => !it.pending && !it.legacy && it.href);
+  assert(visible.length >= 2, "일반 직원에게 고정할 수 있는 메뉴가 2개 이상 있어야 합니다.");
+  const [a, b] = [visible[0].key, visible[1].key];
+  const hidden = MENU_ITEMS.find((it) => !plain.doors.some((d) => d.items.some((x) => x.key === it.key)));
+  const pending = MENU_ITEMS.find((it) => it.pending);
+  const keys = [b, "없는-메뉴", a, b, ...(hidden ? [hidden.key] : []), ...(pending ? [pending.key] : [])];
+  const got = favoriteItems(plain, keys).map((it) => it.key);
+  assert(JSON.stringify(got) === JSON.stringify([b, a]), `즐겨찾기는 고정한 차례·중복 없이·볼 수 있는 것만이어야 합니다: ${got.join(",")}`);
+  assert(favoriteItems(plain, []).length === 0, "즐겨찾기가 없으면 빈 줄이어야 합니다.");
+}
+
 console.log(`✓ key 중복 없음(${keys.length}개) · 경로 누락 없음 · 문 순서대로`);
 console.log("✓ 모든 주소가 정확히 한 문에만(바로가기 제외)");
 console.log("✓ 문 10개 배정 — 설계_메뉴_문배정 그대로");
@@ -424,4 +440,5 @@ console.log("✓ 문 열림(볼 메뉴가 있을 때만)·배지 합계·원래 
 console.log("✓ 지금 주소 → 문 자동 판단(바로가기보다 원래 집 우선) · 메인(/)·문 밖 주소는 문 없음");
 console.log("✓ 첫 화면 문 타일 — 첫 메뉴로 이동 · 확인할 일 숫자를 문별로(두 번 세지 않음)");
 console.log("✓ 상단 검색 — 관리 동작·초성 검색, 권한 없는 항목·준비 중 제외");
+console.log("✓ 내 즐겨찾기 — 고정한 차례 · 권한 밖·준비 중·없는 메뉴 제외");
 console.log("\n메뉴 노출 조건 검증 통과");

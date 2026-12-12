@@ -244,3 +244,88 @@ button {
 html.ios-standalone .app-back-btn {
   display: inline-flex;
 }
+
+/* =====================================================================
+   사이드바·상단 바 유리(글래스) 효과 — 2026-12 사이드바 디자인 2차.
+     · 사이드바·상단 바에만 씁니다. 본문 표·입력 칸·문서는 지금처럼 불투명(카드 흰색).
+     · 반투명 흰색(0.88 — 0.85 이상) + 약한 흐림 + 얇은 테두리 + 부드러운 그림자.
+       흰색이 88% 라 뒤 색이 거의 비치지 않아 글자 대비는 흰 바탕과 같습니다(WCAG AA 유지).
+     · 끄는 길 세 가지 — 내 것 › '투명 효과 끄기'(<html data-glass="off">, lib/uiPrefs),
+       운영체제의 '투명도 줄이기'·'동작 줄이기'(아래 @media). 끄면 흰 불투명 판.
+   ===================================================================== */
+.glass-panel {
+  background: rgb(255 255 255 / 0.88);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+  border-color: rgb(229 231 235 / 0.8);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 0.04), 0 4px 16px -6px rgb(15 23 42 / 0.08);
+}
+/* 유리 뒤에 비칠 은은한 색 — 로고 색을 아주 옅게. 사이드바 칸의 바탕에만 씁니다(본문 바탕은 지금처럼 흰색). */
+.app-backdrop {
+  background:
+    radial-gradient(38rem 26rem at -6rem -4rem, rgb(47 123 224 / 0.10), transparent 70%),
+    radial-gradient(30rem 22rem at 4rem 70%, rgb(58 181 74 / 0.07), transparent 70%),
+    radial-gradient(26rem 18rem at 60% -6rem, rgb(240 192 48 / 0.08), transparent 70%),
+    var(--surface);
+}
+html[data-glass="off"] .glass-panel {
+  background: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-glass="off"] .app-backdrop {
+  background: var(--surface);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-panel {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .app-backdrop {
+    background: var(--surface);
+  }
+}
+
+/* 사이드바 접기·펴기 — 펼침 240px / 접힘 72px(아이콘 세로줄). 상태는 <html data-sidebar="collapsed">.
+   두 모양(.sb-full · .sb-rail)을 함께 그려 두고 CSS 로 하나만 보입니다 — 새로 고칠 때 깜빡이지 않게. */
+.app-sidebar {
+  width: 15rem;
+  transition: width 180ms ease;
+}
+html[data-sidebar="collapsed"] .app-sidebar {
+  width: 72px;
+}
+html[data-sidebar="collapsed"] .sb-full,
+html:not([data-sidebar="collapsed"]) .sb-rail {
+  display: none !important;
+}
+/* 레일 말풍선 — 짧게 나타납니다. */
+.sb-tip {
+  animation: sb-tip-in 150ms ease-out;
+}
+@keyframes sb-tip-in {
+  from {
+    opacity: 0;
+    transform: translateX(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .glass-panel {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .app-backdrop {
+    background: var(--surface);
+  }
+  .app-sidebar,
+  .sb-tip {
+    transition: none;
+    animation: none;
+  }
+}

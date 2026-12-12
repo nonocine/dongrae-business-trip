@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import SplashScreen from "@/app/components/SplashScreen";
 import RouteProgress from "@/app/components/RouteProgress";
+import { PREF_INIT_SCRIPT } from "@/lib/uiPrefsInit";
 
 export const metadata: Metadata = {
   title: "동업자씨 - 동래구청소년센터",
@@ -46,7 +47,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="ko" className="h-full antialiased">
+    // suppressHydrationWarning — 아래 스크립트가 그리기 전에 <html> 에 data-sidebar·data-glass 를 붙입니다(lib/uiPrefs).
+    <html lang="ko" className="h-full antialiased" suppressHydrationWarning>
+      <head>
+        {/* 사이드바 접힘·투명 효과 끄기(이 기기 설정)를 첫 그리기 전에 적용 — 깜빡임 방지. */}
+        <script dangerouslySetInnerHTML={{ __html: PREF_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-full flex flex-col bg-white text-slate-900">
         <RouteProgress />
         <SplashScreen />

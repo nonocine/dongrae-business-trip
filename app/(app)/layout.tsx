@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Header from "@/app/components/Header";
-import { getSession } from "@/app/actions";
-import { getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
+import { getSession, isManagerAdmin } from "@/app/actions";
+import { getMyMenuFavorites, getMyPendingTasks, getMyPhotoForShell, getShellData } from "@/app/(app)/shellData";
 import Sidebar from "@/app/(app)/Sidebar";
 import { buildMenuTree } from "@/lib/menuTree";
 
@@ -53,18 +53,26 @@ export default async function AppLayout({
   //   사이드바도 당연히 붙지 않습니다.
   if (!session) return <>{children}</>;
 
-  const [{ ctx, badges }, tasks] = await Promise.all([getShellData(), getMyPendingTasks()]);
+  const [{ ctx, badges, rank, driverId, driverName }, tasks, favorites, photoUrl, isAdmin] = await Promise.all([
+    getShellData(),
+    getMyPendingTasks(),
+    getMyMenuFavorites(),
+    getMyPhotoForShell(),
+    isManagerAdmin(),
+  ]);
   // 사이드바와 폰 드로어(Header 안)가 같은 트리를 씁니다 — 권한별로 보이는
   //   항목이 PC 와 폰에서 어긋날 수 없습니다. 확인할 일은 문 배지에 더합니다(lib/pendingTaskDoors).
   const tree = buildMenuTree(ctx, badges, tasks);
+  // 사이드바 맨 아래 사용자 카드(사진·이름·직급). 즐겨찾기는 직원 줄이 있을 때만.
+  const user = { name: driverName ?? session.name ?? "사용자", rank, photoUrl, isAdmin };
 
   return (
     <>
       <Header />
       <div className="flex w-full flex-1">
         {/* useSearchParams 를 쓰는 클라이언트 컴포넌트라 경계가 필요합니다. */}
-        <Suspense fallback={<div className="hidden w-60 shrink-0 border-r border-line bg-card md:block" />}>
-          <Sidebar tree={tree} />
+        <Suspense fallback={<div className="app-sidebar hidden shrink-0 border-r border-line bg-card md:block" />}>
+          <Sidebar tree={tree} favorites={driverId ? favorites : undefined} user={user} />
         </Suspense>
         {/* min-w-0 필수 — 안 주면 넓은 표가 있는 페이지에서 본문이 사이드바를
             밀어냅니다(flex 항목의 기본 min-width:auto). */}

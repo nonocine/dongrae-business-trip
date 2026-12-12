@@ -6,10 +6,17 @@
 //   * 단축키: Ctrl+K(⌘K) 또는 '/'(입력 칸 밖에서).
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import { searchEntries, type SearchEntry } from "@/lib/menuSearch";
 
 const EXAMPLES = ["기관방문 과거 자료", "ERP 동기화", "급여대장 출력 순서", "ㅇㅊ ㅊㅈ"];
+
+// 다른 곳(사이드바 맨 위 검색칸)에서 이 검색 창을 엽니다 — 창은 헤더에 하나만 둡니다.
+const OPEN_EVENT = "app-search:open";
+export function openAppSearch() {
+  window.dispatchEvent(new Event(OPEN_EVENT));
+}
 
 export default function HeaderSearch({ entries }: { entries: SearchEntry[] }) {
   const router = useRouter();
@@ -32,8 +39,13 @@ export default function HeaderSearch({ entries }: { entries: SearchEntry[] }) {
         setOpen(true);
       }
     }
+    const onOpen = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener(OPEN_EVENT, onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener(OPEN_EVENT, onOpen);
+    };
   }, [open]);
 
   useEffect(() => {
@@ -71,7 +83,8 @@ export default function HeaderSearch({ entries }: { entries: SearchEntry[] }) {
         <kbd className="hidden shrink-0 rounded border border-line bg-card px-1.5 text-[10px] text-ink-hint md:inline">Ctrl K</kbd>
       </button>
 
-      {open && (
+      {/* 창은 <body> 로 띄웁니다 — 상단 바의 유리 효과(backdrop-filter)가 fixed 자식을 가두지 않게. */}
+      {open && createPortal(
         <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 px-4 pt-16 sm:pt-24" onClick={close}>
           <div
             role="dialog"
@@ -173,7 +186,8 @@ export default function HeaderSearch({ entries }: { entries: SearchEntry[] }) {
               )}
             </div>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   );

@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { MENU_HOME, type MenuNavDoor, type MenuNavItem, type MenuTree } from "@/lib/menuTree";
+import { MENU_HOME, favoriteItems, type MenuNavDoor, type MenuNavItem, type MenuTree } from "@/lib/menuTree";
+import { toggleFavorite, useFavoriteKeys } from "@/app/components/favoritesStore";
 import { findActive } from "@/lib/menuActive";
 import { goToHash, useLocationHash } from "@/lib/useLocationHash";
 
@@ -17,6 +18,8 @@ import { goToHash, useLocationHash } from "@/lib/useLocationHash";
 //     이 선택은 '지금 주소' 에 묶여 있어, 다른 화면으로 가면 다시 주소 기준으로 돌아갑니다.
 //   · 내 것(mine)은 이름 칩 아래에 있으므로 문 목록에는 넣지 않습니다
 //     (그 화면에 있을 때는 내 것 메뉴를 보여 줍니다).
+//   · 맨 위 '즐겨찾기' — 메뉴 줄 옆 ☆ 로 고정/해제(사용자별 DB, app/components/favoritesStore).
+//     favorites 를 안 주면(직원 줄 없는 계정) 즐겨찾기 구역과 ☆ 를 그리지 않습니다.
 // =====================================================================
 
 type Variant = "sidebar" | "drawer";
@@ -25,11 +28,14 @@ export default function DoorNav({
   tree,
   variant,
   onGo,
+  favorites,
 }: {
   tree: MenuTree;
   variant: Variant;
   // 드로어 — 링크를 누르면 닫습니다.
   onGo?: () => void;
+  // 내 즐겨찾기(메뉴 key, 서버가 읽은 처음 값). undefined = 즐겨찾기를 쓰지 않는 계정.
+  favorites?: readonly string[];
 }) {
   const pathname = usePathname() ?? "/";
   const search = useSearchParams();
@@ -54,12 +60,31 @@ export default function DoorNav({
   const door = currentDoor ? tree.doors.find((d) => d.door === currentDoor) : undefined;
 
   const rowPad = variant === "drawer" ? "px-3 py-2.5" : "px-2.5 py-1.5";
+  const favKeys = useFavoriteKeys(favorites ?? NO_FAVS);
+  const fav = favorites
+    ? { keys: new Set(favKeys), toggle: (key: string) => void toggleFavorite(key, favKeys), touch: variant === "drawer" }
+    : undefined;
+  const favItems = favorites ? favoriteItems(tree, favKeys) : [];
+  const padX = variant === "drawer" ? "px-3" : "px-2.5";
+  const favSection = favorites ? (
+    <div className="mb-1.5 border-b border-line/70 pb-1.5">
+      <p className={`pb-0.5 pt-0.5 text-[11px] font-bold tracking-wide text-navy ${padX}`}>즐겨찾기</p>
+      {favItems.length === 0 ? (
+        <p className={`pb-1 text-[11px] leading-relaxed text-ink-muted ${padX}`}>메뉴 옆 ☆ 를 누르면 여기에 고정됩니다.</p>
+      ) : (
+        favItems.map((it) => (
+          <NavLink key={`fav-${it.key}`} item={it} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} fav={fav} />
+        ))
+      )}
+    </div>
+  ) : null;
 
   if (!door) {
     const work = tree.doors.filter((d) => d.door !== "mine" && d.door !== "tools");
     const tools = tree.doors.find((d) => d.door === "tools");
     return (
       <div className="flex flex-col gap-0.5">
+        {favSection}
         <NavLink
           item={{ key: MENU_HOME.key, label: MENU_HOME.label, href: MENU_HOME.href, icon: MENU_HOME.icon, desc: "" }}
           active={pathname === "/"}
@@ -88,6 +113,7 @@ export default function DoorNav({
 
   return (
     <div className="flex flex-col gap-0.5">
+      {favSection}
       <button
         type="button"
         onClick={() => setPicked({ door: null, at: here })}
@@ -108,7 +134,7 @@ export default function DoorNav({
               {it.section}
             </p>
           )}
-          <NavLink item={it} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} />
+          <NavLink item={it} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} fav={fav} />
         </div>
       ))}
       {legacy.length > 0 && (
@@ -160,6 +186,9 @@ function DoorRow({ door, rowPad, onOpen }: { door: MenuNavDoor; rowPad: string; 
 }
 
 // 메뉴 한 줄 — 일반/이전 기능/준비 중을 같은 모양으로 그립니다.
+type FavCtl = { keys: ReadonlySet<string>; toggle: (key: string) => void; touch: boolean };
+const NO_FAVS: readonly string[] = [];
+
 function NavLink({
   item,
   active,
@@ -167,6 +196,7 @@ function NavLink({
   pathname,
   rowPad,
   onGo,
+  fav,
 }: {
   item: MenuNavItem;
   active: boolean;
@@ -174,6 +204,8 @@ function NavLink({
   pathname: string;
   rowPad: string;
   onGo?: () => void;
+  // 즐겨찾기 ☆ — 준비 중·이전 기능 줄에는 그리지 않습니다.
+  fav?: FavCtl;
 }) {
   const body = (
     <>
@@ -202,7 +234,7 @@ function NavLink({
       <span className={`flex cursor-not-allowed items-center gap-2 rounded-lg text-sm text-ink-hint ${rowPad}`}>{body}</span>
     );
   }
-  return (
+  const link = (
     <Link
       href={item.href}
       title={item.desc || undefined}
@@ -222,5 +254,26 @@ function NavLink({
     >
       {body}
     </Link>
+  );
+  if (!fav || item.legacy) return link;
+  const on = fav.keys.has(item.key);
+  return (
+    <div className="group/fav relative flex items-center">
+      <div className="min-w-0 flex-1">{link}</div>
+      <button
+        type="button"
+        onClick={() => fav.toggle(item.key)}
+        aria-pressed={on}
+        aria-label={on ? `${item.label} 즐겨찾기 해제` : `${item.label} 즐겨찾기에 고정`}
+        title={on ? "즐겨찾기 해제" : "즐겨찾기에 고정"}
+        className={`ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm transition-opacity duration-150 hover:bg-surface focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${
+          on
+            ? "text-warning"
+            : `text-ink-muted ${fav.touch ? "opacity-60" : "opacity-0 group-hover/fav:opacity-100"}`
+        }`}
+      >
+        <span aria-hidden>{on ? "★" : "☆"}</span>
+      </button>
+    </div>
   );
 }

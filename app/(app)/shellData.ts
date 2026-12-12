@@ -16,7 +16,8 @@
 
 import { cache } from "react";
 import { getGoogleSession, isManagerAdmin } from "@/app/actions";
-import { getMyProfile, getMyEmployeeRoles } from "@/app/(app)/profile/hr/actions";
+import { getMyProfile, getMyEmployeeRoles, getMyPhotoUrl } from "@/app/(app)/profile/hr/actions";
+import { loadMenuFavorites } from "@/lib/menuFavorites";
 import {
   getMyTrainingSummary,
   type MyTrainingSummary,
@@ -43,6 +44,9 @@ export type ShellData = {
   // 대시보드가 이어서 쓰는 값들(다시 조회하지 않게 함께 돌려줍니다).
   rank: string | null;
   authLevel: string | null;
+  // 직원 줄(drivers.id)과 이름 — 즐겨찾기·사이드바 사용자 카드. 구글 master 등 직원 줄이 없으면 null.
+  driverId: string | null;
+  driverName: string | null;
   // 내 의무교육 요약 — 메뉴 '내 의무교육' 의 표시 조건(ctx.hasMyTrainings)과
   //   대시보드 카드 문구가 같은 값을 쓰도록 여기서 한 번만 셉니다.
   myTrainingSummary: MyTrainingSummary | null;
@@ -97,8 +101,29 @@ export const getShellData = cache(async (): Promise<ShellData> => {
     },
     rank,
     authLevel,
+    driverId: my?.driver?.id ?? null,
+    driverName: my?.driver?.name ?? null,
     myTrainingSummary,
   };
+});
+
+// 내 즐겨찾기(메뉴 key) — 사이드바·폰 드로어·첫 화면이 같은 요청 안에서 부르므로 한 번만 읽습니다.
+export const getMyMenuFavorites = cache(async (): Promise<string[]> => {
+  try {
+    const shell = await getShellData();
+    return await loadMenuFavorites(shell.driverId, shell.ctx);
+  } catch {
+    return [];
+  }
+});
+
+// 사이드바 사용자 카드 사진 — 없거나 실패하면 null(이니셜로 그림).
+export const getMyPhotoForShell = cache(async (): Promise<string | null> => {
+  try {
+    return await getMyPhotoUrl();
+  } catch {
+    return null;
+  }
 });
 
 // =====================================================================

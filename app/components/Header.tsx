@@ -1,6 +1,6 @@
 import { getSession, isManagerAdmin } from "@/app/actions";
 import HeaderClient from "@/app/components/HeaderClient";
-import { getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
+import { getMyMenuFavorites, getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
 import { pendingTaskTotal } from "@/lib/pendingTasks";
 import { buildMenuTree, type MenuTree } from "@/lib/menuTree";
 import { buildSearchIndex, type SearchEntry } from "@/lib/menuSearch";
@@ -28,9 +28,12 @@ export default async function Header() {
   let pendingCount = 0;
   // 상단 돋보기 검색 대상 — 권한으로 여기(서버)서 거릅니다. 권한 없는 항목은 브라우저로 안 내려갑니다.
   let searchEntries: SearchEntry[] = [];
+  // 내 즐겨찾기 — 폰 드로어 맨 위. 직원 줄이 없는 계정(구글 master 등)은 undefined(즐겨찾기 없음).
+  let favorites: string[] | undefined;
   if (session) {
-    const [{ ctx, badges }, tasks] = await Promise.all([getShellData(), getMyPendingTasks()]);
+    const [{ ctx, badges, driverId }, tasks, favs] = await Promise.all([getShellData(), getMyPendingTasks(), getMyMenuFavorites()]);
     tree = buildMenuTree(ctx, badges, tasks);
+    favorites = driverId ? favs : undefined;
     pendingCount = pendingTaskTotal(tasks);
     searchEntries = buildSearchIndex(ctx);
   }
@@ -43,6 +46,7 @@ export default async function Header() {
       tree={tree}
       pendingCount={pendingCount}
       searchEntries={searchEntries}
+      favorites={favorites}
     />
   );
 }

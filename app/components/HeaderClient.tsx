@@ -2,11 +2,13 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { logoutCurrent } from "@/app/actions";
 import { doorOf, type MenuTree } from "@/lib/menuTree";
 import AppBackButton from "@/app/components/AppBackButton";
 import HeaderSearch from "@/app/components/HeaderSearch";
 import DoorNav from "@/app/components/DoorNav";
+import GlassToggle from "@/app/components/GlassToggle";
 import type { SearchEntry } from "@/lib/menuSearch";
 
 type SessionKind = "employee" | null;
@@ -18,7 +20,10 @@ export default function HeaderClient({
   tree,
   pendingCount = 0,
   searchEntries = [],
+  favorites,
 }: {
+  // 내 즐겨찾기(메뉴 key) — 폰 드로어 맨 위. undefined = 즐겨찾기를 쓰지 않는 계정.
+  favorites?: readonly string[];
   // 상단 검색 대상(lib/menuSearch) — 서버가 권한으로 거른 목록.
   searchEntries?: SearchEntry[];
   // 확인할 일 건수(lib/pendingTasks) — 0 이면 배지 없음. 누르면 메인(맨 위 카드)으로.
@@ -43,7 +48,9 @@ export default function HeaderClient({
   //   폰(md 미만)은 햄버거 드로어가 같은 문 메뉴를 그립니다.
 
   return (
-    <header className="border-b border-line bg-card">
+    // 상단 바 — 사이드바와 같은 은은한 유리 판(globals.css .glass-panel). 본문은 불투명 그대로.
+    <header className="app-backdrop relative z-40">
+      <div className="glass-panel border-b">
       {/* 로고를 화면 왼쪽 끝에 붙입니다. 폰에서는 검색칸이 둘째 줄로 내려갑니다(flex-wrap). */}
       <div className="flex w-full flex-wrap items-center gap-2 px-4 py-3 sm:gap-3 sm:py-4 md:flex-nowrap md:pl-5">
         {/* 앱(PWA) 모드 뒤로가기 — 설치형 앱에서만 보입니다(홈 제외). */}
@@ -126,7 +133,8 @@ export default function HeaderClient({
                 </button>
                 {userMenuOpen && (
                   <>
-                    <div className="fixed inset-0 z-30" onClick={() => setUserMenuOpen(false)} />
+                    {/* 바깥 누르면 닫기 — <body> 로 띄웁니다(유리 효과가 fixed 를 상단 바 안에 가두므로). */}
+                    {createPortal(<div className="fixed inset-0 z-30" onClick={() => setUserMenuOpen(false)} />, document.body)}
                     <div className="absolute right-0 z-40 mt-1 w-52 overflow-hidden rounded-lg border border-line bg-card py-1 shadow-lg">
                       <p className="px-3 pb-1 pt-1.5 text-[11px] font-bold text-navy">👤 내 것</p>
                       {mine.map((it) => (
@@ -140,6 +148,10 @@ export default function HeaderClient({
                           {it.label}
                         </Link>
                       ))}
+                      <div className="my-1 border-t border-line" />
+                      <div className="px-3 py-1.5">
+                        <GlassToggle />
+                      </div>
                       {isAdmin && (
                         <>
                           <div className="my-1 border-t border-line" />
@@ -170,6 +182,7 @@ export default function HeaderClient({
           )}
         </div>
       </div>
+      </div>
 
       {/* 모바일 사이드 드로어 — PC 사이드바와 같은 문 메뉴(DoorNav). */}
       {loggedIn && mobileOpen && (
@@ -193,7 +206,7 @@ export default function HeaderClient({
             </div>
 
             <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
-              {tree && <DoorNav tree={tree} variant="drawer" onGo={() => setMobileOpen(false)} />}
+              {tree && <DoorNav tree={tree} variant="drawer" onGo={() => setMobileOpen(false)} favorites={favorites} />}
 
               {/* 내 것 — 이름 칩과 같은 목록 */}
               <div className="mt-2 border-t border-line pt-2">
@@ -211,6 +224,10 @@ export default function HeaderClient({
                     {it.label}
                   </Link>
                 ))}
+              </div>
+
+              <div className="px-3 py-2">
+                <GlassToggle />
               </div>
 
               <form action={logoutCurrent}>

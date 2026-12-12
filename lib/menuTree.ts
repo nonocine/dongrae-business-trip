@@ -114,3 +114,19 @@ export function buildMenuTree(
 export function doorOf(tree: MenuTree, door: string): MenuNavDoor | undefined {
   return tree.doors.find((d) => d.door === door);
 }
+
+// 즐겨찾기 key → 그릴 메뉴 줄(고정한 차례). 트리에 없는 것(권한 밖)·준비 중·이전 기능은 뺍니다.
+//   같은 메뉴가 바로가기로 두 문에 있으면 원래 항목 줄을 씁니다(key 가 다르므로 key 그대로 찾음).
+export function favoriteItems(tree: MenuTree, keys: readonly string[]): MenuNavItem[] {
+  const byKey = new Map<string, MenuNavItem>();
+  for (const d of tree.doors) for (const it of d.items) if (!byKey.has(it.key)) byKey.set(it.key, it);
+  const out: MenuNavItem[] = [];
+  const seen = new Set<string>();
+  for (const k of keys) {
+    const it = byKey.get(k);
+    if (!it || it.pending || it.legacy || !it.href || seen.has(k)) continue;
+    seen.add(k);
+    out.push(it);
+  }
+  return out;
+}
