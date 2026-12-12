@@ -13,6 +13,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { requireMailAccess } from "@/lib/mailAccess";
 import { sendSlackDM, siteBaseUrl, slackLink } from "@/lib/slack";
 import { runMailFetch } from "@/lib/mailCollector";
+import { runGmailSharedFetch } from "@/lib/gmailCollector";
 import {
   isClassifierConfigured,
   runMailClassification,
@@ -22,6 +23,7 @@ import {
   MAIL_CATEGORY_ETC,
   MAIL_SEND_MAX_BYTES,
   MAIL_SENT_FILTER,
+  MAIL_SOURCE_FILTERS,
   MAIL_TRASH_FILTER,
   attachmentSkipNotice,
   canAttachToOutgoing,
@@ -41,6 +43,9 @@ import {
   type MailReplyKind,
   type MailSentItem,
   type MailStatus,
+  mailReplyRoute,
+  sharedGmailSendProblem,
+  toMailSource,
 } from "@/lib/mail";
 import {
   forwardSubject,
@@ -52,6 +57,8 @@ import {
   type OutgoingAttachment,
 } from "@/lib/mailReply";
 import { readAttachmentBytes } from "@/lib/mailAttachment";
+import { loadAccountById, loadSharedAccounts, sharedMailAddress, type MailAccount } from "@/lib/mailAccounts";
+import { sendViaSharedGmail } from "@/lib/gmailSend";
 import { ETC_OR_FILTER, loadMailStats } from "@/lib/mailStats";
 import { fetchPage, parsePageParams, type PageResult, type PageSize } from "@/lib/paging";
 
@@ -70,7 +77,7 @@ function toStatus(v: unknown): MailStatus {
 //     바로 파일명을 보고 내려받기 위해서입니다. 첨부 '본체' 가 아니라 메타
 //     (이름·크기·경로)만 담긴 jsonb 라 한 페이지(최대 50행)를 실어도 몇 KB 수준입니다.
 const LIST_COLUMNS =
-  "id,from_name,from_email,subject,received_at,has_attachments,attachments,assignee_name,status,ai_summary,ai_category,ai_suggested_assignee,ai_processed_at,opened_at,deleted_at";
+  "id,from_name,from_email,subject,received_at,has_attachments,attachments,assignee_name,status,ai_summary,ai_category,ai_suggested_assignee,ai_processed_at,opened_at,deleted_at,source,to_email";
 
 // 일괄 처리 상한 — 실수로 전체를 날리는 사고를 막는 안전장치.
 const BULK_LIMIT = 300;
@@ -92,6 +99,8 @@ function toListItem(raw: Record<string, unknown>): MailListItem {
     ai_processed: !!raw.ai_processed_at,
     opened: !!raw.opened_at,
     deleted_at: (raw.deleted_at as string | null) ?? null,
+    source: toMailSource(raw.source),
+    to_email: (raw.to_email as string | null) ?? null,
   };
 }
 
@@ -183,6 +192,7 @@ async function loadSentList(
 }
 
 export async function getMailList(filters?: {
+  source?: string;
   status?: string;
   assignee?: string;
   q?: string;
@@ -217,6 +227,9 @@ export async function getMailList(filters?: {
       ? query.not("deleted_at", "is", null)
       : query.is("deleted_at", null);
     if (isMailStatus(status)) query = query.eq("status", status);
+    // 출처 — 네이버 / 구글(공용 계정) / 개인→공용(개인 메일에서 넘긴 것).
+    const source = MAIL_SOURCE_FILTERS[(filters?.source ?? "").trim()];
+    if (source) query = query.eq("source", source);
     // "안읽음만" — 상세를 아직 아무도 열지 않은 메일(opened_at IS NULL).
     if (filters?.unreadOnly) query = query.is("opened_at", null);
     const assignee = (filters?.assignee ?? "").trim();
@@ -359,6 +372,8 @@ export async function getMailDetail(id: string): Promise<MailDetail | null> {
     body_html: (raw.body_html as string | null) ?? null,
     memo: String(raw.memo ?? ""),
     fetched_at: (raw.fetched_at as string | null) ?? null,
+    // 네이버 메일은 예전처럼 폼을 열 때 확인합니다(상세마다 조회를 늘리지 않음).
+    reply_notice: toMailSource(raw.source) === "naver_pop" ? null : (await replyChannelFor(id)).problem,
   };
 }
 
@@ -778,6 +793,8 @@ export async function saveMailMemo(
 //   첨부 목록도 함께 내려 폼에서 체크로 골라 다시 붙일 수 있게 합니다.
 export type MailDraft = {
   configured: boolean;
+  notice: string | null; // 보낼 수 없을 때 이유(공용 구글 계정 미연결 등)
+  via: "naver" | "gmail_thread" | "gmail_new";
   kind: MailReplyKind;
   to: string;
   subject: string;
@@ -806,9 +823,12 @@ export async function getMailDraft(
   const receivedAt = (raw.received_at as string | null) ?? null;
   const body = String(raw.body_text ?? "");
   const forward = kind === "forward";
+  const channel = await replyChannelFor(id);
 
   return {
-    configured: isReplyConfigured(),
+    configured: !channel.problem,
+    notice: channel.problem,
+    via: channel.route,
     kind,
     // 전달은 받는사람이 정해져 있지 않습니다 — 원본 보낸사람에게 되돌려
     //   보내는 사고를 막으려고 일부러 비웁니다.
@@ -920,6 +940,46 @@ async function collectOutgoingAttachments(
   };
 }
 
+// 이 메일에 어디로 답장하나 — lib/mail mailReplyRoute 참고.
+//   gmail_thread : 구글 공용 계정으로 받은 메일 → 그 계정으로 같은 대화에 이어서
+//   gmail_new    : 개인 메일에서 넘긴 메일 → 공용 구글 계정(mail@onnainna.kr)으로 새 메일
+//   naver        : 그 밖(네이버 SMTP)
+//   problem 이 있으면 보내지 않습니다(답장 폼에 그대로 안내).
+type ReplyChannel =
+  | { route: "naver"; problem: string | null }
+  | { route: "gmail_thread" | "gmail_new"; acc: MailAccount | null; threadId: string | null; messageId: string | null; problem: string | null };
+
+async function activeSharedAccount(): Promise<MailAccount | null> {
+  const want = sharedMailAddress().toLowerCase();
+  const all = await loadSharedAccounts();
+  return all.find((a) => a.email.toLowerCase() === want && a.status === "active") ?? all.find((a) => a.email.toLowerCase() === want) ?? null;
+}
+
+async function replyChannelFor(id: string): Promise<ReplyChannel> {
+  const { data } = await supabaseAdmin
+    .from("mail_messages")
+    .select("source, mail_account_id, gmail_thread_id, message_id")
+    .eq("id", id)
+    .maybeSingle();
+  const row = data as { source?: string; mail_account_id?: string | null; gmail_thread_id?: string | null; message_id?: string | null } | null;
+  const naver = (): ReplyChannel => ({
+    route: "naver",
+    problem: isReplyConfigured() ? null : "발신 설정이 없어 보낼 수 없습니다. (NAVER_POP_USER / NAVER_POP_PASSWORD 환경변수)",
+  });
+  if (!row) return naver();
+  const source = toMailSource(row.source);
+  const own = source === "gmail_shared" && row.mail_account_id ? await loadAccountById(row.mail_account_id) : null;
+  const route = mailReplyRoute(source, own?.kind ?? null);
+  if (route === "naver") return naver();
+  if (route === "gmail_thread") {
+    return { route, acc: own, threadId: row.gmail_thread_id ?? null, messageId: row.message_id ?? null, problem: sharedGmailSendProblem(own) };
+  }
+  // 개인 메일에서 넘긴 메일 — 개인 계정이 아니라 공용 구글 계정으로, 스레드 없이 새 메일로 보냅니다.
+  //   받는 쪽 메일 앱에서 대화로 묶이도록 In-Reply-To 만 원래 Message-ID 로 둡니다.
+  const shared = await activeSharedAccount();
+  return { route, acc: shared, threadId: null, messageId: row.message_id ?? null, problem: sharedGmailSendProblem(shared) };
+}
+
 export async function sendMailReply(input: {
   id: string;
   kind?: MailReplyKind;
@@ -949,13 +1009,10 @@ export async function sendMailReply(input: {
       input.subject.trim() ||
       (kind === "forward" ? "FW: (제목 없음)" : "RE: (제목 없음)");
 
-    if (!isReplyConfigured()) {
-      return {
-        ok: false,
-        message:
-          "발신 설정이 필요합니다. (NAVER_POP_USER / NAVER_POP_PASSWORD 환경변수)",
-      };
-    }
+    // 구글 공용 계정으로 들어온 메일은 그 계정으로 같은 대화에, 개인 메일에서 넘긴 메일은
+    //   공용 구글 계정으로 새 메일로, 나머지는 지금처럼 네이버 SMTP 로 보냅니다.
+    const via = await replyChannelFor(id);
+    if (via.problem) return { ok: false, message: via.problem };
 
     // 첨부를 모읍니다. 여기서 막히면 아직 아무것도 보내지 않은 상태라
     //   이력도 남기지 않습니다(보내려다 만 것은 '실패' 가 아닙니다).
@@ -977,13 +1034,26 @@ export async function sendMailReply(input: {
     };
 
     try {
-      await sendReply({
-        to,
-        cc,
-        subject,
-        text: body,
-        attachments: picked.files,
-      });
+      if (via.route !== "naver") {
+        if (!via.acc) throw new Error("공용 구글 계정을 찾지 못했습니다.");
+        await sendViaSharedGmail(via.acc, {
+          to,
+          cc,
+          subject,
+          text: body,
+          attachments: picked.files,
+          inReplyTo: kind === "reply" ? via.messageId : null,
+          threadId: kind === "reply" ? via.threadId : null,
+        });
+      } else {
+        await sendReply({
+          to,
+          cc,
+          subject,
+          text: body,
+          attachments: picked.files,
+        });
+      }
     } catch (sendError) {
       const message =
         sendError instanceof Error
@@ -1079,6 +1149,16 @@ export async function fetchMailNow(): Promise<
     const summary = await runMailFetch();
     if (!summary.ok)
       return { ok: false, message: summary.message ?? "수집하지 못했습니다." };
+    // 공용 구글 계정도 함께(연결돼 있을 때만). 실패해도 네이버 결과는 그대로 보여 줍니다.
+    const gmail = await runGmailSharedFetch().catch(() => null);
+    if (gmail) {
+      summary.saved += gmail.saved;
+      summary.remaining += gmail.remaining;
+      summary.failed += gmail.failed;
+      summary.classified += gmail.classified;
+      summary.autoAssigned += gmail.autoAssigned;
+      summary.dmSent += gmail.dmSent;
+    }
     revalidatePath("/mail");
     return {
       ok: true,

@@ -107,7 +107,49 @@ export type MailListItem = {
   // 상세를 한 번이라도 열었는지(opened_at 유무). status(처리 상태)와 별개 축.
   opened: boolean;
   deleted_at: string | null;
+  // 출처 — naver_pop(네이버 POP) · gmail_shared(구글 공용 계정 수집)
+  //        · gmail_personal_forward(직원이 개인 메일에서 '공용 업무로 넘기기' 한 메일).
+  source: MailSource;
+  to_email: string | null;
 };
+
+export const MAIL_SOURCES = ["naver_pop", "gmail_shared", "gmail_personal_forward"] as const;
+export type MailSource = (typeof MAIL_SOURCES)[number];
+export function toMailSource(v: unknown): MailSource {
+  return (MAIL_SOURCES as readonly unknown[]).includes(v) ? (v as MailSource) : "naver_pop";
+}
+// 출처 필터(?source=) — 화면 값 → DB 값.
+export const MAIL_SOURCE_FILTERS: Record<string, MailSource> = {
+  naver: "naver_pop",
+  google: "gmail_shared",
+  personal: "gmail_personal_forward",
+};
+export function mailSourceLabel(item: { source: MailSource }): string {
+  if (item.source === "gmail_shared") return "구글";
+  if (item.source === "gmail_personal_forward") return "개인→공용";
+  return "네이버";
+}
+
+// --- 답장 경로 ---
+//   naver        : 네이버 SMTP(예전 그대로)
+//   gmail_thread : 구글 공용 계정으로 받은 메일 → 그 계정(Gmail API)으로 같은 대화에 이어서
+//   gmail_new    : 개인 메일에서 넘긴 메일 → 공용 구글 계정(mail@onnainna.kr)으로 새 메일
+//                  (개인 계정으로는 보내지 않음. 원래 대화는 공용 계정에 없으므로 스레드 없이 보냄)
+export type MailReplyRoute = "naver" | "gmail_thread" | "gmail_new";
+export function mailReplyRoute(source: MailSource, accountKind: string | null): MailReplyRoute {
+  if (source === "gmail_personal_forward") return "gmail_new";
+  if (source === "gmail_shared" && accountKind === "shared") return "gmail_thread";
+  return "naver";
+}
+// 공용 구글 계정으로 보낼 수 없는 이유(보낼 수 있으면 null) — 답장 폼 안내와 발송 직전 검사에 같이 씁니다.
+export function sharedGmailSendProblem(acc: { status: string; scopes: string[]; has_token: boolean } | null): string | null {
+  if (!acc) return "공용 구글 계정(mail@onnainna.kr)이 연결돼 있지 않아 보낼 수 없습니다. 관리 > 메일 계정 연결에서 먼저 연결해 주세요.";
+  if (acc.status !== "active" || !acc.has_token)
+    return "공용 구글 계정(mail@onnainna.kr) 연결이 끊겨 있어 보낼 수 없습니다. 관리 > 메일 계정 연결에서 다시 연결해 주세요.";
+  if (!acc.scopes.some((s) => s.endsWith("gmail.send")))
+    return "공용 구글 계정에 보내기 권한이 없습니다. 관리 > 메일 계정 연결에서 다시 연결해 주세요.";
+  return null;
+}
 
 // 담당자 표시 문구 — 미지정이고 AI 추천이 있으면 "미지정 (추천: 김혜지)".
 export function assigneeLabel(item: {
@@ -134,6 +176,8 @@ export type MailDetail = MailListItem & {
   body_html: string | null;
   memo: string;
   fetched_at: string | null;
+  // 답장·전달을 보낼 수 없는 이유(예: 개인→공용 메일인데 공용 구글 계정 미연결). 보낼 수 있으면 null.
+  reply_notice: string | null;
 };
 
 // --- 보낸 메일(mail_replies) ---

@@ -30,6 +30,7 @@
     "test:menu": "node --import tsx scripts/test-menu.ts",
     "test:roster": "node --import tsx scripts/test-roster-import.ts",
     "test:survey": "node --import tsx scripts/test-survey.ts",
+    "test:gmail": "node --import tsx scripts/test-gmail.ts",
     "test:worklog": "node --import tsx scripts/test-worklog-pdf.ts",
     "test:attendance": "node --import tsx scripts/test-attendance-pdf.ts",
     "test:lecture-cert": "node --import tsx scripts/test-lecture-cert-pdf.ts",

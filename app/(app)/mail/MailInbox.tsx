@@ -37,6 +37,7 @@ import {
   canAttachToOutgoing,
   formatBytes,
   hasPendingSuggestion,
+  mailSourceLabel,
   mailAttachmentHref,
   sendAttachmentTotal,
   type MailAttachmentMeta,
@@ -157,6 +158,7 @@ export default function MailInbox({
     q: string;
     unreadOnly: boolean;
     category: string; // "" = 전체(분류 필터 해제)
+    source: string; // "" = 전체, naver, google, personal
   };
 }) {
   const router = useRouter();
@@ -179,6 +181,8 @@ export default function MailInbox({
   const [replyBody, setReplyBody] = useState("");
   const [replyMarkDone, setReplyMarkDone] = useState(true); // 기본 켬
   const [replyConfigured, setReplyConfigured] = useState(true);
+  const [replyNotice, setReplyNotice] = useState<string | null>(null);
+  const [replyVia, setReplyVia] = useState<"naver" | "gmail_thread" | "gmail_new">("naver");
   const [replies, setReplies] = useState<MailReply[]>([]);
   // 다시 붙일 첨부 — 원본 메일 첨부의 '순번' 집합입니다(경로가 아니라 순번을
   //   보내는 이유는 actions.ts collectOutgoingAttachments 주석 참고).
@@ -207,7 +211,7 @@ export default function MailInbox({
   //   선택된 채 남아 일괄 처리되지 않게.
   const filterKey = `${filters.status}|${filters.assignee}|${filters.q}|${
     filters.unreadOnly ? 1 : 0
-  }|${filters.category}|${view.page}|${view.size}`;
+  }|${filters.category}|${filters.source}|${view.page}|${view.size}`;
   const [seenFilterKey, setSeenFilterKey] = useState(filterKey);
   if (filterKey !== seenFilterKey) {
     setSeenFilterKey(filterKey);
@@ -346,6 +350,7 @@ export default function MailInbox({
     if (merged.q) params.set("q", merged.q);
     if (merged.unreadOnly) params.set("unread", "1");
     if (merged.category) params.set("category", merged.category);
+    if (merged.source) params.set("source", merged.source);
     // 한 페이지 개수(?size)는 그대로, 페이지는 1로(page 를 넣지 않음).
     const size = new URLSearchParams(window.location.search).get("size");
     if (size) params.set("size", size);
@@ -438,6 +443,8 @@ export default function MailInbox({
       }
       setReplyKind(draft.kind);
       setReplyConfigured(draft.configured);
+      setReplyNotice(draft.notice);
+      setReplyVia(draft.via);
       setReplyTo(draft.to);
       setReplyCc("");
       setReplySubjectText(draft.subject);
@@ -670,6 +677,19 @@ export default function MailInbox({
                     {n}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label className={labelCls}>
+              출처
+              <select
+                className={inputCls}
+                value={filters.source}
+                onChange={(e) => pushFilters({ source: e.target.value })}
+              >
+                <option value="">전체</option>
+                <option value="naver">네이버</option>
+                <option value="google">구글(mail@onnainna.kr)</option>
+                <option value="personal">개인→공용</option>
               </select>
             </label>
             <label className={labelCls}>
@@ -995,6 +1015,15 @@ export default function MailInbox({
                         unopened ? "font-bold text-ink" : "text-ink-body"
                       }`}
                     >
+                      {/* 출처 — 구글·개인→공용 메일만 표시(대부분인 네이버는 표시하지 않아 목록이 덜 붐빔). */}
+                      {item.source !== "naver_pop" && (
+                        <span
+                          className="shrink-0 rounded-full bg-brand-blue-soft px-1.5 py-0.5 text-[10px] font-semibold text-brand-blue"
+                          title={item.to_email ? `받은 주소: ${item.to_email}` : undefined}
+                        >
+                          {mailSourceLabel(item)}
+                        </span>
+                      )}
                       {item.ai_category && (
                         <span
                           className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -1205,7 +1234,9 @@ export default function MailInbox({
                   <p className="mt-1 truncate text-xs text-ink-muted sm:text-sm">
                     {detail.from_name || "(보낸사람 없음)"}
                     {detail.from_email ? ` <${detail.from_email}>` : ""} ·{" "}
-                    {formatReceived(detail.received_at)}
+                    {formatReceived(detail.received_at)} · 출처{" "}
+                    {mailSourceLabel(detail)}
+                    {detail.to_email ? `(${detail.to_email})` : ""}
                   </p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
@@ -1516,8 +1547,14 @@ export default function MailInbox({
 
                   {!replyConfigured && (
                     <p className={`mt-2 ${noticeError}`}>
-                      발신 설정이 없어 보낼 수 없습니다. (NAVER_POP_USER /
-                      NAVER_POP_PASSWORD 환경변수)
+                      {replyNotice ?? "보낼 수 없습니다."}
+                    </p>
+                  )}
+                  {replyConfigured && replyVia !== "naver" && (
+                    <p className="mt-2 text-xs text-ink-muted">
+                      {replyVia === "gmail_new"
+                        ? "개인 메일에서 넘긴 메일이라 공용 구글 계정(mail@onnainna.kr)에서 새 메일로 보냅니다."
+                        : "공용 구글 계정(mail@onnainna.kr)에서 같은 대화로 이어 보냅니다."}
                     </p>
                   )}
 
@@ -1725,6 +1762,7 @@ export default function MailInbox({
                       type="button"
                       className={btnSecondary}
                       disabled={pending}
+                      title={detail.reply_notice ?? undefined}
                       onClick={() => openCompose(detail.id, "reply")}
                     >
                       ↩ 답장
@@ -1739,6 +1777,9 @@ export default function MailInbox({
                     >
                       ↪ 전달
                     </button>
+                    {detail.reply_notice && (
+                      <span className="text-xs text-red-600">{detail.reply_notice}</span>
+                    )}
                   </>
                 )}
                 {detail.deleted_at ? (

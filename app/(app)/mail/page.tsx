@@ -15,6 +15,7 @@ export default async function MailPage({
     q?: string;
     unread?: string;
     category?: string;
+    source?: string;
     page?: string;
     size?: string;
   }>;
@@ -30,6 +31,7 @@ export default async function MailPage({
     q: query.q,
     unreadOnly,
     category: query.category,
+    source: query.source,
     page: query.page,
     size: query.size,
   });
@@ -45,8 +47,8 @@ export default async function MailPage({
             공용 메일함
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
-            센터 대표 메일을 함께 확인하고 담당을 나눕니다. 원본은 네이버에
-            그대로 남아 있습니다.
+            센터 대표 메일(네이버·구글 mail@onnainna.kr)을 함께 확인하고 담당을
+            나눕니다. 원본은 네이버·구글에 그대로 남아 있습니다.
           </p>
         </div>
         <Link
@@ -64,6 +66,7 @@ export default async function MailPage({
           q: query.q ?? "",
           unreadOnly,
           category: query.category ?? "",
+          source: query.source ?? "",
         }}
       />
     </div>
