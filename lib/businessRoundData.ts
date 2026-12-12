@@ -1,5 +1,6 @@
 // 연도별 사업 > 회차 — 서버 전용 데이터 읽기·쓰기(클라이언트 import 금지).
 //   표: business_rounds · business_round_sessions · v_round_summary(목록 숫자)
+//       · business_participants(명단) · business_attendance(출석, QR 출석 포함)
 //       + 문서 연결: finance_expenditures · finance_revenues · approval_documents 의 round_id.
 //   ⚠️ 표 구조는 운영 DB 에 이미 적용돼 있습니다(마이그레이션 business_rounds_stage3). 행만 읽고 씁니다.
 //   권한 검사는 호출하는 서버 액션(app/(app)/business-years/roundActions.ts)이 합니다.
@@ -7,11 +8,22 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import type { BusinessProgramActor } from "@/lib/businessProgramAccess";
 import { writeYearAudit } from "@/lib/businessYearData";
+import { kstTodayYmd } from "@/lib/trainings";
 import {
+  MAX_ROSTER_ROWS,
+  compareParticipants,
+  gradeClassText,
+  normalizeDraft,
+  type ParticipantDraft,
+} from "@/lib/rosterImport";
+import {
+  isAttendanceStatus,
   isConsentBasis,
   isConsentScope,
   isCountMode,
   isRoundStatus,
+  isSchoolLevel,
+  type AttendanceMark,
   type ConsentFile,
   type InstructorOption,
   type PartnerOption,
@@ -21,6 +33,7 @@ import {
   type RoundDocKind,
   type RoundInput,
   type RoundOwner,
+  type RoundParticipant,
   type RoundSession,
   type SessionInput,
 } from "@/lib/businessRoundOptions";
@@ -647,4 +660,334 @@ export async function setRoundDocLink(
     after: { round_id: link ? round.id : null },
   });
   return null;
+}
+
+// =====================================================================
+// 명단(B 단계) — business_participants
+// =====================================================================
+const PARTICIPANT_COLS =
+  "id, name, gender, school_level, school, grade, class_no, member_ref, birth_year, is_youth, source, import_batch_id, note, sort_order, created_at";
+
+function toParticipant(r: Record<string, unknown>): RoundParticipant {
+  return {
+    id: String(r.id),
+    name: String(r.name ?? ""),
+    gender: r.gender === "M" || r.gender === "F" ? r.gender : null,
+    school_level: isSchoolLevel(r.school_level) ? r.school_level : null,
+    school: (r.school as string | null) ?? null,
+    grade: (r.grade as string | null) ?? null,
+    class_no: (r.class_no as string | null) ?? null,
+    member_ref: (r.member_ref as string | null) ?? null,
+    birth_year: r.birth_year === null || r.birth_year === undefined ? null : num(r.birth_year),
+    is_youth: r.is_youth !== false,
+    source: String(r.source ?? "manual"),
+    import_batch_id: (r.import_batch_id as string | null) ?? null,
+    note: (r.note as string | null) ?? null,
+    sort_order: num(r.sort_order),
+    created_at: String(r.created_at ?? ""),
+  };
+}
+
+export async function loadParticipants(roundId: string): Promise<RoundParticipant[]> {
+  const out: RoundParticipant[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from("business_participants")
+      .select(PARTICIPANT_COLS)
+      .eq("round_id", roundId)
+      .order("created_at")
+      .range(from, from + 999);
+    if (error) throw new Error(error.message);
+    const list = ((data ?? []) as Record<string, unknown>[]).map(toParticipant);
+    out.push(...list);
+    if (list.length < 1000) break;
+  }
+  return out.sort(compareParticipants);
+}
+
+const thisYearKst = () => Number(kstTodayYmd().slice(0, 4));
+
+// 엑셀 묶음 저장 — 한 번에 같은 import_batch_id. 화면이 보낸 값은 normalizeDraft 로 다시 정리합니다.
+export async function insertParticipantsBatch(
+  actor: BusinessProgramActor,
+  roundId: string,
+  rows: unknown[],
+  source: "excel" | "manual",
+): Promise<{ count: number; batchId: string | null } | { error: string }> {
+  const round = await loadRound(roundId);
+  if (!round) return { error: "회차를 찾을 수 없습니다." };
+  if (!Array.isArray(rows) || rows.length === 0) return { error: "저장할 사람이 없습니다." };
+  if (rows.length > MAX_ROSTER_ROWS) return { error: `한 번에 ${MAX_ROSTER_ROWS}명까지 올릴 수 있습니다.` };
+  const year = thisYearKst();
+  const drafts: ParticipantDraft[] = [];
+  for (const r of rows) {
+    const d = normalizeDraft(r, year);
+    if (typeof d === "string") return { error: d };
+    drafts.push(d);
+  }
+  const { data: last } = await supabaseAdmin
+    .from("business_participants")
+    .select("sort_order")
+    .eq("round_id", roundId)
+    .order("sort_order", { ascending: false })
+    .limit(1);
+  const base = num((last as { sort_order: number }[] | null)?.[0]?.sort_order);
+  const batchId = source === "excel" ? crypto.randomUUID() : null;
+  const insert = drafts.map((d, i) => ({
+    ...d,
+    round_id: roundId,
+    source,
+    import_batch_id: batchId,
+    sort_order: base + i + 1,
+  }));
+  for (let i = 0; i < insert.length; i += 500) {
+    const { error } = await supabaseAdmin.from("business_participants").insert(insert.slice(i, i + 500));
+    if (error) {
+      // 앞 묶음이 들어갔으면 같은 batch 로 지워 되돌립니다.
+      if (batchId) await supabaseAdmin.from("business_participants").delete().eq("import_batch_id", batchId);
+      throw new Error(error.message);
+    }
+  }
+  await writeYearAudit({
+    actor,
+    action: source === "excel" ? "business_round.roster_import" : "business_round.participant_add",
+    table: "business_participants",
+    id: batchId ?? roundId,
+    summary: `회차 '${round.title}' 명단 ${source === "excel" ? "엑셀 올림" : "추가"} ${drafts.length}명`,
+    before: null,
+    after: { round_id: roundId, count: drafts.length, import_batch_id: batchId },
+  });
+  await touchRound(roundId);
+  return { count: drafts.length, batchId };
+}
+
+export async function updateParticipantRow(
+  actor: BusinessProgramActor,
+  roundId: string,
+  participantId: string,
+  input: unknown,
+  note: string | null,
+): Promise<string | null> {
+  const d = normalizeDraft(input, thisYearKst());
+  if (typeof d === "string") return d;
+  const { data, error } = await supabaseAdmin
+    .from("business_participants")
+    .update({ ...d, note: textOrNull(note) })
+    .eq("id", participantId)
+    .eq("round_id", roundId)
+    .select("id");
+  if (error) throw new Error(error.message);
+  if (!data || data.length === 0) return "참여자를 찾을 수 없습니다.";
+  void actor;
+  return null;
+}
+
+// 한 사람 또는 엑셀 묶음 하나를 지웁니다(출석·만족도 연결도 함께 — FK cascade / set null).
+export async function deleteParticipantsRows(
+  actor: BusinessProgramActor,
+  roundId: string,
+  target: { participantId: string } | { batchId: string },
+): Promise<{ count: number } | { error: string }> {
+  const round = await loadRound(roundId);
+  if (!round) return { error: "회차를 찾을 수 없습니다." };
+  let q = supabaseAdmin.from("business_participants").delete().eq("round_id", roundId);
+  if ("participantId" in target) {
+    if (!isUuid(target.participantId)) return { error: "참여자를 찾을 수 없습니다." };
+    q = q.eq("id", target.participantId);
+  } else {
+    if (!isUuid(target.batchId)) return { error: "올린 묶음을 찾을 수 없습니다." };
+    q = q.eq("import_batch_id", target.batchId);
+  }
+  const { data, error } = await q.select("id, name");
+  if (error) throw new Error(error.message);
+  const n = (data ?? []).length;
+  if (n === 0) return { error: "지울 사람을 찾지 못했습니다." };
+  await writeYearAudit({
+    actor,
+    action: "business_round.participant_delete",
+    table: "business_participants",
+    id: "participantId" in target ? target.participantId : target.batchId,
+    summary: `회차 '${round.title}' 명단 ${n}명 삭제${"batchId" in target ? "(엑셀 묶음)" : ""}`,
+    before: { count: n },
+    after: null,
+  });
+  await touchRound(roundId);
+  return { count: n };
+}
+
+// =====================================================================
+// 출석 — business_attendance (unique(session_id, participant_id))
+// =====================================================================
+export async function loadAttendance(sessionIds: string[]): Promise<AttendanceMark[]> {
+  if (sessionIds.length === 0) return [];
+  const out: AttendanceMark[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabaseAdmin
+      .from("business_attendance")
+      .select("session_id, participant_id, status, method, checked_at, checked_by")
+      .in("session_id", sessionIds)
+      .order("checked_at")
+      .range(from, from + 999);
+    if (error) throw new Error(error.message);
+    const list = (data ?? []) as AttendanceMark[];
+    out.push(...list);
+    if (list.length < 1000) break;
+  }
+  return out;
+}
+
+// 수동 출석 저장 — status 가 null 이면 그 사람 기록을 지웁니다(체크 해제).
+export async function saveAttendanceRows(
+  actor: BusinessProgramActor,
+  roundId: string,
+  sessionId: string,
+  marks: { participant_id: string; status: string | null }[],
+): Promise<{ saved: number; cleared: number } | { error: string }> {
+  const { data: s, error: sErr } = await supabaseAdmin
+    .from("business_round_sessions")
+    .select("id, round_id")
+    .eq("id", sessionId)
+    .maybeSingle();
+  if (sErr) throw new Error(sErr.message);
+  if (!s || (s as { round_id: string }).round_id !== roundId) return { error: "일정을 찾을 수 없습니다." };
+  const { data: ps, error: pErr } = await supabaseAdmin.from("business_participants").select("id").eq("round_id", roundId);
+  if (pErr) throw new Error(pErr.message);
+  const valid = new Set(((ps ?? []) as { id: string }[]).map((p) => p.id));
+  const upserts: Record<string, unknown>[] = [];
+  const clears: string[] = [];
+  const now = new Date().toISOString();
+  for (const m of Array.isArray(marks) ? marks : []) {
+    if (!valid.has(m.participant_id)) continue;
+    if (m.status === null) clears.push(m.participant_id);
+    else if (isAttendanceStatus(m.status))
+      upserts.push({
+        session_id: sessionId,
+        participant_id: m.participant_id,
+        status: m.status,
+        method: "manual",
+        checked_at: now,
+        checked_by: actor.name,
+      });
+  }
+  for (let i = 0; i < upserts.length; i += 500) {
+    const { error } = await supabaseAdmin
+      .from("business_attendance")
+      .upsert(upserts.slice(i, i + 500), { onConflict: "session_id,participant_id" });
+    if (error) throw new Error(error.message);
+  }
+  for (let i = 0; i < clears.length; i += 300) {
+    const { error } = await supabaseAdmin
+      .from("business_attendance")
+      .delete()
+      .eq("session_id", sessionId)
+      .in("participant_id", clears.slice(i, i + 300));
+    if (error) throw new Error(error.message);
+  }
+  await touchRound(roundId);
+  return { saved: upserts.length, cleared: clears.length };
+}
+
+// QR 토큰 — 일정마다 하나(UNIQUE). renew 면 새로 만들어 예전 QR 을 못 쓰게 합니다.
+export async function ensureSessionQrToken(roundId: string, sessionId: string, renew: boolean): Promise<{ token: string } | { error: string }> {
+  const { data, error } = await supabaseAdmin
+    .from("business_round_sessions")
+    .select("id, round_id, qr_token")
+    .eq("id", sessionId)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  const s = data as { id: string; round_id: string; qr_token: string | null } | null;
+  if (!s || s.round_id !== roundId) return { error: "일정을 찾을 수 없습니다." };
+  if (s.qr_token && !renew) return { token: s.qr_token };
+  const token = randomToken();
+  const { error: upErr } = await supabaseAdmin.from("business_round_sessions").update({ qr_token: token }).eq("id", sessionId);
+  if (upErr) throw new Error(upErr.message);
+  return { token };
+}
+
+export function randomToken(): string {
+  const bytes = new Uint8Array(18);
+  crypto.getRandomValues(bytes);
+  return Buffer.from(bytes).toString("base64url");
+}
+
+// ---------------------------------------------------------------------
+// QR 출석(로그인 없음) — app/check-in 이 씁니다. 이름 목록 외의 정보는 내보내지 않습니다.
+// ---------------------------------------------------------------------
+export type CheckInInfo =
+  | { ok: false; reason: string }
+  | {
+      ok: true;
+      roundTitle: string;
+      programName: string;
+      sessionDate: string;
+      timeText: string;
+      people: { id: string; name: string; hint: string | null }[];
+    };
+
+async function sessionByToken(token: string) {
+  if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
+  const { data, error } = await supabaseAdmin
+    .from("business_round_sessions")
+    .select("id, round_id, session_date, time_start, time_end")
+    .eq("qr_token", token)
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  return data as { id: string; round_id: string; session_date: string | null; time_start: string | null; time_end: string | null } | null;
+}
+
+export async function loadCheckIn(token: string): Promise<CheckInInfo> {
+  const s = await sessionByToken(token);
+  if (!s) return { ok: false, reason: "출석 QR 을 찾을 수 없습니다. 담당 선생님께 새 QR 을 받아 주세요." };
+  const today = kstTodayYmd();
+  if (s.session_date !== today)
+    return {
+      ok: false,
+      reason: s.session_date
+        ? `이 QR 은 ${s.session_date.replaceAll("-", ".")} 하루만 쓸 수 있습니다.`
+        : "이 일정에 날짜가 없어 QR 출석을 쓸 수 없습니다.",
+    };
+  const round = await loadRound(s.round_id);
+  if (!round || round.status === "cancelled") return { ok: false, reason: "운영하지 않는 회차입니다." };
+  const owner = await loadRoundOwner(round.program_year_id);
+  const people = await loadParticipants(round.id);
+  // 같은 이름이 있으면 학년·반으로 구분해 보여 줍니다.
+  const nameCount = new Map<string, number>();
+  for (const p of people) nameCount.set(p.name, (nameCount.get(p.name) ?? 0) + 1);
+  return {
+    ok: true,
+    roundTitle: round.title,
+    programName: owner?.program_name ?? "",
+    sessionDate: s.session_date,
+    timeText: s.time_start ? `${String(s.time_start).slice(0, 5)}~${s.time_end ? String(s.time_end).slice(0, 5) : ""}` : "",
+    people: people.map((p) => ({
+      id: p.id,
+      name: p.name,
+      hint: (nameCount.get(p.name) ?? 0) > 1 ? gradeClassText({ grade: p.grade, class_no: p.class_no }) || "같은 이름" : null,
+    })),
+  };
+}
+
+export async function submitCheckIn(token: string, participantId: string): Promise<{ ok: true; already: boolean; name: string } | { ok: false; reason: string }> {
+  const s = await sessionByToken(token);
+  if (!s) return { ok: false, reason: "출석 QR 을 찾을 수 없습니다." };
+  if (s.session_date !== kstTodayYmd()) return { ok: false, reason: "오늘 쓸 수 있는 QR 이 아닙니다." };
+  if (!isUuid(participantId)) return { ok: false, reason: "이름을 다시 골라 주세요." };
+  const { data: p, error: pErr } = await supabaseAdmin
+    .from("business_participants")
+    .select("id, name, round_id")
+    .eq("id", participantId)
+    .maybeSingle();
+  if (pErr) throw new Error(pErr.message);
+  const person = p as { id: string; name: string; round_id: string } | null;
+  if (!person || person.round_id !== s.round_id) return { ok: false, reason: "명단에 없는 이름입니다." };
+  // 같은 사람이 이미 있으면(QR 두 번·직원이 먼저 체크) 그대로 둡니다.
+  const { data, error } = await supabaseAdmin
+    .from("business_attendance")
+    .upsert(
+      { session_id: s.id, participant_id: person.id, status: "present", method: "qr", checked_at: new Date().toISOString(), checked_by: null },
+      { onConflict: "session_id,participant_id", ignoreDuplicates: true },
+    )
+    .select("id");
+  if (error) throw new Error(error.message);
+  return { ok: true, already: (data ?? []).length === 0, name: person.name };
 }

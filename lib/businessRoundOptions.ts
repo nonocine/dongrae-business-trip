@@ -210,3 +210,39 @@ export function roundLabel(r: { round_no: number | null; title: string }): strin
 export function headcountTotal(s: Pick<RoundSession, "youth_male" | "youth_female" | "other_male" | "other_female">): number {
   return (s.youth_male ?? 0) + (s.youth_female ?? 0) + (s.other_male ?? 0) + (s.other_female ?? 0);
 }
+
+// ---------------------------------------------------------------------
+// 명단·출석(B 단계)
+// ---------------------------------------------------------------------
+// 명단 한 사람. 연락처·주소·주민번호는 표에 칸이 없습니다. member_ref = 반 안의 번호.
+export type RoundParticipant = {
+  id: string;
+  name: string;
+  gender: "M" | "F" | null;
+  school_level: SchoolLevel | null;
+  school: string | null;
+  grade: string | null;
+  class_no: string | null;
+  member_ref: string | null;
+  birth_year: number | null;
+  is_youth: boolean;
+  source: string;
+  import_batch_id: string | null;
+  note: string | null;
+  sort_order: number;
+  created_at: string;
+};
+
+export type AttendanceMark = {
+  session_id: string;
+  participant_id: string;
+  status: AttendanceStatus;
+  method: "manual" | "qr";
+  checked_at: string;
+  checked_by: string | null;
+};
+
+export const GENDER_LABEL: Record<"M" | "F", string> = { M: "남", F: "여" };
+
+// QR 출석 주소(로그인 없이 여는 화면). 토큰은 그 일정 날짜에만 통합니다.
+export const checkInPath = (token: string) => `/check-in/${token}`;

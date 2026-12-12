@@ -12,10 +12,12 @@ import {
   ROUND_STATUSES,
   periodText,
   roundLabel,
+  type AttendanceMark,
   type InstructorOption,
   type Round,
   type RoundBrief,
   type RoundOwner,
+  type RoundParticipant,
   type RoundSession,
 } from "@/lib/businessRoundOptions";
 import { roundStatusBadge } from "../../RoundsTab";
@@ -23,6 +25,8 @@ import { useLeaveGuard } from "../../shared";
 import OverviewTab from "./OverviewTab";
 import SessionsTab from "./SessionsTab";
 import MoneyTab from "./MoneyTab";
+import ParticipantsTab from "./ParticipantsTab";
+import AttendanceTab from "./AttendanceTab";
 
 export default function RoundDetailClient({
   round,
@@ -30,6 +34,8 @@ export default function RoundDetailClient({
   brief,
   sessions,
   instructors,
+  participants,
+  attendance,
   canManage,
 }: {
   round: Round;
@@ -37,6 +43,8 @@ export default function RoundDetailClient({
   brief: RoundBrief | null;
   sessions: RoundSession[];
   instructors: InstructorOption[];
+  participants: RoundParticipant[];
+  attendance: AttendanceMark[];
   canManage: boolean;
 }) {
   useLeaveGuard();
@@ -91,6 +99,17 @@ export default function RoundDetailClient({
             label: "일정",
             count: sessions.length,
             render: () => <SessionsTab round={round} sessions={sessions} instructors={instructors} />,
+          },
+          {
+            key: "participants",
+            label: "참여자",
+            count: participants.length,
+            render: () => <ParticipantsTab round={round} participants={participants} />,
+          },
+          {
+            key: "attendance",
+            label: "출석",
+            render: () => <AttendanceTab round={round} sessions={sessions} participants={participants} attendance={attendance} />,
           },
           {
             key: "money",

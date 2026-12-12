@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import { resolveBusinessProgramEditor } from "@/lib/businessProgramAccess";
 import {
+  loadAttendance,
   loadInstructorOptions,
+  loadParticipants,
   loadRound,
   loadRoundBriefs,
   loadRoundOwner,
@@ -12,7 +14,7 @@ import {
 import { noticeError } from "@/lib/ui";
 import RoundDetailClient from "./RoundDetailClient";
 
-// 연도별 사업 > 회차 상세 — 개요 / 일정 / 돈·문서(탭은 ?tab= 로 주소에 둡니다).
+// 연도별 사업 > 회차 상세 — 개요 / 일정 / 참여자 / 출석 / 돈·문서(탭은 ?tab= 로 주소에 둡니다).
 //   권한은 연도별 사업과 같습니다: 조회·등록·수정은 재직 직원, 회차 삭제는 canManageBusinessPrograms.
 //   DB 는 서버에서만 읽습니다(lib/businessRoundData → supabaseAdmin).
 export const dynamic = "force-dynamic";
@@ -51,13 +53,15 @@ export default async function RoundDetailPage({ params }: { params: Promise<{ id
 async function loadAll(id: string) {
   const round = await loadRound(id);
   if (!round) return { error: "회차를 찾을 수 없습니다(지워졌을 수 있습니다)." };
-  const [owner, sessions, briefs, instructors] = await Promise.all([
+  const [owner, sessions, briefs, instructors, participants] = await Promise.all([
     loadRoundOwner(round.program_year_id),
     loadSessions(round.id),
     loadRoundBriefs(round.program_year_id),
     loadInstructorOptions(),
+    loadParticipants(round.id),
   ]);
   if (!owner) return { error: "연도별 사업을 찾을 수 없습니다." };
+  const attendance = await loadAttendance(sessions.map((s) => s.id));
   const brief = briefs.find((b) => b.id === round.id) ?? null;
-  return { round, owner, sessions, brief, instructors };
+  return { round, owner, sessions, brief, instructors, participants, attendance };
 }

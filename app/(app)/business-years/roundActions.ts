@@ -2,7 +2,7 @@
 
 // 연도별 사업 > 회차 서버 액션.
 //   권한(연도별 사업과 같음, lib/businessProgramAccess):
-//     · 조회·등록·수정(회차·일정·문서 연결) — 재직 직원 누구나(resolveBusinessProgramEditor).
+//     · 조회·등록·수정(회차·일정·문서 연결·명단·출석·QR) — 재직 직원 누구나(resolveBusinessProgramEditor).
 //     · 회차 삭제 — canManageBusinessPrograms(관장·부장 등 M0 · master · business_admin 직무).
 //   오류는 throw 하지 않고 { ok:false } 로 돌려줍니다.
 import { revalidatePath } from "next/cache";
@@ -12,6 +12,11 @@ import { ROUND_PHOTO_BUCKET, type PartnerOption, type RoundBrief, type RoundInpu
 import {
   createRoundRow,
   createSessionRow,
+  deleteParticipantsRows,
+  ensureSessionQrToken,
+  insertParticipantsBatch,
+  saveAttendanceRows,
+  updateParticipantRow,
   deleteRoundRow,
   deleteSessionRow,
   isRoundDocKind,
@@ -184,5 +189,99 @@ export async function linkRoundDoc(roundId: string, kind: string, docId: string,
     return { ok: true };
   } catch (e) {
     return fail(e, "문서 연결을 바꾸지 못했습니다.");
+  }
+}
+
+// ---------------- 명단 ----------------
+// 엑셀에서 고른 줄(화면이 정리한 값) — 서버가 한 번 더 검사하고 같은 import_batch_id 로 넣습니다.
+export async function importParticipants(roundId: string, rows: unknown[]): Promise<Result<{ count: number }>> {
+  try {
+    const actor = await requireEditor();
+    const res = await insertParticipantsBatch(actor, String(roundId), rows, "excel");
+    if ("error" in res) return { ok: false, message: res.error };
+    done(String(roundId));
+    return { ok: true, count: res.count };
+  } catch (e) {
+    return fail(e, "명단을 저장하지 못했습니다.");
+  }
+}
+
+export async function addParticipant(roundId: string, row: unknown): Promise<Result> {
+  try {
+    const actor = await requireEditor();
+    const res = await insertParticipantsBatch(actor, String(roundId), [row], "manual");
+    if ("error" in res) return { ok: false, message: res.error };
+    done(String(roundId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e, "참여자를 추가하지 못했습니다.");
+  }
+}
+
+export async function saveParticipant(roundId: string, participantId: string, row: unknown, note: string | null): Promise<Result> {
+  try {
+    const actor = await requireEditor();
+    if (!isUuid(participantId)) return { ok: false, message: "참여자를 찾을 수 없습니다." };
+    const msg = await updateParticipantRow(actor, String(roundId), participantId, row, note);
+    if (msg) return { ok: false, message: msg };
+    done(String(roundId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e, "참여자를 저장하지 못했습니다.");
+  }
+}
+
+export async function removeParticipant(roundId: string, participantId: string): Promise<Result> {
+  try {
+    const actor = await requireEditor();
+    const res = await deleteParticipantsRows(actor, String(roundId), { participantId: String(participantId) });
+    if ("error" in res) return { ok: false, message: res.error };
+    done(String(roundId));
+    return { ok: true };
+  } catch (e) {
+    return fail(e, "참여자를 지우지 못했습니다.");
+  }
+}
+
+export async function removeImportBatch(roundId: string, batchId: string): Promise<Result<{ count: number }>> {
+  try {
+    const actor = await requireEditor();
+    const res = await deleteParticipantsRows(actor, String(roundId), { batchId: String(batchId) });
+    if ("error" in res) return { ok: false, message: res.error };
+    done(String(roundId));
+    return { ok: true, count: res.count };
+  } catch (e) {
+    return fail(e, "올린 명단을 지우지 못했습니다.");
+  }
+}
+
+// ---------------- 출석 ----------------
+export async function saveAttendance(
+  roundId: string,
+  sessionId: string,
+  marks: { participant_id: string; status: string | null }[],
+): Promise<Result<{ saved: number; cleared: number }>> {
+  try {
+    const actor = await requireEditor();
+    if (!isUuid(sessionId)) return { ok: false, message: "일정을 찾을 수 없습니다." };
+    const res = await saveAttendanceRows(actor, String(roundId), sessionId, marks);
+    if ("error" in res) return { ok: false, message: res.error };
+    done(String(roundId));
+    return { ok: true, ...res };
+  } catch (e) {
+    return fail(e, "출석을 저장하지 못했습니다.");
+  }
+}
+
+export async function makeSessionQr(roundId: string, sessionId: string, renew: boolean): Promise<Result<{ token: string }>> {
+  try {
+    await requireEditor();
+    if (!isUuid(sessionId)) return { ok: false, message: "일정을 찾을 수 없습니다." };
+    const res = await ensureSessionQrToken(String(roundId), sessionId, !!renew);
+    if ("error" in res) return { ok: false, message: res.error };
+    done(String(roundId));
+    return { ok: true, token: res.token };
+  } catch (e) {
+    return fail(e, "QR 을 만들지 못했습니다.");
   }
 }
