@@ -14,6 +14,7 @@ import type { BusinessYearData, CopyPreview } from "@/lib/businessYearData";
 import type { BudgetBrief } from "@/lib/businessBudgetData";
 import { copyFromPreviousYear, getYearCopyPreview } from "./actions";
 import GoalsTab from "./GoalsTab";
+import LinkTab from "./LinkTab";
 import ProgramYearsTab from "./ProgramYearsTab";
 import SubsidiesTab from "./SubsidiesTab";
 import { MsgLine, confirmLeave, useLeaveGuard, type Msg } from "./shared";
@@ -38,7 +39,7 @@ export default function BusinessYearsClient({
   useLeaveGuard();
 
   // 탭 = ?tab= (기본 탭은 주소에서 뺌). 바꿀 때 기록을 쌓고(push) ?page 를 지웁니다.
-  const tabKeys = TAB_KEYS;
+  const tabKeys = canManage ? TAB_KEYS : TAB_KEYS.filter((k) => k !== "links");
   const { value: tab, select } = useUrlTab<TabKey>({ keys: tabKeys, defaultKey: "programs" });
   const [opened, setOpened] = useState<Set<TabKey>>(() => new Set([tab]));
   if (!opened.has(tab)) setOpened(new Set(opened).add(tab));
@@ -56,6 +57,7 @@ export default function BusinessYearsClient({
     programs: <ProgramYearsTab data={data} budgets={budgets} roundCounts={roundCounts} canManage={canManage} />,
     goals: <GoalsTab data={data} canManage={canManage} />,
     subsidies: <SubsidiesTab data={data} canManage={canManage} />,
+    links: canManage ? <LinkTab /> : null,
   };
 
   return (
@@ -91,11 +93,12 @@ export default function BusinessYearsClient({
           { key: "programs", label: "연도별 사업", count: data.programYears.length },
           { key: "goals", label: "분류", count: data.goals.length },
           { key: "subsidies", label: "재원·보조사업", count: data.subsidies.length },
+          ...(canManage ? [{ key: "links" as const, label: "연결 관리" }] : []),
         ]}
       />
       {/* 한 번 연 탭은 숨겨 두기만 합니다(입력 중인 값 유지) — UrlTabs 와 같은 방식. 연도가 바뀌면 새로 그립니다. */}
       <div key={data.year}>
-        {TAB_KEYS.map((k) =>
+        {tabKeys.map((k) =>
           k === tab || opened.has(k) ? (
             <div
               key={k}
@@ -113,7 +116,7 @@ export default function BusinessYearsClient({
   );
 }
 
-const TAB_KEYS = ["programs", "goals", "subsidies"] as const;
+const TAB_KEYS = ["programs", "goals", "subsidies", "links"] as const;
 type TabKey = (typeof TAB_KEYS)[number];
 
 // 직전 연도 → 선택 연도 복사. 미리보기(건수) → 확인 → 실행(한 번의 서버 작업).

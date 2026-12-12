@@ -6,6 +6,7 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Tabs from "@/app/components/Tabs";
+import BangkaSummaryCard from "./BangkaSummaryCard";
 import Button from "@/app/components/Button";
 import {
   badgeNavy,
@@ -821,6 +822,7 @@ function ProgramYearDetail({
         ]}
       />
 
+      {tab === "basic" && /이음\s*Z\s*음/i.test(row.program_name) && <BangkaSummaryCard year={row.fiscal_year} />}
       {tab === "budget" && <BudgetTab programYearId={row.id} canManage={canManage} />}
       {tab === "rounds" && <RoundsTab programYearId={row.id} />}
 
