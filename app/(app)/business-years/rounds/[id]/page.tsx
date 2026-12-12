@@ -15,7 +15,7 @@ import { loadTemplates, surveyKey } from "@/lib/businessSurveyData";
 import { noticeError } from "@/lib/ui";
 import RoundDetailClient from "./RoundDetailClient";
 
-// 연도별 사업 > 회차 상세 — 개요 / 일정 / 참여자 / 출석 / 사진 / 만족도 / 돈·문서(탭은 ?tab= 로 주소에 둡니다).
+// 연도별 사업 > 회차 상세 — 개요 / 일정 / 참여자 / 출석 / 사진 / 만족도 / 돈·문서 / 결과보고서(탭은 ?tab= 로 주소에 둡니다).
 //   권한은 연도별 사업과 같습니다: 조회·등록·수정은 재직 직원, 회차 삭제는 canManageBusinessPrograms.
 //   DB 는 서버에서만 읽습니다(lib/businessRoundData → supabaseAdmin).
 export const dynamic = "force-dynamic";

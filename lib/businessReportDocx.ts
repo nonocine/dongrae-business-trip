@@ -269,7 +269,7 @@ function sectionBanner(index: 0 | 1 | 2 | 3) {
 }
 
 // 맨 위 제목 블록 — 테두리 없는 4열 표: 4색 띠 / 제목 두 줄 / 4색 띠.
-function titleBlock(year: number, orgName: string, periodLabel: string) {
+function titleBlock(year: number, orgName: string, periodLabel: string, mainTitle?: string) {
   const colWidth = 2679;
   const noBorders = { top: NONE, bottom: NONE, left: NONE, right: NONE };
   const ruleRow = () =>
@@ -339,7 +339,7 @@ function titleBlock(year: number, orgName: string, periodLabel: string) {
                 alignment: AlignmentType.CENTER,
                 spacing: { before: 0, after: 0, line: 240 },
                 children: [
-                  titleRun(`${periodLabel} 청소년 사업 운영 결과보고서`, 40, -14, true),
+                  titleRun(mainTitle ?? `${periodLabel} 청소년 사업 운영 결과보고서`, 40, -14, true),
                 ],
               }),
             ],
@@ -897,6 +897,14 @@ export async function buildBusinessReportDocx(
     ...trainingSection(input),
   ];
 
+  return packReportDocx(children);
+}
+
+// 센터 양식 그대로 다른 보고서(회차 결과보고서 등)를 그릴 때 쓰는 부품 — 모양은 위 종합보고서와 같습니다.
+export const reportDocxKit = { titleBlock, heading, outlineItem, note, blankLine, reportTable, c, nums, fmt, run, fontOf, BODY_FONT, BODY_WIDTH };
+export type ReportRowSpec = RowSpec;
+
+export async function packReportDocx(children: (Paragraph | Table)[]): Promise<Uint8Array> {
   const doc = new Document({
     styles: {
       default: {

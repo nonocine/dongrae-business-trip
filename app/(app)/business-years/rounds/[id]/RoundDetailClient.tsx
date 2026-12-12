@@ -30,6 +30,7 @@ import ParticipantsTab from "./ParticipantsTab";
 import AttendanceTab from "./AttendanceTab";
 import PhotosTab from "./PhotosTab";
 import SurveyTab from "./SurveyTab";
+import ReportTab from "./ReportTab";
 
 export default function RoundDetailClient({
   round,
@@ -133,6 +134,11 @@ export default function RoundDetailClient({
             key: "money",
             label: "돈·문서",
             render: () => <MoneyTab round={round} brief={brief} />,
+          },
+          {
+            key: "report",
+            label: "결과보고서",
+            render: () => <ReportTab round={round} />,
           },
         ]}
       />
