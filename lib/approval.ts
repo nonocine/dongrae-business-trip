@@ -1,0 +1,375 @@
+// =====================================================================
+// 전자결재(내부기안) — 결재 엔진 판단(순수 모듈, DB·세션 없음). 화면·서버·테스트 공용.
+//
+//   planAction(문서 상태, 사람, 동작, 규칙) → 바꿀 것(문서·결재 줄·이력·알림) 또는 오류.
+//   서버(lib/approvalServer)는 결과를 DB 함수 approval_apply 로 '한 묶음' 반영합니다.
+//
+//   규칙(설계_결재판_2027):
+//     · 상신: 기안 줄 승인(도장) · 첫 결재 줄 pending · 협조 줄은 모두 pending(병렬 — 결재 진행을 막지 않음).
+//     · 승인: 자기 차례(pending) 결재자만. 다음 결재 줄 pending, 마지막이면 문서 승인 + 문서번호.
+//     · 전결: 결재자 직급 = 위임전결 표의 final_rank 이면 — 뒤 결재 줄은 건너뜀(after_final), 문서 승인.
+//     · 대결: 지금이 부재 기간이고 부재자 줄이 pending 이면 대결자가 — acted_as proxy, 부재자는 '후결 대기'.
+//     · 반려: 사유 필수, 문서 반려. 협조: 의견만(문서 진행과 무관), 완료 때 미응답은 미응답 표시.
+//     · 회수: 첫 결재 전 기안자만. 관장도 남의 차례를 대신 결재할 수 없음(대결 규칙 제외).
+// =====================================================================
+
+export type ApprovalRole = "draft" | "approve" | "cooperate";
+export type LineStatus = "waiting" | "pending" | "approved" | "rejected" | "skipped";
+export type DocStatus = "draft" | "pending" | "approved" | "rejected" | "withdrawn" | "canceled";
+export type ActedAs = "normal" | "final" | "proxy";
+export type DocSubtype = "general" | "round_report";
+export type Retention = "permanent" | "10y" | "5y" | "1y";
+export type OrgUnit = "G1" | "G3";
+
+export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
+  draft: "임시저장",
+  pending: "진행 중",
+  approved: "완료",
+  rejected: "반려",
+  withdrawn: "회수",
+  canceled: "취소",
+};
+export const DOC_SUBTYPE_LABEL: Record<DocSubtype, string> = { general: "내부기안", round_report: "회차 결과보고" };
+export const RETENTIONS: { value: Retention; label: string }[] = [
+  { value: "permanent", label: "영구" },
+  { value: "10y", label: "10년" },
+  { value: "5y", label: "5년" },
+  { value: "1y", label: "1년" },
+];
+export const ORG_UNITS: { value: OrgUnit; label: string }[] = [
+  { value: "G1", label: "동래구청소년센터" },
+  { value: "G3", label: "방과후아카데미" },
+];
+export const APPROVER_RANKS = ["팀장", "부장", "관장"] as const;
+
+export type ApprovalLine = {
+  id: string;
+  seq: number;
+  role: ApprovalRole;
+  slot_label: string | null;
+  approver_driver_id: string | null;
+  approver_name: string | null;
+  approver_rank: string | null;
+  status: LineStatus;
+  acted_as: ActedAs;
+  decided_at: string | null;
+  comment: string | null;
+  stamp_path: string | null;
+  proxy_for_driver_id: string | null;
+  proxy_for_name: string | null;
+  post_confirmed_at: string | null;
+  skip_reason: string | null;
+};
+
+export type ApprovalDocState = {
+  id: string;
+  status: DocStatus;
+  drafter_driver_id: string | null;
+  updated_at: string;
+  lines: ApprovalLine[];
+  viewerIds?: string[];
+};
+
+export type Actor = { driverId: string; name: string; rank: string | null; stampPath: string | null };
+export type Absence = { absent_driver_id: string; delegate_driver_id: string; start_at: string; end_at: string };
+export type EngineRules = { now: string; finalRank: string | null; absences: Absence[] };
+
+export type ActionKind = "submit" | "approve" | "final" | "proxy" | "reject" | "cooperate" | "withdraw" | "post_confirm";
+export const ACTION_LABEL: Record<ActionKind, string> = {
+  submit: "상신",
+  approve: "승인",
+  final: "전결",
+  proxy: "대결",
+  reject: "반려",
+  cooperate: "협조 의견",
+  withdraw: "회수",
+  post_confirm: "후결 확인",
+};
+
+export type LinePatch = { id: string } & Partial<Omit<ApprovalLine, "id" | "seq" | "role" | "slot_label">> & { is_delegated_final?: boolean };
+export type EventRow = { action: string; line_id: string | null; actor_driver_id: string | null; actor_name: string; comment: string | null };
+export type NotifyKind = "turn" | "rejected" | "completed" | "cooperate" | "viewer" | "post_confirm";
+export type Notify = { kind: NotifyKind; driverIds: string[] };
+export type Plan = {
+  docPatch: { status?: DocStatus; submitted_at?: string; completed_at?: string; withdrawn_at?: string };
+  linePatches: LinePatch[];
+  events: EventRow[];
+  issueNumber: boolean;
+  notify: Notify[];
+  summary: string;
+};
+export type PlanResult = { ok: true; plan: Plan } | { ok: false; message: string };
+
+// ---------------------------------------------------------------------
+const bySeq = (a: ApprovalLine, b: ApprovalLine) => a.seq - b.seq;
+export const approveLines = (lines: ApprovalLine[]) => lines.filter((l) => l.role === "approve").sort(bySeq);
+export const cooperateLines = (lines: ApprovalLine[]) => lines.filter((l) => l.role === "cooperate").sort(bySeq);
+export const draftLine = (lines: ApprovalLine[]) => lines.find((l) => l.role === "draft") ?? null;
+export const currentApproveLine = (lines: ApprovalLine[]) => approveLines(lines).find((l) => l.status === "pending") ?? null;
+
+// 지금 부재 중인 사람의 대결자인가.
+export function activeAbsence(absences: Absence[], absentId: string | null, delegateId: string, now: string): Absence | null {
+  if (!absentId) return null;
+  const t = Date.parse(now);
+  return (
+    absences.find(
+      (a) => a.absent_driver_id === absentId && a.delegate_driver_id === delegateId && Date.parse(a.start_at) <= t && t < Date.parse(a.end_at),
+    ) ?? null
+  );
+}
+
+const fail = (message: string): PlanResult => ({ ok: false, message });
+const ev = (action: string, actor: Actor, line: ApprovalLine | null, comment: string | null = null): EventRow => ({
+  action,
+  line_id: line?.id ?? null,
+  actor_driver_id: actor.driverId,
+  actor_name: actor.name,
+  comment,
+});
+
+// 결재 줄 하나를 끝낸 뒤 — 다음 결재 줄 pending, 없으면 문서 완료(번호·완료 알림·공람 알림).
+function advance(doc: ApprovalDocState, done: ApprovalLine, now: string, plan: Plan, skipRest: boolean) {
+  const rest = approveLines(doc.lines).filter((l) => l.seq > done.seq && l.status === "waiting");
+  if (skipRest) {
+    for (const l of rest) plan.linePatches.push({ id: l.id, status: "skipped", skip_reason: "after_final" });
+  } else if (rest.length > 0) {
+    plan.linePatches.push({ id: rest[0].id, status: "pending" });
+    if (rest[0].approver_driver_id) plan.notify.push({ kind: "turn", driverIds: [rest[0].approver_driver_id] });
+    return;
+  }
+  plan.docPatch.status = "approved";
+  plan.docPatch.completed_at = now;
+  plan.issueNumber = true;
+  if (doc.drafter_driver_id) plan.notify.push({ kind: "completed", driverIds: [doc.drafter_driver_id] });
+  if (doc.viewerIds?.length) plan.notify.push({ kind: "viewer", driverIds: doc.viewerIds });
+}
+
+function emptyPlan(summary: string): Plan {
+  return { docPatch: {}, linePatches: [], events: [], issueNumber: false, notify: [], summary };
+}
+
+// 결재선 점검(상신 전) — 문서 상태와 상관없는 모양 검사.
+export function checkLineShape(lines: ApprovalLine[], drafterId: string | null): string | null {
+  const approves = approveLines(lines);
+  if (!draftLine(lines)) return "기안(담당) 줄이 없습니다.";
+  if (approves.length === 0) return "결재자를 한 명 이상 넣으세요.";
+  const all = [...approves, ...cooperateLines(lines)];
+  if (all.some((l) => !l.approver_driver_id)) return "결재선에 사람이 비어 있는 칸이 있습니다.";
+  if (approves.some((l) => l.approver_driver_id === drafterId)) return "기안자는 결재자로 넣을 수 없습니다.";
+  const ids = approves.map((l) => l.approver_driver_id);
+  if (new Set(ids).size !== ids.length) return "같은 사람이 결재선에 두 번 있습니다.";
+  return null;
+}
+
+export function planAction(
+  doc: ApprovalDocState,
+  actor: Actor,
+  action: ActionKind,
+  rules: EngineRules,
+  opts: { lineId?: string; comment?: string | null } = {},
+): PlanResult {
+  const now = rules.now;
+  const comment = opts.comment?.trim() || null;
+  const cur = currentApproveLine(doc.lines);
+  const isDrafter = !!doc.drafter_driver_id && doc.drafter_driver_id === actor.driverId;
+
+  switch (action) {
+    case "submit": {
+      if (doc.status !== "draft") return fail("임시저장 문서만 상신할 수 있습니다.");
+      if (!isDrafter) return fail("기안자만 상신할 수 있습니다.");
+      const shape = checkLineShape(doc.lines, doc.drafter_driver_id);
+      if (shape) return fail(shape);
+      const plan = emptyPlan("상신");
+      const dl = draftLine(doc.lines)!;
+      plan.linePatches.push({ id: dl.id, status: "approved", decided_at: now, stamp_path: actor.stampPath, acted_as: "normal" });
+      const [first, ...rest] = approveLines(doc.lines);
+      plan.linePatches.push({ id: first.id, status: "pending" });
+      for (const l of rest) plan.linePatches.push({ id: l.id, status: "waiting" });
+      const coops = cooperateLines(doc.lines);
+      for (const l of coops) plan.linePatches.push({ id: l.id, status: "pending" });
+      plan.docPatch = { status: "pending", submitted_at: now };
+      plan.events.push(ev("submit", actor, dl));
+      plan.notify.push({ kind: "turn", driverIds: [first.approver_driver_id!] });
+      if (coops.length) plan.notify.push({ kind: "cooperate", driverIds: coops.map((l) => l.approver_driver_id!) });
+      return { ok: true, plan };
+    }
+
+    case "approve":
+    case "final": {
+      if (doc.status !== "pending") return fail("진행 중인 문서가 아닙니다.");
+      if (!cur || cur.approver_driver_id !== actor.driverId) return fail("지금 내 결재 차례가 아닙니다.");
+      if (action === "final") {
+        if (!rules.finalRank || actor.rank !== rules.finalRank) return fail("이 문서는 내 직급으로 전결할 수 없습니다(위임전결 표).");
+        const later = approveLines(doc.lines).filter((l) => l.seq > cur.seq && l.status === "waiting");
+        if (later.length === 0) return fail("뒤에 결재자가 없어 전결할 필요가 없습니다 — 승인하세요.");
+      }
+      const plan = emptyPlan(action === "final" ? "전결" : "승인");
+      plan.linePatches.push({
+        id: cur.id,
+        status: "approved",
+        decided_at: now,
+        stamp_path: actor.stampPath,
+        comment,
+        acted_as: action === "final" ? "final" : "normal",
+        ...(action === "final" ? { is_delegated_final: true } : {}),
+      });
+      plan.events.push(ev(action, actor, cur, comment));
+      advance(doc, cur, now, plan, action === "final");
+      return { ok: true, plan };
+    }
+
+    case "proxy": {
+      if (doc.status !== "pending") return fail("진행 중인 문서가 아닙니다.");
+      if (!cur) return fail("결재할 줄이 없습니다.");
+      if (cur.approver_driver_id === actor.driverId) return fail("내 차례에는 승인을 쓰세요.");
+      if (!activeAbsence(rules.absences, cur.approver_driver_id, actor.driverId, now))
+        return fail("지금은 대결할 수 없습니다(부재 기간·대결자 지정 확인).");
+      const plan = emptyPlan(`대결(${cur.approver_name ?? ""} 대신)`);
+      plan.linePatches.push({
+        id: cur.id,
+        status: "approved",
+        decided_at: now,
+        stamp_path: actor.stampPath,
+        comment,
+        acted_as: "proxy",
+        approver_driver_id: actor.driverId,
+        approver_name: actor.name,
+        approver_rank: actor.rank,
+        proxy_for_driver_id: cur.approver_driver_id,
+        proxy_for_name: cur.approver_name,
+      });
+      plan.events.push(ev("proxy", actor, cur, comment));
+      if (cur.approver_driver_id) plan.notify.push({ kind: "post_confirm", driverIds: [cur.approver_driver_id] });
+      advance(doc, cur, now, plan, false);
+      return { ok: true, plan };
+    }
+
+    case "reject": {
+      if (doc.status !== "pending") return fail("진행 중인 문서가 아닙니다.");
+      if (!cur || cur.approver_driver_id !== actor.driverId) return fail("지금 내 결재 차례가 아닙니다.");
+      if (!comment) return fail("반려 사유를 적어 주세요.");
+      const plan = emptyPlan("반려");
+      plan.linePatches.push({ id: cur.id, status: "rejected", decided_at: now, comment });
+      plan.docPatch = { status: "rejected" };
+      plan.events.push(ev("reject", actor, cur, comment));
+      if (doc.drafter_driver_id) plan.notify.push({ kind: "rejected", driverIds: [doc.drafter_driver_id] });
+      return { ok: true, plan };
+    }
+
+    case "cooperate": {
+      if (doc.status !== "pending") return fail("진행 중인 문서에만 협조 의견을 낼 수 있습니다.");
+      const line = cooperateLines(doc.lines).find(
+        (l) => l.status === "pending" && l.approver_driver_id === actor.driverId && (!opts.lineId || l.id === opts.lineId),
+      );
+      if (!line) return fail("나에게 온 협조 요청이 없습니다.");
+      const plan = emptyPlan("협조");
+      plan.linePatches.push({ id: line.id, status: "approved", decided_at: now, stamp_path: actor.stampPath, comment: comment ?? "이의 없음" });
+      plan.events.push(ev("cooperate", actor, line, comment ?? "이의 없음"));
+      return { ok: true, plan };
+    }
+
+    case "withdraw": {
+      if (doc.status !== "pending") return fail("진행 중인 문서만 회수할 수 있습니다.");
+      if (!isDrafter) return fail("기안자만 회수할 수 있습니다.");
+      if (approveLines(doc.lines).some((l) => l.status === "approved")) return fail("이미 결재가 시작돼 회수할 수 없습니다.");
+      const plan = emptyPlan("회수");
+      for (const l of [...approveLines(doc.lines), ...cooperateLines(doc.lines)])
+        if (l.status === "pending" || l.status === "waiting") plan.linePatches.push({ id: l.id, status: "skipped", skip_reason: "withdrawn" });
+      plan.docPatch = { status: "withdrawn", withdrawn_at: now };
+      plan.events.push(ev("withdraw", actor, null));
+      return { ok: true, plan };
+    }
+
+    case "post_confirm": {
+      const line = approveLines(doc.lines).find(
+        (l) => l.acted_as === "proxy" && l.proxy_for_driver_id === actor.driverId && !l.post_confirmed_at && (!opts.lineId || l.id === opts.lineId),
+      );
+      if (!line) return fail("후결할 문서가 아닙니다.");
+      const plan = emptyPlan("후결 확인");
+      plan.linePatches.push({ id: line.id, post_confirmed_at: now });
+      plan.events.push(ev("post_confirm", actor, line, comment));
+      return { ok: true, plan };
+    }
+  }
+}
+
+// 화면 단추 — 지금 이 사람이 할 수 있는 동작(planAction 이 통과하는 것만).
+//   반려·협조는 사유/의견 없이 판정하려고 임시 글을 넣어 봅니다.
+export function availableActions(doc: ApprovalDocState, actor: Actor, rules: EngineRules): ActionKind[] {
+  const all: ActionKind[] = ["submit", "approve", "final", "proxy", "reject", "cooperate", "withdraw", "post_confirm"];
+  return all.filter((a) => planAction(doc, actor, a, rules, { comment: a === "reject" ? "확인" : null }).ok);
+}
+
+// 협조 줄 표시 — 완료된 문서에서 아직 pending 이면 '미응답'.
+export function cooperateLabel(line: ApprovalLine, docStatus: DocStatus): string {
+  if (line.status === "approved") return "의견 있음";
+  if (line.status === "skipped") return "회수됨";
+  if (line.status === "pending") return docStatus === "pending" ? "의견 대기" : "미응답";
+  return "대기";
+}
+
+// 결재 칸 표시 — 승인/전결/대결/후결/반려/대기.
+export function lineMark(line: ApprovalLine): string {
+  if (line.status === "rejected") return "반려";
+  if (line.status === "skipped") return line.skip_reason === "after_final" ? "전결로 생략" : "생략";
+  if (line.status === "approved") {
+    if (line.acted_as === "final") return "전결";
+    if (line.acted_as === "proxy") return line.post_confirmed_at ? "대결 · 후결 확인" : "대결 · 후결 대기";
+    return line.role === "draft" ? "기안" : "승인";
+  }
+  if (line.status === "pending") return "결재 중";
+  return "대기";
+}
+
+// ---------------------------------------------------------------------
+// 결재선 자동 제안 — 기안자 직급 기준.
+//   팀원: 소속 팀장 → 부장 → 관장 / 팀장: 부장 → 관장 / 부장: 관장 / 관장: (비움 — 직접 고름).
+//   소속 팀은 인사발령의 부서로 찾고(공백 무시), 못 찾으면 팀장 칸을 비워 직접 고르게.
+// ---------------------------------------------------------------------
+export type StaffRef = { id: string; name: string; rank: string | null; department: string | null };
+export type SuggestedLine = { approvers: (StaffRef | null)[]; missingTeamLead: boolean };
+
+const normDept = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "");
+
+export function suggestApprovers(drafter: StaffRef, staff: StaffRef[]): SuggestedLine {
+  const one = (rank: string) => staff.find((s) => s.rank === rank && s.id !== drafter.id) ?? null;
+  const director = one("관장");
+  const head = one("부장");
+  if (drafter.rank === "관장") return { approvers: [], missingTeamLead: false };
+  if (drafter.rank === "부장") return { approvers: [director], missingTeamLead: false };
+  if (drafter.rank === "팀장") return { approvers: [head, director], missingTeamLead: false };
+  const dept = normDept(drafter.department);
+  const lead = dept ? staff.find((s) => s.rank === "팀장" && normDept(s.department) === dept) ?? null : null;
+  return { approvers: [lead, head, director], missingTeamLead: !lead };
+}
+
+// 결재 칸 이름 — 담당(기안) | 직급.
+export function slotLabelFor(role: ApprovalRole, rank: string | null): string {
+  if (role === "draft") return "담당";
+  if (role === "cooperate") return "협조";
+  return rank || "결재";
+}
+
+// 결재함 묶음 — 한 문서가 여러 칸에 들 수 있음.
+export type InboxKey = "turn" | "cooperate" | "viewer" | "mine" | "archive" | "postConfirm";
+export const INBOX_TABS: { key: InboxKey; label: string }[] = [
+  { key: "turn", label: "결재할 문서" },
+  { key: "cooperate", label: "협조 요청" },
+  { key: "viewer", label: "공람" },
+  { key: "mine", label: "내가 올린 문서" },
+  { key: "archive", label: "완료 보관함" },
+  { key: "postConfirm", label: "후결 대기" },
+];
+
+// 문서를 볼 수 있는가 — 공개 완료 문서는 직원 누구나, 그 밖은 기안자·결재선·공람자·관장.
+export function canViewDoc(
+  doc: { status: DocStatus; visibility: "public" | "secret"; drafter_driver_id: string | null },
+  me: { driverId: string | null; isDirector: boolean },
+  involved: boolean,
+): boolean {
+  if (doc.drafter_driver_id && doc.drafter_driver_id === me.driverId) return true;
+  if (doc.status === "draft") return false;
+  if (involved) return true;
+  if (me.isDirector) return true;
+  return doc.visibility === "public" && doc.status === "approved";
+}
