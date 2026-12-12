@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { logoutCurrent } from "@/app/actions";
 import { doorOf, type MenuTree } from "@/lib/menuTree";
 import AppBackButton from "@/app/components/AppBackButton";
 import HeaderSearch from "@/app/components/HeaderSearch";
 import DoorNav from "@/app/components/DoorNav";
+import DoorIcon from "@/app/components/DoorIcon";
 import GlassToggle from "@/app/components/GlassToggle";
 import type { SearchEntry } from "@/lib/menuSearch";
 
@@ -36,6 +37,15 @@ export default function HeaderClient({
 }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  // 드로어 — Esc 로 닫기.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileOpen]);
 
   const loggedIn = kind !== null;
   // 관리자 표기/진입은 관장 권한(canAccessAdmin) 기준 — 구글 master/관장 포함.
@@ -45,7 +55,7 @@ export default function HeaderClient({
   const mine = tree ? doorOf(tree, "mine")?.items.filter((i) => !i.pending) ?? [] : [];
 
   // ★ 데스크톱 가로 네비는 2026-09 에 걷어냈습니다 — 좌측 사이드바(문 메뉴)가 그 역할을 합니다.
-  //   폰(md 미만)은 햄버거 드로어가 같은 문 메뉴를 그립니다.
+  //   1024px 미만(폰·태블릿)은 ☰ 드로어가 같은 문 메뉴를 같은 디자인(둥근 판·색 아이콘)으로 그립니다.
 
   return (
     // 상단 바 — 사이드바와 같은 은은한 유리 판(globals.css .glass-panel). 본문은 불투명 그대로.
@@ -62,7 +72,8 @@ export default function HeaderClient({
             type="button"
             onClick={() => setMobileOpen(true)}
             aria-label="메뉴 열기"
-            className="-ml-1 inline-flex h-10 w-10 items-center justify-center rounded-md text-xl leading-none text-ink-muted hover:bg-surface md:hidden"
+            aria-expanded={mobileOpen}
+            className="-ml-1 inline-flex h-11 w-11 items-center justify-center rounded-xl text-2xl leading-none text-ink-body hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy lg:hidden"
           >
             ☰
           </button>
@@ -184,28 +195,31 @@ export default function HeaderClient({
       </div>
       </div>
 
-      {/* 모바일 사이드 드로어 — PC 사이드바와 같은 문 메뉴(DoorNav). */}
+      {/* 폰·태블릿 드로어 — PC 사이드바와 같은 문 메뉴(DoorNav)·같은 디자인(왼쪽에서 밀려 나오는 둥근 판, 폭 86%·최대 320px). */}
       {loggedIn && mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden" onClick={() => setMobileOpen(false)}>
-          <div className="absolute inset-0 bg-black/40" />
+        <div className="fixed inset-0 z-50 lg:hidden" onClick={() => setMobileOpen(false)}>
+          <div className="absolute inset-0 bg-slate-900/35" />
           <div
             data-drawer="menu"
-            className="absolute inset-y-0 left-0 flex w-64 flex-col bg-card shadow-xl"
+            role="dialog"
+            aria-modal="true"
+            aria-label="전체 메뉴"
+            className="sb-drawer absolute inset-y-0 left-0 flex flex-col border border-white/70"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <span className="text-base font-bold tracking-tight text-ink">동업자씨</span>
+            <div className="flex items-center justify-between px-4 pb-2 pt-4">
+              <span className="text-lg font-bold tracking-tight text-ink">동업자씨</span>
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
                 aria-label="메뉴 닫기"
-                className="rounded-md p-1 text-lg leading-none text-ink-muted hover:bg-surface"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl text-lg leading-none text-ink-muted hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy"
               >
                 ✕
               </button>
             </div>
 
-            <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-2">
+            <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-2 pb-3">
               {tree && <DoorNav tree={tree} variant="drawer" onGo={() => setMobileOpen(false)} favorites={favorites} />}
 
               {/* 내 것 — 이름 칩과 같은 목록 */}
@@ -218,9 +232,9 @@ export default function HeaderClient({
                     key={it.key}
                     href={it.href}
                     onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-2 rounded-md px-3 py-2.5 text-sm font-medium text-ink-body hover:bg-surface"
+                    className="flex h-12 items-center gap-2.5 rounded-xl px-3 text-[15px] font-medium text-ink active:bg-white"
                   >
-                    <span aria-hidden>{it.icon}</span>
+                    <DoorIcon door="mine" icon={it.icon} size={26} tone="soft" />
                     {it.label}
                   </Link>
                 ))}
@@ -233,7 +247,7 @@ export default function HeaderClient({
               <form action={logoutCurrent}>
                 <button
                   type="submit"
-                  className="w-full rounded-md px-3 py-2.5 text-left text-sm font-medium text-stamp hover:bg-stamp-soft"
+                  className="h-12 w-full rounded-xl px-3 text-left text-[15px] font-medium text-stamp active:bg-stamp-soft"
                 >
                   로그아웃
                 </button>

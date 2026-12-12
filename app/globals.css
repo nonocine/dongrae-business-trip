@@ -287,18 +287,139 @@ html[data-glass="off"] .app-backdrop {
   }
 }
 
-/* 사이드바 접기·펴기 — 펼침 240px / 접힘 72px(아이콘 세로줄). 상태는 <html data-sidebar="collapsed">.
-   두 모양(.sb-full · .sb-rail)을 함께 그려 두고 CSS 로 하나만 보입니다 — 새로 고칠 때 깜빡이지 않게. */
+/* =====================================================================
+   사이드바 3차(2026-12) — 떠 있는 둥근 유리 판 · 색 앱 아이콘 · 미끄러지는 하이라이트.
+     · PC(≥1024px): 펼침 288px / 접힘 84px. 판은 화면 가장자리에서 12px 띄우고 모서리 20px.
+       본문은 판 오른쪽에 붙어 같이 밀립니다(.app-sidebar 폭이 바뀜).
+     · 접기·펴기 상태는 <html data-sidebar="collapsed">. 두 모양(.sb-full · .sb-rail)을 함께
+       그려 두고 CSS 로 하나만 보입니다 — 새로 고칠 때 깜빡이지 않게.
+     · 흐림(backdrop-filter)은 이 판 하나에만. '투명 효과 끄기'·투명도 줄이기면 불투명 흰 판+그림자,
+       동작 줄이기면 하이라이트 이동·빛 효과를 끕니다.
+     · 휴대폰·태블릿(<1024px)은 같은 모양의 드로어(.sb-drawer).
+   ===================================================================== */
 .app-sidebar {
-  width: 15rem;
-  transition: width 180ms ease;
+  width: calc(288px + 12px);
+  transition: width 220ms ease;
 }
 html[data-sidebar="collapsed"] .app-sidebar {
-  width: 72px;
+  width: calc(84px + 12px);
 }
 html[data-sidebar="collapsed"] .sb-full,
 html:not([data-sidebar="collapsed"]) .sb-rail {
   display: none !important;
+}
+.sb-panel {
+  position: sticky;
+  top: 12px;
+  margin: 12px 0 12px 12px;
+  height: calc(100dvh - 24px);
+  border-radius: 20px;
+  background: rgb(255 255 255 / 0.85);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  backdrop-filter: blur(14px) saturate(1.25);
+  border: 1px solid rgb(255 255 255 / 0.75);
+  box-shadow:
+    0 18px 48px -16px rgb(15 23 42 / 0.22),
+    0 4px 14px -4px rgb(15 23 42 / 0.08),
+    inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+/* 판 안 커서를 따라가는 아주 옅은 빛 — 위치만 CSS 변수(--mx·--my)로 갱신합니다(requestAnimationFrame). */
+.sb-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: radial-gradient(240px circle at var(--mx, -999px) var(--my, -999px), rgb(125 211 252 / 0.16), transparent 70%);
+}
+/* 미끄러지는 하이라이트 알약 — 마우스·키보드 포커스가 간 줄로 transform 이동. */
+.sb-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: var(--pw, 0);
+  height: var(--ph, 0);
+  transform: translate(var(--px, 0), var(--py, 0));
+  border-radius: 12px;
+  background: rgb(255 255 255 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.95);
+  box-shadow: 0 1px 3px rgb(15 23 42 / 0.08), 0 6px 16px -8px rgb(15 23 42 / 0.16);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 200ms ease-out,
+    width 200ms ease-out,
+    height 200ms ease-out,
+    opacity 150ms ease-out;
+}
+.sb-pill[data-on] {
+  opacity: 1;
+}
+/* 지금 페이지 줄 — 더 진한 알약(고정). */
+.sb-current {
+  background: rgb(30 58 95 / 0.1);
+  box-shadow: inset 0 0 0 1px rgb(30 58 95 / 0.12);
+}
+/* 접기 손잡이 — 판 오른쪽 가장자리 가운데. 마우스를 올리면 커지고 화살표가 보입니다. */
+.sb-handle {
+  position: absolute;
+  top: 50%;
+  right: -10px;
+  z-index: 5;
+  width: 20px;
+  height: 56px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: rgb(255 255 255 / 0.95);
+  border: 1px solid rgb(203 213 225 / 0.9);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 0.12);
+  color: var(--ink-muted);
+  transition:
+    width 150ms ease-out,
+    height 150ms ease-out,
+    right 150ms ease-out,
+    color 150ms;
+}
+.sb-handle:hover,
+.sb-handle:focus-visible {
+  width: 24px;
+  height: 68px;
+  right: -12px;
+  color: var(--navy);
+}
+.sb-handle .sb-handle-arrow {
+  opacity: 0;
+  transition: opacity 150ms;
+}
+.sb-handle:hover .sb-handle-arrow,
+.sb-handle:focus-visible .sb-handle-arrow {
+  opacity: 1;
+}
+/* 색 아이콘 — 이모지를 흰 실루엣으로. */
+.door-glyph-white {
+  filter: brightness(0) invert(1);
+}
+/* 본문 바탕 — 아주 옅은 그라데이션(흰 → 연한 하늘·살구). 표·입력·카드는 지금처럼 흰 불투명. */
+.app-canvas {
+  background: linear-gradient(165deg, #ffffff 0%, #f2f8fe 48%, #fff5ec 100%);
+  background-attachment: fixed;
+}
+/* 폰·태블릿 드로어 — 왼쪽에서 밀려 나오는 둥근 판. */
+.sb-drawer {
+  width: min(86vw, 320px);
+  border-radius: 0 20px 20px 0;
+  background: rgb(255 255 255 / 0.92);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  backdrop-filter: blur(14px) saturate(1.25);
+  box-shadow: 0 18px 48px -12px rgb(15 23 42 / 0.3);
+  animation: sb-drawer-in 220ms ease-out;
+}
+@keyframes sb-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: none;
+  }
 }
 /* 레일 말풍선 — 짧게 나타납니다. */
 .sb-tip {
@@ -314,6 +435,26 @@ html:not([data-sidebar="collapsed"]) .sb-rail {
     transform: none;
   }
 }
+html[data-glass="off"] .sb-panel,
+html[data-glass="off"] .sb-drawer {
+  background: var(--card);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-glass="off"] .sb-glow {
+  display: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .sb-panel,
+  .sb-drawer {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .sb-glow {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .glass-panel {
     background: var(--card);
@@ -323,8 +464,14 @@ html:not([data-sidebar="collapsed"]) .sb-rail {
   .app-backdrop {
     background: var(--surface);
   }
+  .sb-glow {
+    display: none;
+  }
   .app-sidebar,
-  .sb-tip {
+  .sb-pill,
+  .sb-handle,
+  .sb-tip,
+  .sb-drawer {
     transition: none;
     animation: none;
   }

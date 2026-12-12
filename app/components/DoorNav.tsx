@@ -7,6 +7,8 @@ import { MENU_HOME, favoriteItems, type MenuNavDoor, type MenuNavItem, type Menu
 import { toggleFavorite, useFavoriteKeys } from "@/app/components/favoritesStore";
 import { findActive } from "@/lib/menuActive";
 import { goToHash, useLocationHash } from "@/lib/useLocationHash";
+import DoorIcon from "@/app/components/DoorIcon";
+import { useGlide } from "@/app/components/useGlide";
 
 // =====================================================================
 // 문(door) 메뉴 — PC 좌측 사이드바와 폰 드로어가 같은 컴포넌트를 씁니다(2026-12).
@@ -20,6 +22,9 @@ import { goToHash, useLocationHash } from "@/lib/useLocationHash";
 //     (그 화면에 있을 때는 내 것 메뉴를 보여 줍니다).
 //   · 맨 위 '즐겨찾기' — 메뉴 줄 옆 ☆ 로 고정/해제(사용자별 DB, app/components/favoritesStore).
 //     favorites 를 안 주면(직원 줄 없는 계정) 즐겨찾기 구역과 ☆ 를 그리지 않습니다.
+//   · 사이드바 3차(2026-12) — 문은 색 앱 아이콘(lib/doorColors), 문 안 메뉴는 같은 색 옅은 아이콘.
+//     줄 높이: 사이드바 44px · 드로어 48px. 사이드바는 마우스·Tab 을 따라 미끄러지는 알약(useGlide),
+//     지금 페이지 줄은 진한 알약(.sb-current) 고정. 드로어는 누른 줄만 잠깐 밝아집니다.
 // =====================================================================
 
 type Variant = "sidebar" | "drawer";
@@ -59,7 +64,18 @@ export default function DoorNav({
   const currentDoor = picked && picked.at === here ? picked.door : active.door || null;
   const door = currentDoor ? tree.doors.find((d) => d.door === currentDoor) : undefined;
 
-  const rowPad = variant === "drawer" ? "px-3 py-2.5" : "px-2.5 py-1.5";
+  const rowPad = variant === "drawer" ? "h-12 px-3 active:bg-white" : "h-11 px-2.5";
+  const [navRef, pillRef] = useGlide<HTMLDivElement>();
+  // 메뉴 key → 문(즐겨찾기 줄도 원래 문 색으로).
+  const doorByKey = new Map<string, string>();
+  for (const d of tree.doors) for (const it of d.items) if (!doorByKey.has(it.key)) doorByKey.set(it.key, d.door);
+  // 알약은 사이드바에서만. 문 목록·문 안 메뉴가 바뀌어도 같은 바깥 상자(navRef)에 붙어 있습니다.
+  const wrap = (content: React.ReactNode) => (
+    <div ref={navRef} className="relative">
+      {variant === "sidebar" && <div ref={pillRef} aria-hidden className="sb-pill" />}
+      {content}
+    </div>
+  );
   const favKeys = useFavoriteKeys(favorites ?? NO_FAVS);
   const fav = favorites
     ? { keys: new Set(favKeys), toggle: (key: string) => void toggleFavorite(key, favKeys), touch: variant === "drawer" }
@@ -68,12 +84,12 @@ export default function DoorNav({
   const padX = variant === "drawer" ? "px-3" : "px-2.5";
   const favSection = favorites ? (
     <div className="mb-1.5 border-b border-line/70 pb-1.5">
-      <p className={`pb-0.5 pt-0.5 text-[11px] font-bold tracking-wide text-navy ${padX}`}>즐겨찾기</p>
+      <p className={`pb-0.5 pt-0.5 text-xs font-bold tracking-wide text-navy ${padX}`}>즐겨찾기</p>
       {favItems.length === 0 ? (
         <p className={`pb-1 text-[11px] leading-relaxed text-ink-muted ${padX}`}>메뉴 옆 ☆ 를 누르면 여기에 고정됩니다.</p>
       ) : (
         favItems.map((it) => (
-          <NavLink key={`fav-${it.key}`} item={it} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} fav={fav} />
+          <NavLink key={`fav-${it.key}`} item={it} door={doorByKey.get(it.key)} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} fav={fav} />
         ))
       )}
     </div>
@@ -82,17 +98,19 @@ export default function DoorNav({
   if (!door) {
     const work = tree.doors.filter((d) => d.door !== "mine" && d.door !== "tools");
     const tools = tree.doors.find((d) => d.door === "tools");
-    return (
-      <div className="flex flex-col gap-0.5">
+    return wrap(
+      <div className="relative flex flex-col gap-0.5">
         {favSection}
         <NavLink
+          door="home"
+          solid
           item={{ key: MENU_HOME.key, label: MENU_HOME.label, href: MENU_HOME.href, icon: MENU_HOME.icon, desc: "" }}
           active={pathname === "/"}
           pathname={pathname}
           rowPad={rowPad}
           onGo={onGo}
         />
-        <p className={`pt-2 pb-0.5 text-[11px] font-bold tracking-wide text-navy ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
+        <p className={`pt-2 pb-0.5 text-xs font-bold tracking-wide text-ink-muted ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
           업무 문
         </p>
         {work.map((d) => (
@@ -111,30 +129,29 @@ export default function DoorNav({
   const legacy = door.items.filter((i) => i.legacy);
   const legacyShown = legacyOpen ?? legacy.some((i) => i.key === active.key);
 
-  return (
-    <div className="flex flex-col gap-0.5">
+  return wrap(
+    <div className="relative flex flex-col gap-0.5">
       {favSection}
       <button
         type="button"
+        data-glide
         onClick={() => setPicked({ door: null, at: here })}
-        className={`flex items-center gap-1.5 rounded-lg text-left text-xs font-semibold text-ink-muted transition hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
+        className={`relative flex items-center gap-1.5 rounded-xl text-left text-[13px] font-semibold text-ink-muted transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
       >
         <span aria-hidden>←</span> 전체 문
       </button>
-      <p className={`flex items-center gap-1.5 pt-1.5 pb-1 text-sm font-bold text-navy ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
-        <span aria-hidden className="text-base">
-          {door.icon}
-        </span>
+      <p className={`flex items-center gap-2.5 pt-1.5 pb-1 text-base font-bold text-ink ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
+        <DoorIcon door={door.door} icon={door.icon} size={28} />
         {door.label}
       </p>
       {normal.map((it, i) => (
         <div key={it.key}>
           {it.section && it.section !== normal[i - 1]?.section && (
-            <p className={`pb-0.5 pt-1.5 text-[10px] font-semibold text-ink-hint ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
+            <p className={`pb-0.5 pt-1.5 text-[11px] font-semibold text-ink-muted ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
               {it.section}
             </p>
           )}
-          <NavLink item={it} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} fav={fav} />
+          <NavLink item={it} door={door.door} active={it.key === active.key} pathname={pathname} rowPad={rowPad} onGo={onGo} fav={fav} />
         </div>
       ))}
       {legacy.length > 0 && (
@@ -143,7 +160,7 @@ export default function DoorNav({
             type="button"
             aria-expanded={legacyShown}
             onClick={() => setLegacyOpen(!legacyShown)}
-            className={`flex w-full items-center justify-between rounded-lg pb-1 text-left text-[11px] font-semibold text-ink-hint hover:bg-surface ${variant === "drawer" ? "px-3" : "px-2.5"}`}
+            className={`flex w-full items-center justify-between rounded-lg pb-1 text-left text-[11px] font-semibold text-ink-muted hover:bg-surface ${variant === "drawer" ? "px-3" : "px-2.5"}`}
           >
             이전 기능
             <span aria-hidden className={`text-[10px] transition-transform ${legacyShown ? "rotate-90" : ""}`}>
@@ -152,7 +169,7 @@ export default function DoorNav({
           </button>
           {legacyShown &&
             legacy.map((it) => (
-              <NavLink key={it.key} item={it} active={it.key === active.key} muted pathname={pathname} rowPad={rowPad} onGo={onGo} />
+              <NavLink key={it.key} item={it} door={door.door} active={it.key === active.key} muted pathname={pathname} rowPad={rowPad} onGo={onGo} />
             ))}
         </div>
       )}
@@ -165,16 +182,15 @@ function DoorRow({ door, rowPad, onOpen }: { door: MenuNavDoor; rowPad: string; 
   return (
     <button
       type="button"
+      data-glide
       onClick={onOpen}
       title={door.desc}
-      className={`flex w-full items-center gap-2 rounded-lg text-left text-sm font-semibold text-ink-body transition hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
+      className={`relative flex w-full items-center gap-2.5 rounded-xl text-left text-[15px] font-semibold text-ink transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
     >
-      <span aria-hidden className="shrink-0 text-base">
-        {door.icon}
-      </span>
+      <DoorIcon door={door.door} icon={door.icon} size={28} />
       <span className="min-w-0 flex-1 truncate">{door.label}</span>
       {door.badge > 0 && (
-        <span className="shrink-0 rounded-full bg-stamp-soft px-1.5 py-0.5 text-[10px] font-bold text-stamp">
+        <span className="shrink-0 rounded-full bg-stamp px-1.5 py-0.5 text-[11px] font-bold leading-none text-white">
           {door.badge > 999 ? "999+" : door.badge}
         </span>
       )}
@@ -191,6 +207,8 @@ const NO_FAVS: readonly string[] = [];
 
 function NavLink({
   item,
+  door,
+  solid,
   active,
   muted,
   pathname,
@@ -199,6 +217,9 @@ function NavLink({
   fav,
 }: {
   item: MenuNavItem;
+  // 색 아이콘 — 그 메뉴의 문(즐겨찾기도 원래 문 색). solid = 문처럼 진한 아이콘(메인).
+  door?: string;
+  solid?: boolean;
   active: boolean;
   muted?: boolean;
   pathname: string;
@@ -209,15 +230,13 @@ function NavLink({
 }) {
   const body = (
     <>
-      <span aria-hidden className="shrink-0 text-base">
-        {item.icon}
-      </span>
+      <DoorIcon door={door} icon={item.icon} size={solid ? 28 : 26} tone={solid ? "solid" : "soft"} />
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
       {item.homeDoor && <span className="shrink-0 text-[10px] text-ink-hint">↗ {item.homeDoor}</span>}
       {!!item.badge && item.badge > 0 && (
         <span
-          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
-            active ? "bg-navy text-white" : "bg-stamp-soft text-stamp"
+          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[11px] font-bold leading-none ${
+            active ? "bg-navy text-white" : "bg-stamp text-white"
           }`}
         >
           {item.badge > 999 ? "999+" : item.badge}
@@ -231,7 +250,7 @@ function NavLink({
 
   if (item.pending) {
     return (
-      <span className={`flex cursor-not-allowed items-center gap-2 rounded-lg text-sm text-ink-hint ${rowPad}`}>{body}</span>
+      <span className={`relative flex cursor-not-allowed items-center gap-2.5 rounded-xl text-[15px] text-ink-muted opacity-70 ${rowPad}`}>{body}</span>
     );
   }
   const link = (
@@ -244,12 +263,9 @@ function NavLink({
         onGo?.();
       }}
       aria-current={active ? "page" : undefined}
-      className={`flex items-center gap-2 rounded-lg text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad} ${
-        active
-          ? "bg-navy-soft font-bold text-navy"
-          : muted
-            ? "text-ink-muted hover:bg-surface"
-            : "font-medium text-ink-body hover:bg-surface"
+      data-glide={fav && !item.legacy ? undefined : ""}
+      className={`relative flex items-center gap-2.5 rounded-xl text-[15px] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad} ${
+        active ? "sb-current font-bold text-navy" : muted ? "text-ink-muted" : "font-medium text-ink"
       }`}
     >
       {body}
@@ -258,7 +274,7 @@ function NavLink({
   if (!fav || item.legacy) return link;
   const on = fav.keys.has(item.key);
   return (
-    <div className="group/fav relative flex items-center">
+    <div data-glide className="group/fav relative flex items-center rounded-xl">
       <div className="min-w-0 flex-1">{link}</div>
       <button
         type="button"
@@ -266,7 +282,7 @@ function NavLink({
         aria-pressed={on}
         aria-label={on ? `${item.label} 즐겨찾기 해제` : `${item.label} 즐겨찾기에 고정`}
         title={on ? "즐겨찾기 해제" : "즐겨찾기에 고정"}
-        className={`ml-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-sm transition-opacity duration-150 hover:bg-surface focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${
+        className={`relative ml-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sm transition-opacity duration-150 hover:bg-white focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${
           on
             ? "text-warning"
             : `text-ink-muted ${fav.touch ? "opacity-60" : "opacity-0 group-hover/fav:opacity-100"}`

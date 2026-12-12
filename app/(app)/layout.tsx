@@ -36,7 +36,7 @@ import { buildMenuTree } from "@/lib/menuTree";
 //     · 항목은 lib/menu.ts 에서만 옵니다. 여기서 메뉴를 다시 적지 않습니다.
 //     · 권한 필터도 menu.ts 의 조건(canSeeMenuItem)을 그대로 씁니다 —
 //       사이드바에 보이는 항목은 반드시 실제로 들어가지는 항목입니다.
-//     · md(768px) 미만에서는 사이드바가 숨고 폰 배치가 됩니다. 기기 판별이
+//     · lg(1024px) 미만에서는 사이드바가 숨고 ☰ 드로어 배치가 됩니다(사이드바 3차). 기기 판별이
 //       아니라 CSS 미디어쿼리라, PC 에서 창을 좁혀도 같습니다.
 //     · 배지 숫자는 대시보드와 같은 계산(getShellData)을 씁니다. 한 요청에
 //       한 번만 돌아 두 곳의 숫자가 어긋나지 않습니다.
@@ -67,17 +67,20 @@ export default async function AppLayout({
   const user = { name: driverName ?? session.name ?? "사용자", rank, photoUrl, isAdmin };
 
   return (
-    <>
-      <Header />
-      <div className="flex w-full flex-1">
-        {/* useSearchParams 를 쓰는 클라이언트 컴포넌트라 경계가 필요합니다. */}
-        <Suspense fallback={<div className="app-sidebar hidden shrink-0 border-r border-line bg-card md:block" />}>
-          <Sidebar tree={tree} favorites={driverId ? favorites : undefined} user={user} />
-        </Suspense>
-        {/* min-w-0 필수 — 안 주면 넓은 표가 있는 페이지에서 본문이 사이드바를
-            밀어냅니다(flex 항목의 기본 min-width:auto). */}
+    // 사이드바 3차 — 떠 있는 판이 화면 왼쪽 위에서 아래까지 오도록, 상단 바는 판 오른쪽 열(본문 위)에 둡니다.
+    //   (상단 바가 판 위를 가로지르면 판 아래쪽이 화면 밖으로 잘립니다.)
+    //   app-canvas — 본문 바탕의 아주 옅은 그라데이션. 카드·표·입력은 흰 불투명 그대로.
+    <div className="app-canvas flex min-h-[100dvh] w-full flex-1">
+      {/* useSearchParams 를 쓰는 클라이언트 컴포넌트라 경계가 필요합니다. PC(1024px 이상)에서만 보입니다. */}
+      <Suspense fallback={<div className="app-sidebar hidden shrink-0 lg:block" />}>
+        <Sidebar tree={tree} favorites={driverId ? favorites : undefined} user={user} />
+      </Suspense>
+      {/* min-w-0 필수 — 안 주면 넓은 표가 있는 페이지에서 본문이 사이드바를
+          밀어냅니다(flex 항목의 기본 min-width:auto). */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Header />
         <main className="flex min-w-0 flex-1 flex-col">{children}</main>
       </div>
-    </>
+    </div>
   );
 }
