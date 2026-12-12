@@ -19,6 +19,7 @@ import {
   type RoundOwner,
   type RoundParticipant,
   type RoundSession,
+  type SurveyTemplate,
 } from "@/lib/businessRoundOptions";
 import { roundStatusBadge } from "../../RoundsTab";
 import { useLeaveGuard } from "../../shared";
@@ -27,6 +28,8 @@ import SessionsTab from "./SessionsTab";
 import MoneyTab from "./MoneyTab";
 import ParticipantsTab from "./ParticipantsTab";
 import AttendanceTab from "./AttendanceTab";
+import PhotosTab from "./PhotosTab";
+import SurveyTab from "./SurveyTab";
 
 export default function RoundDetailClient({
   round,
@@ -36,6 +39,8 @@ export default function RoundDetailClient({
   instructors,
   participants,
   attendance,
+  templates,
+  surveyKey,
   canManage,
 }: {
   round: Round;
@@ -45,6 +50,8 @@ export default function RoundDetailClient({
   instructors: InstructorOption[];
   participants: RoundParticipant[];
   attendance: AttendanceMark[];
+  templates: SurveyTemplate[];
+  surveyKey: string;
   canManage: boolean;
 }) {
   useLeaveGuard();
@@ -110,6 +117,17 @@ export default function RoundDetailClient({
             key: "attendance",
             label: "출석",
             render: () => <AttendanceTab round={round} sessions={sessions} participants={participants} attendance={attendance} />,
+          },
+          {
+            key: "photos",
+            label: "사진",
+            render: () => <PhotosTab round={round} sessions={sessions} />,
+          },
+          {
+            key: "survey",
+            label: "만족도",
+            count: brief?.survey_count ?? 0,
+            render: () => <SurveyTab round={round} templates={templates} surveyKey={surveyKey} />,
           },
           {
             key: "money",

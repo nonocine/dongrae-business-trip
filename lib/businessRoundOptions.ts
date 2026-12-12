@@ -246,3 +246,163 @@ export const GENDER_LABEL: Record<"M" | "F", string> = { M: "남", F: "여" };
 
 // QR 출석 주소(로그인 없이 여는 화면). 토큰은 그 일정 날짜에만 통합니다.
 export const checkInPath = (token: string) => `/check-in/${token}`;
+
+// ---------------------------------------------------------------------
+// 사진(C 단계)
+// ---------------------------------------------------------------------
+export type RoundPhoto = {
+  id: string;
+  session_id: string | null;
+  storage_path: string;
+  taken_at: string | null;
+  uploaded_by: string | null;
+  use_for: "report" | "sns";
+  caption: string | null;
+  sort_order: number;
+  created_at: string;
+  url: string | null; // 서명 URL(1시간)
+};
+export const PHOTO_MAX_EDGE = 1600;
+export const PHOTO_MAX_FILES = 30; // 한 번에 고를 수 있는 사진 수
+export const CONSENT_MAX_BYTES = 10 * 1024 * 1024;
+
+// ---------------------------------------------------------------------
+// 만족도(C 단계) — business_survey_templates.questions · business_survey_responses.answers
+//   answers = { [문항 key]: 숫자(5점) | 글 | 고른 선택지 글 }. 문항 key 는 한 양식 안에서 다시 쓰지 않습니다
+//   (문항을 지우고 새로 만들면 새 key) — 이전 버전 응답이 다른 문항으로 섞이지 않게.
+// ---------------------------------------------------------------------
+export const QUESTION_TYPES = [
+  { value: "scale5", label: "5점(매우 불만족~매우 만족)" },
+  { value: "choice", label: "선택지" },
+  { value: "text", label: "글(소감)" },
+] as const;
+export type QuestionType = (typeof QUESTION_TYPES)[number]["value"];
+export const isQuestionType = (v: unknown): v is QuestionType => has(QUESTION_TYPES, v);
+
+export type SurveyQuestion = {
+  key: string;
+  text: string;
+  type: QuestionType;
+  required: boolean;
+  options?: string[]; // choice 만
+};
+
+export type SurveyTemplate = {
+  id: string;
+  name: string;
+  version: number;
+  questions: SurveyQuestion[];
+  is_default: boolean;
+  is_active: boolean;
+  note: string | null;
+  updated_at: string;
+};
+
+export const SCALE5_LABELS = ["매우 불만족", "불만족", "보통", "만족", "매우 만족"] as const;
+export const SURVEY_CHANNELS = [
+  { value: "qr", label: "QR" },
+  { value: "link", label: "링크" },
+  { value: "paper", label: "종이(직원 입력)" },
+] as const;
+export type SurveyChannel = (typeof SURVEY_CHANNELS)[number]["value"];
+export const isSurveyChannel = (v: unknown): v is SurveyChannel => has(SURVEY_CHANNELS, v);
+export const SURVEY_TEXT_MAX = 1000;
+
+export type SurveyAnswers = Record<string, number | string>;
+export type SurveyResponseRow = {
+  id: string;
+  template_id: string | null;
+  template_version: number | null;
+  answers: SurveyAnswers;
+  channel: SurveyChannel;
+  submitted_at: string;
+};
+
+// 문항 정리 — 빈 문항 빼기, key 없으면 새로(기존 key 와 겹치지 않게), 선택지 정리.
+export function sanitizeQuestions(v: unknown): SurveyQuestion[] | string {
+  if (!Array.isArray(v)) return "문항이 올바르지 않습니다.";
+  const used = new Set<string>();
+  const out: SurveyQuestion[] = [];
+  let max = 0;
+  for (const q of v) {
+    const m = /^q(\d+)$/.exec(String((q as { key?: unknown })?.key ?? ""));
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  for (const raw of v) {
+    const o = (raw ?? {}) as Record<string, unknown>;
+    const text = String(o.text ?? "").replace(/\s+/g, " ").trim();
+    if (!text) continue;
+    if (text.length > 200) return "문항 글은 200자까지입니다.";
+    if (!isQuestionType(o.type)) return `'${text}' 문항의 유형을 고르세요.`;
+    let key = String(o.key ?? "");
+    if (!/^q\d+$/.test(key) || used.has(key)) key = `q${++max}`;
+    used.add(key);
+    const q: SurveyQuestion = { key, text, type: o.type, required: o.required !== false && o.type !== "text" ? true : o.required === true };
+    if (o.type === "choice") {
+      const opts = (Array.isArray(o.options) ? o.options : [])
+        .map((x) => String(x ?? "").trim())
+        .filter(Boolean)
+        .filter((x, i, a) => a.indexOf(x) === i)
+        .slice(0, 10);
+      if (opts.length < 2) return `'${text}' 문항에 선택지를 2개 이상 넣으세요.`;
+      q.options = opts;
+    }
+    out.push(q);
+  }
+  if (out.length === 0) return "문항을 하나 이상 넣으세요.";
+  if (out.length > 30) return "문항은 30개까지입니다.";
+  return out;
+}
+
+// 응답 검사 — 양식 문항에 맞는 값만 남깁니다.
+export function sanitizeAnswers(questions: SurveyQuestion[], v: unknown): SurveyAnswers | string {
+  const o = (v ?? {}) as Record<string, unknown>;
+  const out: SurveyAnswers = {};
+  for (const q of questions) {
+    const a = o[q.key];
+    const empty = a === undefined || a === null || (typeof a === "string" && !a.trim());
+    if (empty) {
+      if (q.required) return `'${q.text}' 에 답해 주세요.`;
+      continue;
+    }
+    if (q.type === "scale5") {
+      const n = Number(a);
+      if (!Number.isInteger(n) || n < 1 || n > 5) return `'${q.text}' 답이 올바르지 않습니다.`;
+      out[q.key] = n;
+    } else if (q.type === "choice") {
+      const s = String(a);
+      if (!q.options?.includes(s)) return `'${q.text}' 답이 올바르지 않습니다.`;
+      out[q.key] = s;
+    } else {
+      out[q.key] = String(a).trim().slice(0, SURVEY_TEXT_MAX);
+    }
+  }
+  return out;
+}
+
+export type QuestionStat =
+  | { q: SurveyQuestion; kind: "scale5"; n: number; avg: number | null; dist: number[] }
+  | { q: SurveyQuestion; kind: "choice"; n: number; counts: { option: string; count: number }[] }
+  | { q: SurveyQuestion; kind: "text"; n: number; texts: string[] };
+
+// 문항별 평균·분포·소감 목록.
+export function summarizeSurvey(questions: SurveyQuestion[], responses: { answers: SurveyAnswers }[]): QuestionStat[] {
+  return questions.map((q): QuestionStat => {
+    const vals = responses.map((r) => r.answers?.[q.key]).filter((x) => x !== undefined && x !== null && x !== "");
+    if (q.type === "scale5") {
+      const nums = vals.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= 5);
+      const dist = [0, 0, 0, 0, 0];
+      for (const n of nums) dist[n - 1] += 1;
+      const avg = nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 100) / 100 : null;
+      return { q, kind: "scale5", n: nums.length, avg, dist };
+    }
+    if (q.type === "choice") {
+      const counts = (q.options ?? []).map((option) => ({ option, count: vals.filter((x) => String(x) === option).length }));
+      return { q, kind: "choice", n: vals.length, counts };
+    }
+    return { q, kind: "text", n: vals.length, texts: vals.map(String) };
+  });
+}
+
+export const surveyPath = (roundId: string, key: string, channel: SurveyChannel) =>
+  `/survey/${roundId}?k=${encodeURIComponent(key)}${channel === "link" ? "" : `&c=${channel}`}`;

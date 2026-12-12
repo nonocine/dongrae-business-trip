@@ -91,7 +91,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
   tools: ["common-duty-board", "common-announcements", "common-credentials", "common-cards", "common-partners", "common-mutual"],
   docs: ["common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-draft", "docs-inbound", "docs-outbound"],
   business: [
-    "common-business-years", "common-business-results", "common-clubs", "saem-instructors",
+    "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
     "bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events",
   ],
   accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "hr-leave-payout"],
@@ -112,6 +112,10 @@ for (const d of MENU_DOORS) {
   assert(JSON.stringify(got) === JSON.stringify(EXPECT_DOORS[d]), `${d} 문 항목이 예상과 다릅니다:\n  ${got.join(",")}`);
 }
 assert(MENU_ITEMS.filter((i) => i.door === "business" && i.key.startsWith("bangka-")).every((i) => i.section === "방과후아카데미"), "방과후아카데미 소제목이 빠졌습니다.");
+// 만족도 양식 — 가드 canManageBusinessPrograms(M0·business_admin), 일반 직원에게는 안 보임.
+assert(hrefOf("business-survey-templates") === "/business-years/surveys", "만족도 양식 주소가 다릅니다.");
+assert(sees(ctx(true, []), "business-survey-templates") && sees(ctx(false, ["business_admin"]), "business-survey-templates"), "만족도 양식은 M0·business_admin 에게 보여야 합니다.");
+assert(!sees(ctx(false, []), "business-survey-templates") && !sees(ctx(false, ["hr"]), "business-survey-templates"), "만족도 양식은 일반 직원에게 안 보여야 합니다(화면 가드와 같게).");
 assert(MENU_ITEMS.filter((i) => i.door === "audit" && !i.pending).every((i) => !!i.shortcutOf), "감사·평가 문의 링크는 모두 바로가기여야 합니다.");
 assert(hrefOf("audit-visit-stats") === "/hr/facility/institution-visits?tab=stats", "기관방문 통계 바로가기 주소가 다릅니다.");
 assert(

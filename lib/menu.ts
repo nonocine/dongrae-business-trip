@@ -315,6 +315,16 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "everyone" },
   },
   {
+    // 회차 만족도 설문 양식 — 가드 canManageBusinessPrograms(M0 · master · business_admin), 과목 맞춤 검사와 같은 조건.
+    key: "business-survey-templates",
+    door: "business",
+    label: "만족도 양식",
+    href: "/business-years/surveys",
+    icon: "📋",
+    desc: "회차 만족도 설문 문항 만들기·고치기·복사(버전 관리)",
+    show: BUDGET_MATCH,
+  },
+  {
     // 공통(전 직원)·관리자(M0) 두 항목을 합쳤습니다 — 전 직원.
     key: "common-business-results",
     door: "business",
