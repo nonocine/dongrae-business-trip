@@ -35,6 +35,7 @@
     "test:saem-link": "node --import tsx scripts/test-saem-link.ts",
     "test:round-report": "node --import tsx scripts/test-round-report.ts",
     "test:approval": "node --import tsx scripts/test-approval.ts",
+    "test:approval-template": "node --import tsx scripts/test-approval-template.ts",
     "test:worklog": "node --import tsx scripts/test-worklog-pdf.ts",
     "test:attendance": "node --import tsx scripts/test-attendance-pdf.ts",
     "test:lecture-cert": "node --import tsx scripts/test-lecture-cert-pdf.ts",

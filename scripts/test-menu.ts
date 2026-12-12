@@ -89,7 +89,7 @@ for (const i of MENU_ITEMS) {
 const EXPECT_DOORS: Record<string, string[]> = {
   mine: ["my-profile", "my-contracts", "my-certificates", "my-trainings", "my-password", "my-pin", "my-mail-settings"],
   tools: ["common-duty-board", "common-announcements", "common-credentials", "common-cards", "common-partners", "common-mutual"],
-  docs: ["docs-approvals", "docs-draft", "docs-approval-admin", "common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-inbound", "docs-outbound"],
+  docs: ["docs-approvals", "docs-draft", "docs-doc-templates", "docs-approval-admin", "common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-inbound", "docs-outbound"],
   business: [
     "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
   ],

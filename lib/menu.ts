@@ -310,6 +310,16 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "everyone" },
   },
   {
+    // 공용 양식(편집은 관장) + 내 양식(본인). 작성 화면 '양식으로' 에서 고름.
+    key: "docs-doc-templates",
+    door: "docs",
+    label: "문서 양식",
+    href: "/approvals/templates",
+    icon: "📋",
+    desc: "물품 구매·강사비 지급·운영 계획·결과 보고 등 기안 양식 — 공용 양식·내 양식 관리",
+    show: { kind: "everyone" },
+  },
+  {
     // 가드·서버 액션 모두 직급 '관장'(lib/approvalServer resolveApprovalMe.isDirector) — 로그인 방식과 무관.
     key: "docs-approval-admin",
     door: "docs",

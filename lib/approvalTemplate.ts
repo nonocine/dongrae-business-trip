@@ -20,7 +20,7 @@ export const placeholderNames = (s: string) => [...new Set([...s.matchAll(PH_RE)
 
 // 강조 표시 벗기기(글자는 그대로). kind 를 주면 그 종류만.
 export function unwrapMarks(html: string, kind?: "ph" | "flash"): string {
-  const re = kind ? new RegExp(`<mark data-kind="${kind}">((?:(?!</mark>).)*)</mark>`, "gs") : /<mark\b[^>]*>((?:(?!<\/mark>).)*)<\/mark>/gs;
+  const re = kind ? new RegExp(`<mark data-kind="${kind}">((?:(?!</mark>)[\\s\\S])*)</mark>`, "g") : /<mark\b[^>]*>((?:(?!<\/mark>)[\s\S])*)<\/mark>/g;
   return html.replace(re, "$1");
 }
 
@@ -90,7 +90,7 @@ export function applyRelatedBasis(html: string, ref: { doc_no_label: string | nu
   const v = esc(relatedBasisValue(ref));
   const base = unwrapMarks(html, "ph");
   if (base.includes("{{관련근거}}")) return markPlaceholders(base.replaceAll("{{관련근거}}", v));
-  const line = /(<p\b[^>]*>(?:(?!<\/p>).)*?관련근거\s*:\s*)((?:(?!<\/p>).)*)(<\/p>)/s;
+  const line = /(<p\b[^>]*>(?:(?!<\/p>)[\s\S])*?관련근거\s*:\s*)((?:(?!<\/p>)[\s\S])*)(<\/p>)/;
   if (line.test(base)) return markPlaceholders(base.replace(line, (_a, head: string, _old: string, tail: string) => `${head}${v}${tail}`));
   return markPlaceholders(`<p>관련근거 : ${v}</p>${base === "<p></p>" ? "" : base}`);
 }
