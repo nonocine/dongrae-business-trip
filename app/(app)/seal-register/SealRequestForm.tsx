@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { saveSealRequest } from "@/app/(app)/seal-register/actions";
 import {
   SEAL_DOC_TYPES,
+  SEAL_FINAL_RANK,
   SEAL_MAX_ITEMS,
   SEAL_MAX_RECIPIENTS,
   SEAL_TITLE_MAX,
@@ -13,6 +14,8 @@ import {
   defaultCertDate,
   fillBody,
   placeholderKey,
+  isYmd,
+  dotDateLabel,
   recipientItems,
   spacedTitle,
   templateFor,
@@ -29,7 +32,14 @@ import { tap } from "@/app/(app)/seal-register/parts";
 //   항목은 화면 안에서 고유 key 로 다루고(이름을 바꿔도 값이 따라감), 저장할 때 이름 기준으로 바꿉니다.
 
 type Def = SealItemDef & { key: string };
-type Row = { key: string; name: string; values: Record<string, string>; body: string | null };
+type Row = { key: string; name: string; values: Record<string, string>; body: string | null; participantId?: string | null };
+
+// 회차 명단에서 바로 신청(수료증·참여확인서·공결확인서 등) — 새 신청 주소 ?round= 로 채워 넣음.
+export type SealPrefill = {
+  purpose: string;
+  common: Record<string, string>; // 항목 이름(띄어쓰기 무시) → 값
+  people: { name: string; participantId: string | null; values: Record<string, string> }[]; // values: 항목 이름(띄어쓰기 무시) → 값
+};
 
 export type SealFormInitial = {
   id: string;
@@ -54,10 +64,27 @@ function toDefs(items: SealItemDef[]): Def[] {
 const emptyRow = (): Row => ({ key: nk(), name: "", values: {}, body: null });
 
 // 고치기: 저장된 값(항목 이름 기준)을 화면 key 기준으로. 본문이 틀대로면 '틀 따라감'(null)으로 둡니다.
-function initialState(initial?: SealFormInitial, initialType?: SealDocType | null): { defs: Def[]; rows: Row[]; title: string; body: string } {
+function initialState(
+  initial?: SealFormInitial,
+  initialType?: SealDocType | null,
+  prefill?: SealPrefill | null,
+): { defs: Def[]; rows: Row[]; title: string; body: string } {
   if (!initial) {
     const tpl = initialType ? templateFor(initialType) : null;
-    return { defs: toDefs(tpl?.items ?? []), rows: [emptyRow()], title: tpl?.title ?? "", body: tpl?.body ?? "" };
+    const defs = toDefs(tpl?.items ?? []);
+    if (prefill) {
+      for (const d of defs) {
+        const v = prefill.common[placeholderKey(d.label)];
+        if (d.scope === "common" && v) d.value = d.date ? v.slice(0, 10) : isYmd(v) ? dotDateLabel(v) : v;
+      }
+      const rows: Row[] = prefill.people.map((p) => {
+        const values: Record<string, string> = {};
+        for (const d of defs) if (d.scope === "person" && !d.isName) values[d.key] = p.values[placeholderKey(d.label)] ?? "";
+        return { key: nk(), name: p.name, values, body: null, participantId: p.participantId };
+      });
+      return { defs, rows: rows.length ? rows : [emptyRow()], title: tpl?.title ?? "", body: tpl?.body ?? "" };
+    }
+    return { defs, rows: [emptyRow()], title: tpl?.title ?? "", body: tpl?.body ?? "" };
   }
   const defs = toDefs(initial.itemTemplate);
   const rows = initial.recipients.map((r) => {
@@ -75,23 +102,25 @@ export default function SealRequestForm({
   today,
   initial,
   initialType,
+  prefill,
 }: {
   today: string;
   initial?: SealFormInitial;
   initialType?: SealDocType | null; // 새 신청 주소의 ?type= — 종류를 미리 골라 둠
+  prefill?: SealPrefill | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
 
-  const [init] = useState(() => initialState(initial, initialType));
+  const [init] = useState(() => initialState(initial, initialType, prefill));
   const [docType, setDocType] = useState<SealDocType | null>(initial?.docType ?? initialType ?? null);
   const [title, setTitle] = useState(init.title);
   const [defs, setDefs] = useState<Def[]>(init.defs);
   const [bodyTemplate, setBodyTemplate] = useState(init.body);
   const [certDate, setCertDate] = useState(initial?.certDate ?? "");
   const [certTouched, setCertTouched] = useState(!!initial);
-  const [purpose, setPurpose] = useState(initial?.purpose ?? "");
+  const [purpose, setPurpose] = useState(initial?.purpose ?? prefill?.purpose ?? "");
   const [rows, setRows] = useState<Row[]>(init.rows);
 
   const [paste, setPaste] = useState("");
@@ -169,7 +198,7 @@ export default function SealRequestForm({
           bodyTemplate,
           recipients: rows
             .filter((r) => r.name.trim() || Object.values(r.values).some((v) => v.trim()))
-            .map((r) => ({ name: r.name, values: labelValues(r), body: bodyOf(r) })),
+            .map((r) => ({ name: r.name, values: labelValues(r), body: bodyOf(r), participantId: r.participantId ?? null })),
         },
         submit,
       );
@@ -406,7 +435,10 @@ export default function SealRequestForm({
               취소
             </Link>
           </div>
-          <p className="break-keep text-xs text-ink-muted">결재 올리면 관장·부장에게 알림이 갑니다. 결재 대기 중에도 [회수]하면 다시 고칠 수 있습니다.</p>
+          <p className="break-keep text-xs text-ink-muted">
+            결재 올리면 전자결재(결재함)로 올라갑니다 — 팀장 → 부장 → 관장 순서
+            {docType ? `, ${SEAL_FINAL_RANK[docType]} 전결` : ""}. 결재가 끝나면 발급번호가 자동으로 붙고, 첫 결재 전이면 [회수]해서 고칠 수 있습니다.
+          </p>
         </>
       )}
     </div>

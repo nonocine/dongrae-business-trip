@@ -84,7 +84,7 @@ function issueRange(recs: { issue_year: unknown; issue_seq: unknown }[]): string
 }
 
 const REQ_COLS =
-  "id, requester_driver_id, requester_name, doc_type, title, cert_date, purpose, item_template, body_template, status, created_at, updated_at";
+  "id, requester_driver_id, requester_name, doc_type, title, cert_date, purpose, item_template, body_template, status, approval_document_id, created_at, updated_at";
 
 async function summarize(rows: Raw[]): Promise<SealRequestSummary[]> {
   if (!rows.length) return [];
@@ -113,6 +113,7 @@ async function summarize(rows: Raw[]): Promise<SealRequestSummary[]> {
       recipientCount: recs.length,
       firstName: recs.length ? str(recs[0].recipient_name) : null,
       issueRange: issueRange(recs as { issue_year: unknown; issue_seq: unknown }[]),
+      approvalDocumentId: strOrNull(r.approval_document_id),
       createdAt: str(r.created_at),
       updatedAt: str(r.updated_at),
     };
@@ -141,7 +142,8 @@ export async function listPendingSealRequests(
     let q = supabaseAdmin
       .from("seal_requests")
       .select(REQ_COLS, { count: "exact" })
-      .eq("status", "pending");
+      .eq("status", "pending")
+      .is("approval_document_id", null); // 결재판 문서로 올린 신청은 결재함에서 결재
     // 신청자 칸이 빈(옛) 신청도 결재함에 보이게 — 예전 화면 필터와 같은 결과.
     if (a.driverId) q = q.or(`requester_driver_id.is.null,requester_driver_id.neq.${a.driverId}`);
     return q
@@ -158,7 +160,11 @@ export async function listPendingSealRequests(
 
 export async function countPendingSealRequests(a: SealAccess | null): Promise<number> {
   if (!a?.isApprover) return 0;
-  const { data, error } = await supabaseAdmin.from("seal_requests").select("id, requester_driver_id").eq("status", "pending");
+  const { data, error } = await supabaseAdmin
+    .from("seal_requests")
+    .select("id, requester_driver_id")
+    .eq("status", "pending")
+    .is("approval_document_id", null);
   if (error) return 0;
   return ((data ?? []) as Raw[]).filter((r) => str(r.requester_driver_id) !== a.driverId).length;
 }
@@ -236,10 +242,19 @@ export async function getSealRequestDetail(a: SealAccess, id: string): Promise<S
   const { data: req, error } = await supabaseAdmin.from("seal_requests").select(REQ_COLS).eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!req) return null;
-  const r = req as Raw;
+  let r = req as Raw;
   if (!canViewRequest(a, strOrNull(r.requester_driver_id))) return null;
+  // 결재판 문서로 올린 신청 — 결재 결과를 한 번 더 맞춤(결재 직후 반영이 실패했을 때 대비).
+  const docId = strOrNull(r.approval_document_id);
+  if (docId && r.status === "pending") {
+    const { data: st } = await supabaseAdmin.rpc("seal_sync_approval", { p_request_id: id });
+    if (st && st !== "pending") {
+      const again = await supabaseAdmin.from("seal_requests").select(REQ_COLS).eq("id", id).maybeSingle();
+      if (again.data) r = again.data as Raw;
+    }
+  }
 
-  const [recsRes, apprRes, printRes] = await Promise.all([
+  const [recsRes, apprRes, printRes, docRes, linesRes] = await Promise.all([
     supabaseAdmin
       .from("seal_recipients")
       .select("id, line_no, recipient_name, items, body, issue_year, issue_seq, issued_at, snapshot, canceled_at, canceled_by_name, cancel_reason")
@@ -256,6 +271,17 @@ export async function getSealRequestDetail(a: SealAccess, id: string): Promise<S
       .select("recipient_ids, is_reprint, printed_by_name, printed_at")
       .eq("request_id", id)
       .order("printed_at", { ascending: false }),
+    docId
+      ? supabaseAdmin.from("approval_documents").select("id, status, doc_no_label").eq("id", docId).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    docId
+      ? supabaseAdmin
+          .from("approval_lines")
+          .select("seq, role, approver_name, approver_rank, status, acted_as, decided_at, comment")
+          .eq("target_kind", "document")
+          .eq("target_id", docId)
+          .order("seq")
+      : Promise.resolve({ data: [], error: null }),
   ]);
   if (recsRes.error) throw new Error(recsRes.error.message);
   if (apprRes.error) throw new Error(apprRes.error.message);
@@ -303,6 +329,23 @@ export async function getSealRequestDetail(a: SealAccess, id: string): Promise<S
   }));
 
   const [summary] = await summarize([r]);
+  const docLines = ((linesRes.data ?? []) as Raw[]);
+  const approvalDoc = docRes.data
+    ? {
+        id: str((docRes.data as Raw).id),
+        status: str((docRes.data as Raw).status),
+        docNoLabel: strOrNull((docRes.data as Raw).doc_no_label),
+        lines: docLines.map((l) => ({
+          name: str(l.approver_name),
+          rank: strOrNull(l.approver_rank),
+          role: str(l.role),
+          status: str(l.status),
+          actedAs: str(l.acted_as) || "normal",
+          decidedAt: strOrNull(l.decided_at),
+        })),
+      }
+    : null;
+  const docReject = docLines.find((l) => l.status === "rejected");
   const lastRejected = [...approvals].reverse().find((p) => p.status === "rejected");
   return {
     ...summary,
@@ -312,7 +355,15 @@ export async function getSealRequestDetail(a: SealAccess, id: string): Promise<S
     recipients,
     approvals,
     prints: printLogs,
-    lastRejectReason: summary.status === "rejected" ? (lastRejected?.rejectReason ?? null) : null,
+    lastRejectReason:
+      summary.status === "rejected"
+        ? approvalDoc
+          ? docReject
+            ? `${str(docReject.approver_name)}: ${str(docReject.comment)}`
+            : null
+          : (lastRejected?.rejectReason ?? null)
+        : null,
+    approvalDoc,
   };
 }
 

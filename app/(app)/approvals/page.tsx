@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
-import { INBOX_TABS, LIST_STATUS_LABEL, YEAR_FILTERED_TABS, ymdDot, type InboxKey } from "@/lib/approval";
+import { INBOX_TABS, LIST_STATUS_LABEL, YEAR_FILTERED_TABS, subtypeLabel, ymdDot, type InboxKey } from "@/lib/approval";
 import { loadInbox, loadInboxCounts, resolveApprovalMe, type InboxRow } from "@/lib/approvalServer";
 import { kstTodayYmd } from "@/lib/trainings";
 import { btnPrimary, btnSecondary, inputCls, noticeError } from "@/lib/ui";
@@ -172,7 +172,7 @@ function InboxList({ rows, tab }: { rows: InboxRow[]; tab: InboxKey }) {
                 {r.title || "(제목 없음)"}
               </p>
               <div className="mt-1 flex flex-wrap gap-1">
-                <span className={chip}>{r.subtype === "round_report" ? "기안문서 · 결과보고" : "기안문서"}</span>
+                <span className={chip}>{r.subtype === "general" ? "기안문서" : `기안문서 · ${subtypeLabel(r.subtype)}`}</span>
                 <span className={chip}>{r.electronic ? "전자" : "비전자"}</span>
                 {r.drafter_name && <span className={chip}>{r.drafter_name}</span>}
                 {r.date && <span className={chip}>{ymdDot(r.date)}</span>}

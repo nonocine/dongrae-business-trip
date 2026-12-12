@@ -4,7 +4,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Button from "@/app/components/Button";
-import { APPROVER_RANKS, DOC_SUBTYPE_LABEL, ORG_UNITS, type DocSubtype } from "@/lib/approval";
+import { APPROVER_RANKS, ORG_UNITS, subtypeLabel } from "@/lib/approval";
 import type { AbsenceRow, DelegationRule, LineTemplate } from "@/lib/approvalServer";
 import { cardCls, inputCls, labelCls, noticeError, noticeSuccess, tableHeadCls, tableRowCls } from "@/lib/ui";
 import { createAbsence, deleteAbsence, removeLineTemplate, updateDelegationRule, upsertLineTemplate } from "../actions";
@@ -72,7 +72,7 @@ export default function AdminClient({ rules, absences, templates, staff }: { rul
             {rules.map((r) => (
               <tr key={r.id} className={tableRowCls}>
                 <td className="px-2 py-1">{orgLabel(r.org_unit)}</td>
-                <td className="px-2 py-1">{r.doc_type === "draft" ? (DOC_SUBTYPE_LABEL[r.doc_subtype as DocSubtype] ?? r.doc_subtype) : `${r.doc_type}/${r.doc_subtype}`}</td>
+                <td className="px-2 py-1">{r.doc_type === "draft" ? subtypeLabel(r.doc_subtype) : `${r.doc_type}/${r.doc_subtype}`}</td>
                 <td className="px-2 py-1">
                   <select
                     className={`${inputCls} w-24`}

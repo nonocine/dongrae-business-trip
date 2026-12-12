@@ -13,11 +13,13 @@
 //     · 회수: 첫 결재 전 기안자만. 관장도 남의 차례를 대신 결재할 수 없음(대결 규칙 제외).
 // =====================================================================
 
+import { sealDocTypeLabel } from "./sealRegister";
+
 export type ApprovalRole = "draft" | "approve" | "cooperate";
 export type LineStatus = "waiting" | "pending" | "approved" | "rejected" | "skipped";
 export type DocStatus = "draft" | "pending" | "approved" | "rejected" | "withdrawn" | "canceled";
 export type ActedAs = "normal" | "final" | "proxy";
-export type DocSubtype = "general" | "round_report";
+export type DocSubtype = "general" | "round_report" | `seal_${string}`; // seal_<직인 증서 종류> = 직인사용대장 발급 결재
 export type Retention = "permanent" | "10y" | "5y" | "1y";
 export type OrgUnit = "G1" | "G3";
 
@@ -29,7 +31,19 @@ export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
   withdrawn: "회수",
   canceled: "취소",
 };
-export const DOC_SUBTYPE_LABEL: Record<DocSubtype, string> = { general: "내부기안", round_report: "회차 결과보고" };
+export const DOC_SUBTYPE_LABEL: Record<"general" | "round_report", string> = { general: "내부기안", round_report: "회차 결과보고" };
+// DB 값 → 화면 종류(모르는 값은 일반 기안).
+export function normalizeSubtype(v: unknown): DocSubtype {
+  if (v === "round_report") return "round_report";
+  if (typeof v === "string" && /^seal_[a-z_]{2,30}$/.test(v)) return v as DocSubtype;
+  return "general";
+}
+export const isSealSubtype = (s: string | null | undefined): boolean => !!s && s.startsWith("seal_");
+export function subtypeLabel(s: string): string {
+  if (s === "round_report" || s === "general") return DOC_SUBTYPE_LABEL[s];
+  if (isSealSubtype(s)) return `직인 발급 · ${sealDocTypeLabel(s.slice(5))}`;
+  return s;
+}
 export const RETENTIONS: { value: Retention; label: string }[] = [
   { value: "permanent", label: "영구" },
   { value: "10y", label: "10년" },

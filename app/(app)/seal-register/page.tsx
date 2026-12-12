@@ -92,7 +92,7 @@ export default async function SealRegisterPage({
       {tab === "mine" && <SealRequestList items={mine} empty="아직 신청이 없습니다. [+ 새 신청]으로 시작하세요." />}
       {tab === "pending" && (
         <>
-          <SealRequestList items={pending?.rows ?? []} showRequester empty="결재할 신청이 없습니다." />
+          <SealRequestList items={pending?.rows ?? []} showRequester empty="결재할 옛 신청이 없습니다. 새 신청은 결재함(전자결재)에서 결재합니다." />
           {pending && <Pager total={pending.total} page={pending.page} size={pending.size} ariaLabel="결재함 페이지" />}
         </>
       )}

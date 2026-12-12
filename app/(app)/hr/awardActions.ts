@@ -2,6 +2,8 @@
 
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { CERT_TYPES, formatIssueLabel, type CertType } from "@/lib/certificates";
+import { sealDocTypeLabel } from "@/lib/sealRegister";
 import { getMyDriver } from "@/lib/contractServer";
 import { hasPersonnelAccess } from "@/lib/personnelAccess";
 import { resolveDisciplineAdmin, uploadAttachment, removeAttachment, signAttachment, toAward } from "@/lib/hrDisciplineServer";
@@ -211,5 +213,55 @@ export async function getCardAwardAttachmentUrl(id: string): Promise<Result<{ ur
     return url ? { ok: true, url } : { ok: false, message: "첨부가 없습니다." };
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "오류가 발생했습니다." };
+  }
+}
+
+// ---------------------------------------------------------------------
+// 발급 서류 이력 — 재직·경력증명서 + 직인사용대장에서 이 직원 앞으로 발급된 증서(위촉장·표창장·감사장 등).
+//   볼 수 있는 사람은 수상 탭과 같음(본인·인사 파일 열람·M0).
+// ---------------------------------------------------------------------
+export type IssuedDocRow = { kind: "certificate" | "seal"; label: string; issueNo: string; date: string; note: string | null; href: string | null; canceled: boolean };
+
+export async function listIssuedDocs(driverId: string): Promise<Result<{ rows: IssuedDocRow[] }>> {
+  try {
+    const v = await viewerFor(driverId);
+    if (!v) return { ok: false, message: "볼 수 있는 권한이 없습니다." };
+    const [certs, seals] = await Promise.all([
+      supabaseAdmin.from("certificate_issues").select("id, issue_year, issue_seq, cert_type, purpose, issued_on, created_at").eq("driver_id", driverId),
+      supabaseAdmin
+        .from("seal_recipients")
+        .select("id, request_id, issue_year, issue_seq, issued_at, canceled_at, snapshot, seal_requests!inner(doc_type, title)")
+        .eq("recipient_driver_id", driverId)
+        .not("issue_seq", "is", null),
+    ]);
+    if (certs.error) throw new Error(certs.error.message);
+    if (seals.error) throw new Error(seals.error.message);
+    const rows: IssuedDocRow[] = [
+      ...((certs.data ?? []) as Record<string, unknown>[]).map((c) => ({
+        kind: "certificate" as const,
+        label: CERT_TYPES[c.cert_type as CertType] ?? String(c.cert_type),
+        issueNo: formatIssueLabel(Number(c.issue_year), Number(c.issue_seq)),
+        date: String(c.issued_on ?? c.created_at ?? "").slice(0, 10),
+        note: (c.purpose as string | null) ?? null,
+        href: null,
+        canceled: false,
+      })),
+      ...((seals.data ?? []) as Record<string, unknown>[]).map((s) => {
+        const req = (Array.isArray(s.seal_requests) ? s.seal_requests[0] : s.seal_requests) as { doc_type?: string; title?: string } | null;
+        const snap = (s.snapshot ?? {}) as Record<string, unknown>;
+        return {
+          kind: "seal" as const,
+          label: String(snap.title ?? req?.title ?? sealDocTypeLabel(String(req?.doc_type ?? ""))),
+          issueNo: String(snap.issueLabel ?? `제${s.issue_year}-${s.issue_seq}호`),
+          date: String(s.issued_at ?? "").slice(0, 10),
+          note: req?.doc_type ? sealDocTypeLabel(req.doc_type) : null,
+          href: v.isM0 ? `/seal-register/${String(s.request_id)}` : null,
+          canceled: !!s.canceled_at,
+        };
+      }),
+    ].sort((a, b) => b.date.localeCompare(a.date));
+    return { ok: true, rows };
+  } catch (e) {
+    return { ok: false, message: e instanceof Error ? e.message : "불러오지 못했습니다." };
   }
 }

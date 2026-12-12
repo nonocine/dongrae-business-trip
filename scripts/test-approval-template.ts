@@ -59,3 +59,33 @@ eq(nextMarker(["1. 목적", "가. 대상", "나. 기간", "2. 내용"], 1), "가
 eq(nextMarker(["1. 목적", "가. 대상"], 1), "나.", "같은 단계 다음");
 
 console.log(`test-approval-template: ok (${n})`);
+
+// 직인 발급 결재 문서 본문
+import { sealApprovalHtml, sealApprovalTitle } from "../lib/sealApprovalDoc";
+import { SEAL_DOC_TYPES, SEAL_FINAL_RANK, SEAL_TEMPLATES, sealOrgUnit } from "../lib/sealRegister";
+import { isSealSubtype, normalizeSubtype, subtypeLabel } from "../lib/approval";
+{
+  const src = {
+    docType: "completion",
+    title: "수료증",
+    certDate: "2026-12-12",
+    purpose: "겨울 캠프 수료",
+    defs: SEAL_TEMPLATES.completion.items.map((d) => (d.scope === "common" ? { ...d, value: d.label === "과 정 명" ? "온나고 <캠프>" : "12.1~12.5" } : d)),
+    recipients: [
+      { name: "김가", items: [], body: "본문" },
+      { name: "이나", items: [], body: "본문" },
+    ],
+  };
+  eq(sealApprovalTitle(src), "수료증 발급(직인 사용)의 건 — 김가 외 1명", "직인 결재 제목");
+  const h = sealApprovalHtml(src);
+  eq(h.includes("온나고 &lt;캠프&gt;"), true, "본문 이스케이프");
+  eq((h.match(/<tr>/g) ?? []).length, 3, "대상자 표(머리 + 2줄)");
+  eq(normalizeSubtype("seal_completion"), "seal_completion", "seal 종류 유지");
+  eq(normalizeSubtype("seal_<x>"), "general", "이상한 값은 일반");
+  eq(isSealSubtype("seal_prize") && !isSealSubtype("general"), true, "isSealSubtype");
+  eq(subtypeLabel("seal_absence_confirm"), "직인 발급 · 공결확인서", "subtypeLabel");
+  eq(sealOrgUnit("absence_confirm") + sealOrgUnit("completion"), "G3G1", "기관");
+  eq(SEAL_DOC_TYPES.every((d) => SEAL_TEMPLATES[d.key] && SEAL_FINAL_RANK[d.key]), true, "모든 종류에 틀·전결");
+  eq(SEAL_DOC_TYPES.every((d) => d.key === "custom" || SEAL_TEMPLATES[d.key].items.filter((i) => i.isName).length === 1), true, "이름 칸 하나");
+  console.log(`test-approval-template(seal): ok (${n})`);
+}

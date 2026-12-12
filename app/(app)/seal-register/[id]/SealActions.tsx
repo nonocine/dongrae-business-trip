@@ -80,7 +80,7 @@ export default function SealActions({
           </Link>
         )}
         {canSubmit && (
-          <button type="button" disabled={pending} onClick={() => run(() => submitSealRequest(id), () => "결재에 올렸습니다. 관장·부장에게 알림이 갑니다.")} className={`${btnPrimary} ${tap}`}>
+          <button type="button" disabled={pending} onClick={() => run(() => submitSealRequest(id), () => "전자결재에 올렸습니다. 결재선 첫 분에게 알림이 갑니다.")} className={`${btnPrimary} ${tap}`}>
             결재 올리기
           </button>
         )}

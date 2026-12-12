@@ -6,12 +6,14 @@ import { SEAL_STATUS_LABEL, certDateLabel, sealDocTypeLabel, isRecordOnlyDocType
 import { linkCls, noticeWarning, panelToneCls, sectionTitleCls } from "@/lib/ui";
 import { SealStatusBadge } from "@/app/(app)/seal-register/parts";
 import { CertPreview } from "@/app/(app)/seal-register/SealRequestForm";
+import { DOC_STATUS_LABEL } from "@/lib/approval";
 import SealActions, { SealCancelButton } from "@/app/(app)/seal-register/[id]/SealActions";
 
 export const dynamic = "force-dynamic";
 
 const dt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" }) : "-");
 const APPROVAL_LABEL = { pending: "결재대기", approved: "승인", rejected: "반려", withdrawn: "회수" } as const;
+const LINE_STATUS: Record<string, string> = { waiting: "대기", pending: "차례", approved: "승인", rejected: "반려", skipped: "생략" };
 
 // 신청 상세 — 본인 신청 또는 관장·부장만(남의 신청은 없는 것처럼 404).
 export default async function SealRequestPage({ params }: { params: Promise<{ id: string }> }) {
@@ -74,8 +76,17 @@ export default async function SealRequestPage({ params }: { params: Promise<{ id
           {mine ? " — [고치기] 후 [결재 올리기]를 누르세요." : ""}
         </p>
       )}
-      {d.status === "pending" && mine && <p className={noticeWarning}>관장·부장 결재를 기다리는 중입니다. 고치려면 [회수]하세요.</p>}
-      {d.status === "pending" && !mine && a.isApprover && (
+      {d.status === "pending" && d.approvalDoc && (
+        <p className={noticeWarning}>
+          전자결재로 결재 중입니다 —{" "}
+          <Link href={`/approvals/${d.approvalDoc.id}`} className="underline">
+            결재판 열기
+          </Link>
+          . 결재가 끝나면 발급번호가 자동으로 붙습니다.{mine ? " 첫 결재 전이면 [회수]해서 고칠 수 있습니다." : ""}
+        </p>
+      )}
+      {d.status === "pending" && !d.approvalDoc && mine && <p className={noticeWarning}>관장·부장 결재를 기다리는 중입니다. 고치려면 [회수]하세요.</p>}
+      {d.status === "pending" && !d.approvalDoc && !mine && a.isApprover && (
         <p className={noticeWarning}>아래 대상자 전원의 증서를 확인한 뒤 승인 또는 반려하세요. 승인하면 발급번호가 차례로 붙습니다.</p>
       )}
 
@@ -83,9 +94,9 @@ export default async function SealRequestPage({ params }: { params: Promise<{ id
         id={d.id}
         canEdit={mine && editable}
         canSubmit={mine && editable}
-        canDelete={mine && d.status === "draft" && d.approvals.length === 0}
+        canDelete={mine && d.status === "draft" && d.approvals.length === 0 && !d.approvalDocumentId}
         canWithdraw={mine && d.status === "pending"}
-        canDecide={a.isApprover && !mine && d.status === "pending"}
+        canDecide={a.isApprover && !mine && d.status === "pending" && !d.approvalDoc}
         pdfHref={pdfHref}
         pdfLabel={issued ? `PDF ${printedBefore ? "재출력" : "출력"}(${liveCount}명)` : "PDF 미리보기(직인 없음)"}
       />
@@ -139,7 +150,28 @@ export default async function SealRequestPage({ params }: { params: Promise<{ id
 
       <section className={`${panelToneCls("navy")} space-y-2`}>
         <h3 className={sectionTitleCls("navy")}>결재 이력</h3>
-        {d.approvals.length === 0 ? (
+        {d.approvalDoc && (
+          <div className="space-y-1 text-sm">
+            <p>
+              전자결재{" "}
+              <Link href={`/approvals/${d.approvalDoc.id}`} className={linkCls}>
+                {d.approvalDoc.docNoLabel ?? "결재판"}
+              </Link>{" "}
+              · {DOC_STATUS_LABEL[d.approvalDoc.status as keyof typeof DOC_STATUS_LABEL] ?? d.approvalDoc.status}
+            </p>
+            <ul className="space-y-0.5">
+              {d.approvalDoc.lines.map((l, i) => (
+                <li key={i} className="break-keep text-ink-muted">
+                  {l.role === "draft" ? "기안" : l.role === "cooperate" ? "협조" : "결재"} · {l.rank ?? ""} {l.name} ·{" "}
+                  {LINE_STATUS[l.status] ?? l.status}
+                  {l.actedAs === "final" ? "(전결)" : l.actedAs === "proxy" ? "(대결)" : ""}
+                  {l.decidedAt ? ` ${dt(l.decidedAt)}` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+        {d.approvalDoc ? null : d.approvals.length === 0 ? (
           <p className="text-sm text-ink-muted">아직 결재에 올리지 않았습니다({SEAL_STATUS_LABEL[d.status]}).</p>
         ) : (
           <ul className="space-y-1 text-sm">

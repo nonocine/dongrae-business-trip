@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import Tabs from "@/app/components/Tabs";
-import { ACTION_LABEL, DOC_SUBTYPE_LABEL, LIST_STATUS_LABEL, RETENTIONS, cooperateLabel, cooperateLines, relatedBasisText, ymdDot } from "@/lib/approval";
+import { ACTION_LABEL, LIST_STATUS_LABEL, RETENTIONS, cooperateLabel, cooperateLines, relatedBasisText, subtypeLabel, ymdDot } from "@/lib/approval";
 import { loadApprovalView, resolveApprovalMe } from "@/lib/approvalServer";
 import { badgeDanger, badgeNavy, badgeNeutral, badgeSuccess, badgeWarning, cardCls, noticeError } from "@/lib/ui";
 import ApprovalSheet from "../ApprovalSheet";
@@ -54,7 +54,7 @@ export default async function ApprovalBoardPage({
     <>
       <div className="flex flex-wrap items-center gap-2">
         <span className={stCls}>{LIST_STATUS_LABEL[st]}</span>
-        <span className={badgeNeutral}>기안문서{doc.doc_subtype === "round_report" ? ` · ${DOC_SUBTYPE_LABEL.round_report}` : ""}</span>
+        <span className={badgeNeutral}>기안문서{doc.doc_subtype !== "general" ? ` · ${subtypeLabel(doc.doc_subtype)}` : ""}</span>
         {doc.visibility === "secret" && <span className={badgeWarning}>보안</span>}
         {doc.doc_no_label && <span className="text-sm font-semibold text-ink">{doc.doc_no_label}</span>}
         <span className="ml-auto flex gap-3 text-sm">

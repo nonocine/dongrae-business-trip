@@ -16,6 +16,8 @@ import { loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/appr
 import { kstYm, prevYm, rollMonth, squashTitle } from "@/lib/approvalTemplate";
 import {
   availableActions,
+  isSealSubtype,
+  normalizeSubtype,
   canViewDoc,
   planAction,
   slotLabelFor,
@@ -175,7 +177,7 @@ function toDoc(r: Raw, lines: ApprovalLine[], viewers: ApprovalDoc["viewers"]): 
     org_unit: (r.org_unit === "G3" ? "G3" : "G1") as OrgUnit,
     fiscal_year: Number(r.fiscal_year),
     doc_type: String(r.doc_type),
-    doc_subtype: (r.doc_subtype === "round_report" ? "round_report" : "general") as DocSubtype,
+    doc_subtype: normalizeSubtype(r.doc_subtype),
     title: String(r.title ?? ""),
     html: typeof bf.html === "string" ? cleanHtml(bf.html) : textToHtml(body),
     body,
@@ -339,7 +341,8 @@ export async function loadApprovalView(id: string, me: ApprovalMe): Promise<Appr
       : null,
     finalRank: rules.finalRank,
     canEdit: doc.status === "draft" && doc.drafter_driver_id === me.driverId,
-    canResubmit: (doc.status === "rejected" || doc.status === "withdrawn") && doc.drafter_driver_id === me.driverId,
+    // 직인 발급 문서는 직인사용대장에서 고쳐 다시 올립니다(신청과 짝이 맞아야 함).
+    canResubmit: (doc.status === "rejected" || doc.status === "withdrawn") && doc.drafter_driver_id === me.driverId && !isSealSubtype(doc.doc_subtype),
     round: (round.data as { id: string; title: string } | null) ?? null,
     program: (program.data as { id: string; name: string } | null) ?? null,
   };
@@ -378,6 +381,9 @@ export async function runApprovalAction(
     throw new Error(error.message);
   }
   const docNoLabel = ((data ?? {}) as { doc_no_label?: string | null }).doc_no_label ?? doc.doc_no_label;
+  // 직인 발급 문서 — 결재 결과를 직인 신청에 바로 반영(완료 = 번호 발급). 실패해도 결재는 그대로이고,
+  //   직인 신청 화면을 열 때 다시 맞춥니다(seal_sync_approval 은 여러 번 불러도 같음).
+  if (isSealSubtype(doc.doc_subtype)) await syncSealForDoc(doc.id).catch(() => undefined);
   await notifyAll(plan.notify, { ...doc, doc_no_label: docNoLabel }, me, opts.comment ?? null).catch(() => undefined);
   return { ok: true, docNoLabel };
 }
@@ -563,6 +569,7 @@ export async function resubmitCopy(me: ApprovalMe, id: string): Promise<{ id: st
   if (!doc) return { error: "문서를 찾을 수 없습니다." };
   if (doc.drafter_driver_id !== me.driverId) return { error: "기안자만 재기안할 수 있습니다." };
   if (doc.status !== "rejected" && doc.status !== "withdrawn") return { error: "반려·회수된 문서만 재기안할 수 있습니다." };
+  if (isSealSubtype(doc.doc_subtype)) return { error: "직인 발급 문서는 직인사용대장의 신청에서 고쳐 다시 올리세요." };
   const { data: raw } = await supabaseAdmin.from("approval_documents").select("body_fields, meta").eq("id", doc.id).maybeSingle();
   const { data, error } = await supabaseAdmin
     .from("approval_documents")
@@ -737,7 +744,7 @@ async function withLines(raws: Raw[], tags: Map<string, string>): Promise<InboxR
   return raws.map((r) => ({
     id: String(r.id),
     title: String(r.title ?? ""),
-    subtype: r.doc_subtype === "round_report" ? "round_report" : "general",
+    subtype: normalizeSubtype(r.doc_subtype),
     status: String(r.status) as DocStatus,
     doc_no_label: str(r.doc_no_label),
     drafter_name: str(r.drafter_name),
@@ -1131,4 +1138,67 @@ export async function loadCopySource(me: ApprovalMe, id: string): Promise<CopySo
 export async function loadDriverEmail(driverId: string): Promise<string | null> {
   const { data } = await supabaseAdmin.from("employee_profiles").select("email").eq("driver_id", driverId).maybeSingle();
   return str((data as Raw | null)?.email)?.trim() || null;
+}
+
+// ---------------------------------------------------------------------
+// 다른 기능이 만드는 결재 문서(직인 발급 등) — 만들고 바로 상신
+// ---------------------------------------------------------------------
+export async function syncSealForDoc(docId: string): Promise<void> {
+  const { data } = await supabaseAdmin.from("seal_requests").select("id").eq("approval_document_id", docId);
+  for (const r of (data ?? []) as { id: string }[]) {
+    const { error } = await supabaseAdmin.rpc("seal_sync_approval", { p_request_id: r.id });
+    if (error) throw new Error(error.message);
+  }
+}
+
+export type LinkedDocInput = {
+  title: string;
+  html: string;
+  subtype: DocSubtype;
+  org_unit: OrgUnit;
+  retention: Retention;
+  meta: Record<string, unknown>;
+  approvers?: string[]; // 비우면 자동 제안(팀장 → 부장 → 관장, 전결은 엔진이 처리)
+};
+
+export async function createAndSubmitLinkedDoc(me: ApprovalMe, input: LinkedDocInput): Promise<{ id: string } | { error: string }> {
+  const html = cleanHtml(input.html);
+  const staff = await listStaff();
+  const known = new Map(staff.map((s) => [s.id, s]));
+  let approverIds = (input.approvers ?? []).filter((x) => isUuid(x) && x !== me.driverId && known.has(x));
+  if (!approverIds.length) {
+    const d = await composeDefaults(me, null);
+    approverIds = d.approvers.filter((x) => !!x && x !== me.driverId && known.has(x));
+  }
+  if (!approverIds.length) return { error: "결재선을 정하지 못했습니다(소속 팀장·부장을 찾지 못함). 관리자에게 직급·부서 등록을 확인해 주세요." };
+  const { data, error } = await supabaseAdmin
+    .from("approval_documents")
+    .insert({
+      fiscal_year: Number(kstTodayYmd().slice(0, 4)),
+      doc_type: "draft",
+      doc_subtype: input.subtype,
+      org_unit: input.org_unit,
+      retention: input.retention,
+      visibility: "public",
+      title: input.title.trim().slice(0, 200),
+      body: htmlToText(html),
+      body_fields: { html },
+      status: "draft",
+      drafter_driver_id: me.driverId,
+      drafter_name: me.name,
+      drafter_department: me.department,
+      meta: input.meta,
+    })
+    .select("id")
+    .single();
+  if (error) throw new Error(error.message);
+  const id = String((data as { id: string }).id);
+  await supabaseAdmin.from("approval_events").insert({ document_id: id, action: "create", actor_driver_id: me.driverId, actor_name: me.name });
+  await replaceLines(id, me, approverIds.map((x) => known.get(x)!), []);
+  const r = await runApprovalAction(me, id, "submit");
+  if (!r.ok) {
+    await deleteDraft(me, id).catch(() => null);
+    return { error: r.message };
+  }
+  return { id };
 }

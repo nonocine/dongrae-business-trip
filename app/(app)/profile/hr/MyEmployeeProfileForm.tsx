@@ -3,6 +3,7 @@
 import { rrnMaskDisplay } from "@/lib/sensitiveMask";
 
 import CardAwardsTab from "@/app/(app)/hr/CardAwardsTab";
+import IssuedDocsSection from "@/app/(app)/hr/IssuedDocsSection";
 import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import {
   saveMyProfile,
@@ -705,6 +706,7 @@ export default function MyEmployeeProfileForm({
               onDelete={onDocDelete}
               onOpen={onDocOpen}
             />
+            <IssuedDocsSection driverId={driverId} />
           </div>
 
           {error && <p className={noticeError}>{error}</p>}

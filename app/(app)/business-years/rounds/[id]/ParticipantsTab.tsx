@@ -121,6 +121,21 @@ export default function ParticipantsTab({ round, participants }: { round: Round;
           </h3>
           <div className="flex flex-wrap items-center gap-2">
             <input className={`${inputCls} h-9 w-36`} value={q} onChange={(e) => setQ(e.target.value)} placeholder="이름 찾기" aria-label="이름 찾기" />
+            {participants.length > 0 && (
+              <select
+                className={`${inputCls} h-9 w-auto`}
+                value=""
+                aria-label="이 명단으로 증서 발급 신청"
+                onChange={(e) => e.target.value && router.push(`/seal-register/new?type=${e.target.value}&round=${round.id}`)}
+              >
+                <option value="">📜 명단으로 증서 신청…</option>
+                <option value="completion">수료증</option>
+                <option value="participation">참여확인서</option>
+                <option value="absence_confirm">공결확인서</option>
+                <option value="volunteer">봉사활동확인서</option>
+                <option value="prize">상장</option>
+              </select>
+            )}
             <Button onClick={() => setEditing("new")} disabled={editing !== null}>
               + 한 명 추가
             </Button>

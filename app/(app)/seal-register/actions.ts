@@ -3,7 +3,7 @@
 import { after } from "next/server";
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
-import { notifySealDecided, notifySealSubmitted } from "@/lib/sealNotify";
+import { notifySealDecided } from "@/lib/sealNotify";
 import {
   SEAL_BODY_MAX,
   SEAL_MAX_ITEMS,
@@ -20,6 +20,9 @@ import {
   type SealDraftInput,
 } from "@/lib/sealRegister";
 import { requireSealRegisterAccess, type SealAccess } from "@/lib/sealRegisterServer";
+import { createAndSubmitLinkedDoc, resolveApprovalMe, runApprovalAction, syncSealForDoc } from "@/lib/approvalServer";
+import { sealApprovalHtml, sealApprovalTitle } from "@/lib/sealApprovalDoc";
+import { normalizeItemValues, sealOrgUnit, type SealDocType } from "@/lib/sealRegister";
 
 // =====================================================================
 // 직인사용대장 서버 액션 — /seal-register
@@ -53,13 +56,14 @@ type ReqRow = {
   doc_type: string;
   title: string;
   status: string;
+  approval_document_id: string | null;
 };
 
 async function loadRequest(id: string): Promise<ReqRow> {
   if (!UUID.test(id)) throw new Error("신청을 찾을 수 없습니다.");
   const { data, error } = await supabaseAdmin
     .from("seal_requests")
-    .select("id, requester_driver_id, requester_name, doc_type, title, status")
+    .select("id, requester_driver_id, requester_name, doc_type, title, status, approval_document_id")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(error.message);
@@ -114,7 +118,8 @@ function cleanDraft(input: SealDraftInput, forSubmit: boolean) {
       const empty = defs.find((d) => !d.isName && (d.scope === "person" ? !values[d.label] : !(d.value ?? "").trim()));
       if (empty) throw new Error(`○ ${empty.label} 칸이 비었습니다${empty.scope === "person" ? `(${i + 1}번째 줄 ${name})` : ""}.`);
     }
-    return { line_no: i + 1, recipient_name: name, items: recipientItems(defs, name, values), body };
+    const pid = r?.participantId && UUID.test(String(r.participantId)) ? String(r.participantId) : null;
+    return { line_no: i + 1, recipient_name: name, items: recipientItems(defs, name, values), body, recipient_participant_id: pid };
   });
   return { docType, title, certDate: input.certDate, purpose, defs, bodyTemplate, recipients };
 }
@@ -154,11 +159,24 @@ export async function saveSealRequest(input: SealDraftInput, submit: boolean): P
       id = String((data as { id: string }).id);
     }
 
-    const { error: e3 } = await supabaseAdmin.from("seal_recipients").insert(c.recipients.map((r) => ({ ...r, request_id: id })));
+    // 직원 앞으로 가는 증서(위촉·표창·감사·상장·기타)는 재직 직원 이름과 같으면 인사기록 '발급 서류'에 잇습니다.
+    const staffById = new Map<string, string>();
+    if (["appointment", "commendation", "appreciation", "prize", "custom"].includes(c.docType)) {
+      const { data: ds } = await supabaseAdmin
+        .from("drivers")
+        .select("id, name")
+        .in("name", [...new Set(c.recipients.map((r) => r.recipient_name))]);
+      const count = new Map<string, number>();
+      for (const d of (ds ?? []) as { id: string; name: string }[]) count.set(d.name, (count.get(d.name) ?? 0) + 1);
+      for (const d of (ds ?? []) as { id: string; name: string }[]) if (count.get(d.name) === 1) staffById.set(d.name, d.id);
+    }
+    const { error: e3 } = await supabaseAdmin
+      .from("seal_recipients")
+      .insert(c.recipients.map((r) => ({ ...r, request_id: id, recipient_driver_id: staffById.get(r.recipient_name) ?? null })));
     if (e3) return { ok: false, message: `대상자를 저장하지 못했습니다 — ${e3.message} (작성 중으로 남아 있으니 다시 저장해 주세요)` };
 
     if (submit) {
-      const s = await submitInternal(a, id, c.recipients.length);
+      const s = await submitInternal(a, id);
       if (!s.ok) return { ok: false, message: `작성 중으로 저장했지만 결재에 올리지 못했습니다 — ${s.message}` };
     }
     refresh(id);
@@ -168,22 +186,53 @@ export async function saveSealRequest(input: SealDraftInput, submit: boolean): P
   }
 }
 
-async function submitInternal(a: SealAccess, id: string, count: number): Promise<Result> {
-  const { data: approvalId, error } = await supabaseAdmin.rpc("seal_submit_request", { p_request_id: id });
-  if (error) return fail(error);
-  const r = await loadRequest(id);
-  const { data: ap } = await supabaseAdmin.from("approvals").select("round").eq("id", String(approvalId)).maybeSingle();
-  after(() =>
-    notifySealSubmitted({
-      requestId: id,
-      requesterDriverId: a.driverId,
-      requesterName: a.name,
-      requesterRank: a.rank,
-      docLabel: r.title || sealDocTypeLabel(r.doc_type),
-      count,
-      round: Number((ap as { round?: number } | null)?.round ?? 1),
-    }),
-  );
+// 결재에 올리기 — 2026-12 부터 전자결재(결재판) 문서를 만들어 결재선(팀장→부장→관장, 종류별 전결)대로 결재.
+//   결재 완료 → 결재 엔진이 seal_sync_approval 로 번호 발급, 반려·회수도 그대로 따라감.
+//   결재판 쪽 알림(내 차례·완료·반려)이 슬랙으로 가므로 옛 직인 알림은 보내지 않습니다.
+async function submitInternal(a: SealAccess, id: string): Promise<Result> {
+  const me = await resolveApprovalMe();
+  if (!me || me.driverId !== a.driverId) return { ok: false, message: "전자결재를 쓸 수 있는 직원 정보를 찾지 못했습니다." };
+  const { data: req, error: e1 } = await supabaseAdmin
+    .from("seal_requests")
+    .select("id, doc_type, title, cert_date, purpose, item_template, status")
+    .eq("id", id)
+    .maybeSingle();
+  if (e1) return fail(e1);
+  const r = req as { doc_type: string; title: string; cert_date: string; purpose: string | null; item_template: unknown; status: string } | null;
+  if (!r) return { ok: false, message: "신청을 찾을 수 없습니다." };
+  if (!["draft", "rejected", "withdrawn"].includes(r.status)) return { ok: false, message: "이미 결재 중이거나 발급된 신청입니다." };
+  const { data: recs, error: e2 } = await supabaseAdmin.from("seal_recipients").select("recipient_name, items, body").eq("request_id", id).order("line_no");
+  if (e2) return fail(e2);
+  const recipients = ((recs ?? []) as { recipient_name: string; items: unknown; body: string }[]).map((x) => ({
+    name: x.recipient_name,
+    items: normalizeItemValues(x.items),
+    body: x.body,
+  }));
+  if (!recipients.length) return { ok: false, message: "대상자를 한 명 이상 넣어 주세요." };
+  const src = {
+    docType: r.doc_type,
+    title: r.title,
+    certDate: String(r.cert_date).slice(0, 10),
+    purpose: r.purpose,
+    defs: normalizeItemDefs(r.item_template),
+    recipients,
+  };
+  const docType = (normalizeDocType(r.doc_type) ?? "custom") as SealDocType;
+  const made = await createAndSubmitLinkedDoc(me, {
+    title: sealApprovalTitle(src),
+    html: sealApprovalHtml(src),
+    subtype: `seal_${docType}`,
+    org_unit: sealOrgUnit(docType),
+    retention: "5y",
+    meta: { source: "seal_register", seal_request_id: id },
+  });
+  if ("error" in made) return { ok: false, message: made.error };
+  const { error } = await supabaseAdmin.rpc("seal_submit_with_document", { p_request_id: id, p_doc_id: made.id });
+  if (error) {
+    // 짝을 못 맞추면 결재 문서를 회수해 둡니다(결재자가 엉뚱한 문서를 결재하지 않게).
+    await runApprovalAction(me, made.id, "withdraw").catch(() => undefined);
+    return fail(error);
+  }
   return { ok: true };
 }
 
@@ -191,7 +240,7 @@ export async function submitSealRequest(id: string): Promise<Result> {
   try {
     const a = await requireSealRegisterAccess();
     await loadOwnRequest(a, id);
-    const res = await submitInternal(a, id, await recipientCount(id));
+    const res = await submitInternal(a, id);
     if (res.ok) refresh(id);
     return res;
   } catch (e) {
@@ -202,7 +251,17 @@ export async function submitSealRequest(id: string): Promise<Result> {
 export async function withdrawSealRequest(id: string): Promise<Result> {
   try {
     const a = await requireSealRegisterAccess();
-    await loadOwnRequest(a, id);
+    const r = await loadOwnRequest(a, id);
+    if (r.approval_document_id) {
+      // 결재판 문서 — 첫 결재 전에만 회수(결재 엔진 규칙). 회수되면 신청도 '회수'.
+      const me = await resolveApprovalMe();
+      if (!me) return { ok: false, message: "전자결재를 쓸 수 있는 직원 정보를 찾지 못했습니다." };
+      const w = await runApprovalAction(me, r.approval_document_id, "withdraw");
+      if (!w.ok) return w;
+      await syncSealForDoc(r.approval_document_id);
+      refresh(id);
+      return { ok: true };
+    }
     const { error } = await supabaseAdmin.rpc("seal_withdraw_request", { p_request_id: id });
     if (error) return fail(error);
     refresh(id);
@@ -240,6 +299,7 @@ export async function approveSealRequest(id: string): Promise<Result<{ range: st
   try {
     const a = await requireApprover();
     const r = await loadRequest(id);
+    if (r.approval_document_id) return { ok: false, message: "이 신청은 결재함(전자결재)에서 결재합니다." };
     if (r.requester_driver_id === a.driverId) return { ok: false, message: "본인 신청은 결재할 수 없습니다." };
     const { data, error } = await supabaseAdmin.rpc("seal_approve_request", {
       p_request_id: id,
@@ -280,6 +340,7 @@ export async function rejectSealRequest(id: string, reason: string): Promise<Res
     const why = clip(reason, 500);
     if (!why) return { ok: false, message: "반려 사유를 적어 주세요." };
     const r = await loadRequest(id);
+    if (r.approval_document_id) return { ok: false, message: "이 신청은 결재함(전자결재)에서 결재합니다." };
     if (r.requester_driver_id === a.driverId) return { ok: false, message: "본인 신청은 결재할 수 없습니다." };
     const { error } = await supabaseAdmin.rpc("seal_reject_request", {
       p_request_id: id,

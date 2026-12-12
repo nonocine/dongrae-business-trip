@@ -2,6 +2,7 @@
 
 import { useUrlTab } from "@/app/components/UrlTabs";
 import CardAwardsTab from "@/app/(app)/hr/CardAwardsTab";
+import IssuedDocsSection from "@/app/(app)/hr/IssuedDocsSection";
 import RrnReveal from "@/app/(app)/hr/RrnReveal";
 import DisciplineSummaryPanel from "@/app/(app)/hr/discipline/DisciplineSummaryPanel";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
@@ -737,6 +738,7 @@ export default function EmployeeProfileForm({
               onOpen={onDocOpen}
             />
             )}
+            {profile && <IssuedDocsSection driverId={driver.id} />}
           </div>
 
           {error && <p className={noticeError}>{error}</p>}

@@ -6,17 +6,49 @@
 //   * 서버 전용 아님 — 신청 화면(클라이언트)도 틀·자리표시 채우기를 씁니다.
 // =====================================================================
 
-export type SealDocType = "award_confirm" | "completion" | "commendation" | "prize" | "appointment" | "custom";
+export type SealDocType =
+  | "award_confirm"
+  | "completion"
+  | "commendation"
+  | "prize"
+  | "appointment"
+  | "absence_confirm"
+  | "participation"
+  | "volunteer"
+  | "appreciation"
+  | "agreement"
+  | "custom";
 export type SealStatus = "draft" | "pending" | "rejected" | "withdrawn" | "issued";
 
+// 순서 = 센터에서 자주 발급하는 순(2026-12 구글 드라이브 분석, 설계_서류발급_통합.md).
 export const SEAL_DOC_TYPES: { key: SealDocType; label: string }[] = [
-  { key: "award_confirm", label: "수상확인증" },
   { key: "completion", label: "수료증" },
-  { key: "commendation", label: "표창장" },
+  { key: "absence_confirm", label: "공결확인서" },
+  { key: "participation", label: "참여확인서" },
+  { key: "volunteer", label: "봉사활동확인서" },
   { key: "prize", label: "상장" },
+  { key: "commendation", label: "표창장" },
+  { key: "appreciation", label: "감사장" },
+  { key: "award_confirm", label: "수상확인증" },
   { key: "appointment", label: "위촉장" },
+  { key: "agreement", label: "협약서" },
   { key: "custom", label: "기타(직접 입력)" },
 ];
+// 종류별 위임전결 기본값(DB approval_delegation_rules 와 같게 — 화면 안내용). 공결확인서는 방과후아카데미(G3).
+export const SEAL_FINAL_RANK: Record<SealDocType, "부장" | "관장"> = {
+  completion: "부장",
+  absence_confirm: "부장",
+  participation: "부장",
+  volunteer: "부장",
+  award_confirm: "부장",
+  prize: "관장",
+  commendation: "관장",
+  appreciation: "관장",
+  appointment: "관장",
+  agreement: "관장",
+  custom: "관장",
+};
+export const sealOrgUnit = (t: SealDocType): "G1" | "G3" => (t === "absence_confirm" ? "G3" : "G1");
 // 기록 전용 종류 — 신청·결재 없이 다른 기능이 '날인 완료' 로 바로 남기는 대장 줄(DB 함수
 //   seal_record_instructor_contract). 신청 화면에는 나오지 않고, 증서 PDF 로 출력하지 않습니다
 //   (실제 문서는 그 기능의 PDF — 강사 계약서는 강사 계약서 화면).
@@ -116,6 +148,54 @@ export const SEAL_TEMPLATES: Record<SealDocType, SealTemplate> = {
       { label: "위촉기간", scope: "common" },
     ],
     body: "위 사람을 동래구청소년센터 {위촉직}(으)로 위촉합니다.\n(위촉기간: {위촉기간})",
+  },
+  absence_confirm: {
+    title: "공결확인서",
+    items: [
+      { label: "성 명", scope: "person", isName: true },
+      { label: "학 교", scope: "person" },
+      { label: "활 동 명", scope: "common" },
+      { label: "활동일시", scope: "common", date: true },
+    ],
+    body: "위 학생은 {활동일시} 동래구청소년센터에서 운영하는 {활동명}에 참여하였기에 공결 처리를 요청하며, 이를 확인합니다.",
+  },
+  participation: {
+    title: "참여확인서",
+    items: [
+      { label: "성 명", scope: "person", isName: true },
+      { label: "소 속", scope: "person" },
+      { label: "활 동 명", scope: "common" },
+      { label: "활동기간", scope: "common" },
+    ],
+    body: "위 사람은 동래구청소년센터에서 운영한 {활동명}({활동기간})에 성실히 참여하였음을 확인합니다.",
+  },
+  volunteer: {
+    title: "봉사활동확인서",
+    items: [
+      { label: "성 명", scope: "person", isName: true },
+      { label: "소 속", scope: "person" },
+      { label: "활 동 명", scope: "common" },
+      { label: "활동일시", scope: "common" },
+      { label: "봉사시간", scope: "person" },
+    ],
+    body: "위 사람은 {활동일시} 동래구청소년센터에서 {활동명} 봉사활동을 {봉사시간} 동안 성실히 수행하였음을 확인합니다.",
+  },
+  appreciation: {
+    title: "감사장",
+    items: [
+      { label: "성 명", scope: "person", isName: true },
+      { label: "소 속", scope: "person" },
+    ],
+    body: "귀하께서는 평소 청소년 활동에 깊은 관심과 애정으로 동래구청소년센터 발전에 크게 기여하였기에 그 고마운 마음을 담아 이 감사장을 드립니다.",
+  },
+  agreement: {
+    title: "협약서",
+    items: [
+      { label: "협약기관", scope: "person", isName: true },
+      { label: "협 약 명", scope: "common" },
+      { label: "협약기간", scope: "common" },
+    ],
+    body: "동래구청소년센터와 {협약기관}은(는) {협약명}을(를) 위하여 상호 협력하기로 하고 이 협약을 체결합니다.\n(협약기간: {협약기간})",
   },
   custom: {
     title: "",
@@ -268,6 +348,7 @@ export type SealRequestSummary = {
   recipientCount: number;
   firstName: string | null;
   issueRange: string | null; // "제2026-15호 ~ 제2026-17호"
+  approvalDocumentId: string | null; // 전자결재(결재판) 문서 — 2026-12 부터 새 신청은 결재판으로 결재
   createdAt: string;
   updatedAt: string;
 };
@@ -280,6 +361,7 @@ export type SealRequestDetail = SealRequestSummary & {
   approvals: SealApprovalView[];
   prints: SealPrintLogView[];
   lastRejectReason: string | null;
+  approvalDoc: { id: string; status: string; docNoLabel: string | null; lines: { name: string; rank: string | null; role: string; status: string; actedAs: string; decidedAt: string | null }[] } | null;
 };
 
 export type SealLedgerRow = {
@@ -309,7 +391,7 @@ export type SealDraftInput = {
   purpose: string;
   itemTemplate: SealItemDef[];
   bodyTemplate: string;
-  recipients: { name: string; values: Record<string, string>; body: string }[];
+  recipients: { name: string; values: Record<string, string>; body: string; participantId?: string | null }[];
 };
 
 // 신청 내용을 화면 입력 형태로 되돌림(고치기). person 값은 저장된 ○ 항목에서 읽습니다.
