@@ -129,8 +129,8 @@ export type MenuItem = {
 
 const mailDesc = (n: number | undefined): string =>
   n && n > 0
-    ? `미처리 ${n}건 — 센터 대표 메일 확인·담당 지정`
-    : "센터 대표 메일 확인·담당 지정 (미처리 없음)";
+    ? `최근 30일 할 일 ${n}건(내게 배정·미처리 + 담당자 미지정) — 센터 대표 메일 확인·담당 지정`
+    : "센터 대표 메일 확인·담당 지정 (할 일 없음)";
 
 // 감사·평가 문 — M0 또는 사업 관리(business_admin) 직무.
 const AUDIT: MenuVisibility = { kind: "any", of: [{ kind: "m0" }, { kind: "role", role: "business_admin" }] };
@@ -610,7 +610,7 @@ export const MENU_ITEMS: MenuItem[] = [
     label: "공용 메일함",
     href: "/mail",
     icon: "📬",
-    desc: "센터 대표 메일 확인·담당 지정 (미처리 없음)",
+    desc: "센터 대표 메일 확인·담당 지정 (할 일 없음)",
     show: { kind: "any", of: [{ kind: "everyone" }, { kind: "m0" }] },
     badgeDesc: mailDesc,
   },

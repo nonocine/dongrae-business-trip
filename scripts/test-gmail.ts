@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import MailComposer from "nodemailer/lib/mail-composer";
 import { parseRawMail } from "../lib/mailParse";
 import { splitAddress } from "../lib/gmailApi";
+import { MAIL_OPEN_FILTER, mailMineHref, mailRecentSinceIso, mailTodoTotal, mailUnassignedHref } from "../lib/mail";
 import { MAIL_SOURCE_FILTERS, mailReplyRoute, mailSourceLabel, sharedGmailSendProblem, toMailSource } from "../lib/mail";
 import { safeMailNext } from "../lib/mailConnectPure";
 import { buildGoogleAuthUrl } from "../lib/googleAuthUrl";
@@ -109,6 +110,20 @@ import { buildGoogleAuthUrl } from "../lib/googleAuthUrl";
   assert.equal(loginUrl.searchParams.get("state"), "/hr?tab=1&x=가", "state 는 그대로 돌아와야 합니다.");
   assert.equal(loginUrl.searchParams.get("login_hint"), null, "로그인은 계정 지정 없음");
   assert.equal(loginUrl.searchParams.get("access_type"), null, "로그인은 오프라인 권한 없음");
+
+  // 공용 메일 '할 일' — 배지는 내게 배정·미처리 + 담당자 미지정(최근 30일), 숫자를 누르면 같은 조건 목록.
+  assert.equal(mailTodoTotal({ mine: 3, unassigned: 4 }), 7);
+  assert.equal(mailTodoTotal(null), 0);
+  assert.equal(mailRecentSinceIso(new Date("2026-12-31T00:00:00Z")), "2026-12-01T00:00:00.000Z");
+  const mine = new URL(mailMineHref("김 혜지&1"), "http://x");
+  assert.equal(mine.pathname, "/mail");
+  assert.equal(mine.searchParams.get("status"), MAIL_OPEN_FILTER);
+  assert.equal(mine.searchParams.get("assignee"), "김 혜지&1", "이름은 그대로 돌아와야 합니다.");
+  assert.equal(mine.searchParams.get("recent"), "30");
+  const un = new URL(mailUnassignedHref(), "http://x");
+  assert.equal(un.searchParams.get("assignee"), "__none__");
+  assert.equal(un.searchParams.get("recent"), "30");
+  assert.equal(un.searchParams.get("status"), MAIL_OPEN_FILTER);
 
   console.log("구글 메일 연동 검사 통과");
 })().catch((e) => {

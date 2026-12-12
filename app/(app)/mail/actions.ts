@@ -43,6 +43,8 @@ import {
   type MailReplyKind,
   type MailSentItem,
   type MailStatus,
+  MAIL_OPEN_FILTER,
+  mailRecentSinceIso,
   mailReplyRoute,
   sharedGmailSendProblem,
   toMailSource,
@@ -194,6 +196,7 @@ async function loadSentList(
 export async function getMailList(filters?: {
   source?: string;
   status?: string;
+  recent?: string;
   assignee?: string;
   q?: string;
   unreadOnly?: boolean;
@@ -227,6 +230,11 @@ export async function getMailList(filters?: {
       ? query.not("deleted_at", "is", null)
       : query.is("deleted_at", null);
     if (isMailStatus(status)) query = query.eq("status", status);
+    else if (status === MAIL_OPEN_FILTER) query = query.neq("status", "done");
+    // 최근 N일(첫 화면 '담당자 미지정' 숫자에서 들어올 때 ?recent=30)
+    const recentDays = Number((filters?.recent ?? "").trim());
+    if (Number.isInteger(recentDays) && recentDays > 0 && recentDays <= 366)
+      query = query.gte("received_at", mailRecentSinceIso(new Date(), recentDays));
     // 출처 — 네이버 / 구글(공용 계정) / 개인→공용(개인 메일에서 넘긴 것).
     const source = MAIL_SOURCE_FILTERS[(filters?.source ?? "").trim()];
     if (source) query = query.eq("source", source);

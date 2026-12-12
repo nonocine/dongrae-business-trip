@@ -11,6 +11,7 @@ export default async function MailPage({
 }: {
   searchParams: Promise<{
     status?: string;
+    recent?: string;
     assignee?: string;
     q?: string;
     unread?: string;
@@ -27,6 +28,7 @@ export default async function MailPage({
   const unreadOnly = query.unread === "1";
   const view = await getMailList({
     status: query.status,
+    recent: query.recent,
     assignee: query.assignee,
     q: query.q,
     unreadOnly,
@@ -62,6 +64,7 @@ export default async function MailPage({
         view={view}
         filters={{
           status: query.status ?? "",
+          recent: query.recent ?? "",
           assignee: query.assignee ?? "",
           q: query.q ?? "",
           unreadOnly,

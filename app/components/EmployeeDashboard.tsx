@@ -12,6 +12,7 @@ import { buildMenuTree, type MenuNavDoor } from "@/lib/menuTree";
 import { cardCls } from "@/lib/ui";
 import HomeDutyBoard, { HomeDutyBoardSkeleton } from "@/app/components/HomeDutyBoard";
 import HomeMyMail, { HomeMyMailSkeleton } from "@/app/components/HomeMyMail";
+import HomeSharedMail, { HomeSharedMailSkeleton } from "@/app/components/HomeSharedMail";
 
 // =====================================================================
 // 직원 첫 접속 대시보드 — 권한등급(M0)·직무(employee_roles)별 메뉴 분기.
@@ -87,29 +88,27 @@ function SectionHeading({ children }: { children: ReactNode }) {
   );
 }
 
-// 문 하나 = 큰 타일 하나(2026-12 "문" 구조 1차 피드백).
-//   아이콘(크게) + 문 이름 + 한 줄 설명 + 확인할 일이 있으면 빨간 숫자. 메뉴 목록은 넣지 않습니다
-//   (문 안 메뉴는 사이드바가 보여 줍니다). 누르면 그 문의 첫 메뉴로 갑니다(firstHref).
+// 문 하나 = 작은 타일 하나(2026-12 첫 화면 정리 — 문은 찾아 들어가는 곳이라 아래로, 작게).
+//   아이콘 + 문 이름 + 확인할 일 배지만. 설명은 말풍선(title)으로. 누르면 그 문의 첫 메뉴(firstHref).
 function DoorTile({ door }: { door: MenuNavDoor }) {
   return (
     <Link
       href={door.firstHref}
       title={door.desc}
-      className="group relative flex min-h-[8.5rem] flex-col items-start rounded-2xl border border-line bg-card p-4 shadow-sm transition hover:-translate-y-0.5 hover:border-navy hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2 sm:p-5"
+      className="group relative flex min-h-[4.75rem] flex-col items-center justify-center rounded-xl border border-line bg-card px-1 py-2 text-center shadow-sm transition hover:-translate-y-0.5 hover:border-navy hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy focus-visible:ring-offset-2"
     >
       {door.badge > 0 && (
         <span
-          className="absolute right-3 top-3 min-w-6 rounded-full bg-stamp px-1.5 py-0.5 text-center text-xs font-bold text-white shadow-sm"
+          className="absolute right-1 top-1 min-w-5 rounded-full bg-stamp px-1 text-center text-[10px] font-bold leading-4 text-white shadow-sm"
           aria-label={`확인할 일 ${door.badge}건`}
         >
           {door.badge > 999 ? "999+" : door.badge}
         </span>
       )}
-      <span aria-hidden className="text-4xl leading-none sm:text-5xl">
+      <span aria-hidden className="text-2xl leading-none">
         {door.icon}
       </span>
-      <span className="mt-3 text-base font-bold text-ink group-hover:text-navy sm:text-lg">{door.label}</span>
-      <span className="mt-0.5 line-clamp-1 text-xs text-ink-muted">{door.desc}</span>
+      <span className="mt-1.5 line-clamp-1 text-xs font-semibold text-ink group-hover:text-navy sm:text-sm">{door.label}</span>
     </Link>
   );
 }
@@ -195,7 +194,7 @@ export default async function EmployeeDashboard({
           )}
         </div>
         <p className="mt-1.5 text-sm text-ink-muted">
-          오늘도 좋은 하루 되세요. 아래 문을 누르거나, 위 검색칸에서 기능을 찾으세요.
+          오늘도 좋은 하루 되세요. 아래 카드에서 오늘 할 일을 보고, 맨 아래 문이나 위 검색칸에서 기능을 찾으세요.
         </p>
         {/* 미입력 안내 — 예전 '내 프로필' 카드 안에 있던 안내를 여기로 옮겼습니다.
             카드 전체(사진·이름·직급·이메일·입사일·연락처·직무)는 매일 확인할
@@ -271,78 +270,68 @@ export default async function EmployeeDashboard({
         </section>
       )}
 
-      {/* 업무 문 — 권한에 맞는 문만 큰 타일로(볼 메뉴가 하나라도 있을 때만). lib/menu.ts.
-          휴대폰 2개 · 태블릿 3개 · PC 4개씩. */}
-      {/* 즐겨찾기 줄 — 문 타일 위. 직원 줄이 있는 계정만(즐겨찾기는 사람별 DB). */}
-      {shell.driverId && <HomeFavorites tree={tree} initial={favorites} />}
+      {/* 2026-12 관장 결정 — 매일 보는 것이 위, 찾아 들어가는 문은 아래.
+          순서: (채용 배너) → 인사말·확인할 일 → [복무 현황판 | 공용 메일 | 내 메일] → 공지사항 → 즐겨찾기 → 업무 문 → 모두의 도구.
+          매일 보는 세 카드 — PC 3열 · 태블릿 2열 · 휴대폰 1열. 못 보는 카드는 빠지고 나머지가 앞으로 당겨집니다.
+          세 카드 모두 따로 불러와(스트리밍) 첫 화면을 늦추지 않습니다. */}
+      <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {/* 복무 현황판 — ERP 복무. 보는 권한은 /duties 와 같습니다(못 보면 구역 자체가 빠짐). */}
+        <Suspense fallback={<HomeDutyBoardSkeleton />}>
+          <HomeDutyBoard />
+        </Suspense>
+        {/* 공용 메일 — 내게 배정·미처리 / 담당자 미지정(둘 다 최근 30일) + 최근 5통. 공용 메일함을 볼 수 있는 사람만. */}
+        <Suspense fallback={<HomeSharedMailSkeleton />}>
+          <HomeSharedMail />
+        </Suspense>
+        {/* 내 메일 — 본인 구글 받은편지함(나만 보기). 구글 로그인이 아니면 빠지고, 연결 전이면 '메일 연결하기'. */}
+        <Suspense fallback={<HomeMyMailSkeleton />}>
+          <HomeMyMail />
+        </Suspense>
+      </div>
 
-      {workDoors.length > 0 && (
-        <nav aria-label="업무 문" className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
-          {workDoors.map((d) => (
-            <DoorTile key={d.door} door={d} />
-          ))}
-        </nav>
-      )}
-
-      {/* 복무 현황판 · 공지사항 — PC 2열. 복무 현황판을 못 보는 사람은 공지가 한 줄을 다 씁니다(auto-fit). */}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[repeat(auto-fit,minmax(22rem,1fr))]">
-      {/* 복무 현황판 — ERP 복무. 이 구역만 따로 불러와(스트리밍) 메인 화면을 늦추지 않습니다.
-          보는 권한은 /duties 와 같습니다(못 보면 구역 자체가 빠짐). */}
-      <Suspense fallback={<HomeDutyBoardSkeleton />}>
-        <HomeDutyBoard />
-      </Suspense>
-
-      {/* 내 메일 — 본인 구글 받은편지함(나만 보기). 구글에서 따로 읽어 오므로 이 구역만 스트리밍합니다.
-          구글 로그인이 아니면 카드가 빠지고, 연결 전이면 '메일 연결하기' 안내만. */}
-      <Suspense fallback={<HomeMyMailSkeleton />}>
-        <HomeMyMail />
-      </Suspense>
-
-      {/* 공지사항 미리보기 — 최신 3건(고정 우선) */}
-      <section className={cardCls}>
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-sm font-bold tracking-wide text-navy">
-            공지사항
-          </h3>
-          <Link
-            href="/announcements"
-            className="text-xs font-semibold text-brand-blue hover:underline"
-          >
-            전체 보기 →
-          </Link>
-        </div>
-        {recentAnnouncements.length === 0 ? (
-          <p className="py-3 text-center text-xs text-ink-hint">
-            등록된 공지가 없습니다.
-          </p>
-        ) : (
-          <ul className="divide-y divide-line/70">
-            {recentAnnouncements.map((a) => (
-              <li key={a.id}>
-                <Link
-                  href="/announcements"
-                  className="flex items-center justify-between gap-2 rounded-md px-1 py-2 hover:bg-surface"
-                >
-                  <span className="flex min-w-0 items-center gap-1.5">
+      {/* 공지사항 — 가로 한 줄, 최근 3건(고정 우선). 휴대폰에서는 세로로 쌓입니다. */}
+      <section className="rounded-xl border border-line bg-card px-4 py-3 shadow-sm sm:px-5">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <h3 className="shrink-0 text-sm font-bold tracking-wide text-navy">공지사항</h3>
+          {recentAnnouncements.length === 0 ? (
+            <p className="flex-1 text-xs text-ink-hint">등록된 공지가 없습니다.</p>
+          ) : (
+            <ul className="grid min-w-0 flex-1 grid-cols-1 gap-1 sm:grid-cols-3 sm:gap-3">
+              {recentAnnouncements.slice(0, 3).map((a) => (
+                <li key={a.id} className="min-w-0">
+                  <Link
+                    href="/announcements"
+                    className="flex items-center gap-1.5 rounded-md px-1 py-1 hover:bg-surface"
+                  >
                     {a.is_pinned && (
                       <span aria-hidden className="shrink-0 text-[11px]">
                         📌
                       </span>
                     )}
-                    <span className="truncate text-sm text-ink-body">
-                      {a.title}
-                    </span>
-                  </span>
-                  <span className="shrink-0 text-[11px] text-ink-hint">
-                    {fmtDay(a.created_at)}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+                    <span className="min-w-0 truncate text-sm text-ink-body">{a.title}</span>
+                    <span className="ml-auto shrink-0 text-[11px] text-ink-hint">{fmtDay(a.created_at)}</span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link href="/announcements" className="shrink-0 text-xs font-semibold text-brand-blue hover:underline">
+            전체 보기 →
+          </Link>
+        </div>
       </section>
-      </div>
+
+      {/* 즐겨찾기 줄 — 직원 줄이 있는 계정만(즐겨찾기는 사람별 DB). */}
+      {shell.driverId && <HomeFavorites tree={tree} initial={favorites} />}
+
+      {/* 업무 문 — 작은 타일(아이콘 + 이름 + 배지). 휴대폰·태블릿 4개씩, PC 한 줄 8개. lib/menu.ts. */}
+      {workDoors.length > 0 && (
+        <nav aria-label="업무 문" className="grid grid-cols-4 gap-2 lg:grid-cols-8">
+          {workDoors.map((d) => (
+            <DoorTile key={d.door} door={d} />
+          ))}
+        </nav>
+      )}
 
       {/* 모두의 도구 — 맨 아래 한 줄(전 직원). 준비 중 항목은 빼고 링크만. */}
       {toolsDoor && (

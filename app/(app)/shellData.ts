@@ -22,7 +22,8 @@ import {
   getMyTrainingSummary,
   type MyTrainingSummary,
 } from "@/app/(app)/profile/hr/trainingActions";
-import { getUnreadMailCount } from "@/app/(app)/mail/actions";
+import { getMailTodoCounts } from "@/lib/mailTodo";
+import { mailTodoTotal } from "@/lib/mail";
 import { getTrainingsAdminSummary } from "@/app/(app)/hr/trainings/actions";
 import { getPendingCertRequestCount } from "@/app/(app)/hr/certificates/actions";
 import { isM0Grant } from "@/lib/authLevels";
@@ -72,9 +73,10 @@ export const getShellData = cache(async (): Promise<ShellData> => {
   // 증명서 승인 대기는 M0 배지라 M0 일 때만 셉니다(기존 대시보드와 동일).
   //   직인사용대장 결재 대기는 직급(관장·부장)으로만 — 화면 권한과 같은 판정.
   const isSealApprover = !!rank && (SEAL_APPROVER_RANKS as readonly string[]).includes(rank);
-  const [unreadMailCount, trainingAdminSummary, pendingCertCount, pendingSealCount] =
+  const [mailTodo, trainingAdminSummary, pendingCertCount, pendingSealCount] =
     await Promise.all([
-      getUnreadMailCount(),
+      // 공용 메일 '할 일' — 내게 배정·미처리 + 담당자 미지정(둘 다 최근 30일). 전체 안 읽음이 아님(lib/mail).
+      getMailTodoCounts(),
       getTrainingsAdminSummary(),
       isM0 ? getPendingCertRequestCount() : Promise.resolve(0),
       isSealApprover
@@ -94,7 +96,7 @@ export const getShellData = cache(async (): Promise<ShellData> => {
       canSendSms: smsSendAllowed({ email: g?.email }),
     },
     badges: {
-      "/mail": unreadMailCount,
+      "/mail": mailTodoTotal(mailTodo),
       "/hr/trainings": trainingAdminSummary?.totalNotMet,
       "/hr/certificates": pendingCertCount,
       "/seal-register": pendingSealCount,

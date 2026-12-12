@@ -30,6 +30,7 @@ import {
   MAIL_REPLY_KIND_BADGE,
   MAIL_REPLY_KIND_LABEL,
   MAIL_SEND_MAX_BYTES,
+  MAIL_OPEN_FILTER,
   MAIL_SENT_FILTER,
   MAIL_TRASH_FILTER,
   assigneeLabel,
@@ -154,6 +155,7 @@ export default function MailInbox({
   view: MailListView;
   filters: {
     status: string;
+    recent: string; // "" = 기간 제한 없음, "30" = 받은 지 최근 30일
     assignee: string;
     q: string;
     unreadOnly: boolean;
@@ -211,7 +213,7 @@ export default function MailInbox({
   //   선택된 채 남아 일괄 처리되지 않게.
   const filterKey = `${filters.status}|${filters.assignee}|${filters.q}|${
     filters.unreadOnly ? 1 : 0
-  }|${filters.category}|${filters.source}|${view.page}|${view.size}`;
+  }|${filters.category}|${filters.source}|${filters.recent}|${view.page}|${view.size}`;
   const [seenFilterKey, setSeenFilterKey] = useState(filterKey);
   if (filterKey !== seenFilterKey) {
     setSeenFilterKey(filterKey);
@@ -346,6 +348,7 @@ export default function MailInbox({
     const merged = { ...filters, ...next };
     const params = new URLSearchParams();
     if (merged.status) params.set("status", merged.status);
+    if (merged.recent) params.set("recent", merged.recent);
     if (merged.assignee) params.set("assignee", merged.assignee);
     if (merged.q) params.set("q", merged.q);
     if (merged.unreadOnly) params.set("unread", "1");
@@ -659,6 +662,7 @@ export default function MailInbox({
                     {MAIL_STATUS_LABEL[s]}
                   </option>
                 ))}
+                <option value={MAIL_OPEN_FILTER}>미처리(완료 전 전부)</option>
                 <option value={MAIL_SENT_FILTER}>📤 보낸메일함</option>
                 <option value={MAIL_TRASH_FILTER}>🗑 휴지통</option>
               </select>
@@ -772,6 +776,22 @@ export default function MailInbox({
           </div>
         </div>
       </section>
+
+      {/* 기간 제한 — 첫 화면 공용 메일 숫자(최근 30일)에서 들어왔을 때만 보입니다. */}
+      {filters.recent && (
+        <p className="flex items-center gap-2 text-sm text-ink-body">
+          <span className="rounded-full bg-brand-blue-soft px-2.5 py-0.5 text-xs font-semibold text-brand-blue">
+            받은 지 최근 {filters.recent}일만
+          </span>
+          <button
+            type="button"
+            className="text-xs text-ink-muted underline underline-offset-2 hover:text-ink"
+            onClick={() => pushFilters({ recent: "" })}
+          >
+            기간 제한 풀기
+          </button>
+        </p>
+      )}
 
       {/* 분류 인덱스 — ai_category 로 목록을 좁힙니다(1000건이 한 목록에 몰려
           팀별로 자기 것을 찾기 어려웠던 문제).

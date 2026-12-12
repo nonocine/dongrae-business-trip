@@ -321,6 +321,28 @@ export function isMailStatus(v: unknown): v is MailStatus {
 //   ★ sent 는 보는 테이블 자체가 다릅니다(mail_messages 가 아니라 mail_replies).
 //     그래서 getMailList 가 items 대신 sent 를 채웁니다.
 export const MAIL_TRASH_FILTER = "trash";
+// 상태 특수값 "open" — 아직 처리 완료 전(unread·processing) 메일.
+export const MAIL_OPEN_FILTER = "open";
+
+// --- 공용 메일 '할 일' 숫자(소통·홍보 문 배지·사이드바·말풍선·첫 화면 카드가 같은 계산) ---
+//   내게 배정·미처리 : assignee_name = 나, 완료 전, 받은 지 최근 30일
+//   담당자 미지정    : assignee_name = '', 완료 전, 받은 지 최근 30일
+//   (예전엔 공용 메일 전체 '안 읽음' 을 세어 999+ 가 떴습니다. 기간 없이 세면 AI 가 자동 배정한 옛 메일이
+//    완료 처리되지 않은 채 쌓여 한 사람에 수백 건이 되므로 두 숫자 모두 최근 30일로 봅니다.)
+export const MAIL_TODO_RECENT_DAYS = 30;
+export type MailTodoCounts = { mine: number; unassigned: number };
+export function mailTodoTotal(c: MailTodoCounts | null | undefined): number {
+  return c ? c.mine + c.unassigned : 0;
+}
+export function mailRecentSinceIso(now: Date, days = MAIL_TODO_RECENT_DAYS): string {
+  return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
+}
+export function mailMineHref(name: string): string {
+  return `/mail?${new URLSearchParams({ status: MAIL_OPEN_FILTER, assignee: name, recent: String(MAIL_TODO_RECENT_DAYS) }).toString()}`;
+}
+export function mailUnassignedHref(): string {
+  return `/mail?${new URLSearchParams({ status: MAIL_OPEN_FILTER, assignee: "__none__", recent: String(MAIL_TODO_RECENT_DAYS) }).toString()}`;
+}
 export const MAIL_SENT_FILTER = "sent";
 
 // --- AI 분류(ML-5) 공용 상수 ---
