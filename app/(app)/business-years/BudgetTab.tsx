@@ -405,7 +405,12 @@ function LinesSection({
                   </p>
                   {(calc || l.calc_note) && (
                     <p className="mt-0.5 whitespace-pre-wrap text-xs text-ink-muted">
-                      {calc && <span className="tabular-nums">{calc}</span>}
+                      {calc && (
+                        <span className="tabular-nums">
+                          {locked && l.original_amount !== l.current_amount ? "처음 산출 " : ""}
+                          {calc}
+                        </span>
+                      )}
                       {calc && l.calc_note ? " · " : ""}
                       {l.calc_note}
                     </p>
@@ -814,7 +819,6 @@ function AmountChange({
         reason: meta.reason,
         approval_doc_id: meta.approval_doc_id || null,
         counterpart_line_id: meta.change_kind === "transfer" ? counterpart : null,
-        ...(useCalc ? { unit_price: unit || null, qty: qty || null, times: times || null } : {}),
       });
       if (!res.ok) setMsg({ ok: false, text: res.message });
       else onSaved();
@@ -844,7 +848,7 @@ function AmountChange({
       </div>
       <label className="flex items-center gap-2 text-sm text-ink-body">
         <input type="checkbox" checked={useCalc} onChange={(e) => setUseCalc(e.target.checked)} />
-        단가 × 인원 × 횟수로 다시 계산(단가·인원·횟수도 함께 바꿈)
+        단가 × 인원 × 횟수로 바뀔 금액 계산(줄의 단가·인원·횟수 칸은 처음 계획 그대로 둡니다)
       </label>
       {useCalc && (
         <div className="grid grid-cols-3 gap-3">

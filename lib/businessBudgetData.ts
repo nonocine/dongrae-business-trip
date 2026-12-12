@@ -9,6 +9,8 @@
 //     · 확정(처음 계획 확정) — 관리자만. budget_locked_at·by, 각 줄 locked_at.
 //     · 확정 후 — 금액은 '금액 변경'(관리자, 사유 필수)으로만. changes 에 기록하고 current_amount 갱신.
 //                새 줄도 관리자만, 변경 기록(before 0)과 함께. 줄 삭제는 안 됨(0원으로 변경).
+//   확정·확정 뒤 금액 변경·확정 뒤 새 줄은 DB 함수(budget_lock · budget_change_line · budget_add_line_locked)
+//   하나로 저장합니다 — 줄과 변경 기록이 함께 저장되거나 함께 취소됩니다.
 //   변경 기록은 audit_logs(writeYearAudit — 사업실적과 같은 열 모양)에 남기고, 실패해도 본 동작은 막지 않습니다.
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import type { BusinessProgramActor } from "@/lib/businessProgramAccess";
@@ -441,25 +443,39 @@ function validMeta(meta: ChangeMeta | null | undefined): { change_kind: ChangeKi
   return { change_kind: meta.change_kind, reason, approval_doc_id: textOrNull(meta.approval_doc_id) };
 }
 
-async function insertChange(
-  actor: BusinessProgramActor,
-  row: {
-    program_year_id: string;
-    line_id: string | null;
-    change_kind: ChangeKind;
-    before_amount: number;
-    after_amount: number;
-    reason: string;
-    approval_doc_id: string | null;
-  },
-): Promise<Record<string, unknown>> {
+// DB 묶음 처리 함수(budget_lock · budget_change_line · budget_add_line_locked)가 던지는 오류 코드 → 쉬운 말.
+//   한 함수 안에서 줄·기록이 함께 저장되거나 함께 취소됩니다(중간에 일부만 남지 않음).
+const RPC_ERRORS: Record<string, string> = {
+  stale_amount: "그 사이 다른 사람이 이 줄의 금액을 먼저 바꿨습니다. 화면을 새로 고친 뒤 다시 하세요.",
+  transfer_insufficient: "상대 줄의 금액보다 많이 옮길 수 없습니다.",
+  transfer_target_required: "'줄 사이 이동'은 금액을 주고받을 상대 줄(이 줄이 아닌 다른 줄)을 골라야 합니다.",
+  transfer_target_not_found: "상대 줄을 찾을 수 없습니다. 화면을 새로 고친 뒤 다시 하세요.",
+  transfer_other_program: "같은 사업 안의 줄끼리만 옮길 수 있습니다.",
+  reason_required: "변경 사유를 입력하세요.",
+  negative_amount: "금액은 0원 이상이어야 합니다.",
+  line_not_found: "예산 줄을 찾을 수 없습니다. 화면을 새로 고친 뒤 다시 하세요.",
+  no_lines: "예산 줄이 없습니다. 줄을 먼저 입력하세요.",
+  already_locked: "이미 처음 계획을 확정했습니다. 화면을 새로 고쳐 보세요.",
+  not_locked: "아직 처음 계획을 확정하지 않았습니다. 화면을 새로 고쳐 보세요.",
+  program_year_not_found: "연도별 사업을 찾을 수 없습니다.",
+};
+
+// 알려진 코드면 쉬운 말을 돌려주고, 모르는 오류는 그대로 던집니다(서버 액션이 { ok:false } 로 바꿈).
+function rpcError(error: { message: string }): string {
+  const code = Object.keys(RPC_ERRORS).find((k) => error.message.includes(k));
+  if (code) return RPC_ERRORS[code];
+  throw new Error(error.message);
+}
+
+async function recentChanges(lineIds: string[], limit: number): Promise<Record<string, unknown>[]> {
   const { data, error } = await supabaseAdmin
     .from("business_program_budget_changes")
-    .insert({ ...row, changed_by_driver_id: actor.driverId, changed_by_name: actor.name })
     .select("*")
-    .single();
+    .in("line_id", lineIds)
+    .order("changed_at", { ascending: false })
+    .limit(limit);
   if (error) throw new Error(error.message);
-  return data as Record<string, unknown>;
+  return (data ?? []) as Record<string, unknown>[];
 }
 
 const won = (n: number) => `${n.toLocaleString("ko-KR")}원`;
@@ -492,46 +508,59 @@ export async function createBudgetLineRow(
     .limit(1);
   if (maxErr) throw new Error(maxErr.message);
   const sort = num((maxRows?.[0] as { sort_order?: number } | undefined)?.sort_order) + 1;
-  const now = new Date().toISOString();
+  const name = await pyName(py);
+  if (m) {
+    // 확정 뒤 새 줄 — 줄(처음 0원)과 변경 기록(0 → 금액)을 DB 함수 하나로 함께 저장합니다.
+    const { data: newId, error: rpcErr } = await supabaseAdmin.rpc("budget_add_line_locked", {
+      p_program_year_id: py.id,
+      p_line: { ...p.descriptive, ...p.calc, sort_order: sort },
+      p_amount: p.amount,
+      p_kind: m.change_kind,
+      p_reason: m.reason,
+      p_approval_doc_id: m.approval_doc_id,
+      p_driver_id: actor.driverId,
+      p_name: actor.name,
+    });
+    if (rpcErr) return { error: rpcError(rpcErr) };
+    const id = String(newId);
+    const [row, change] = await Promise.all([loadLineRow(id), recentChanges([id], 1)]);
+    await writeYearAudit({
+      actor,
+      action: "business_program_budget.line_create",
+      table: "business_program_budget_lines",
+      id,
+      summary: `예산 줄 추가(${py.fiscal_year}): '${name}' — ${p.descriptive.item_name} ${won(p.amount)} (확정 뒤 추가 · ${labelOf(
+        CHANGE_KINDS,
+        m.change_kind,
+      )} · 사유: ${m.reason})`,
+      before: null,
+      after: { line: row, change: change[0] ?? null },
+    });
+    return { id };
+  }
+  // 확정 전 — 처음 = 현재 금액. 한 번의 insert 입니다.
   const { data, error } = await supabaseAdmin
     .from("business_program_budget_lines")
     .insert({
       ...p.descriptive,
       ...p.calc,
       program_year_id: py.id,
-      // 확정 뒤 추가한 줄은 처음 계획에 없던 것 — 처음 0, 현재 = 금액.
-      original_amount: locked ? 0 : p.amount,
+      original_amount: p.amount,
       current_amount: p.amount,
-      locked_at: locked ? now : null,
       sort_order: sort,
     })
     .select("*")
     .single();
   if (error) throw new Error(error.message);
   const row = data as Record<string, unknown>;
-  const name = await pyName(py);
-  let change: Record<string, unknown> | null = null;
-  if (m) {
-    change = await insertChange(actor, {
-      program_year_id: py.id,
-      line_id: String(row.id),
-      change_kind: m.change_kind,
-      before_amount: 0,
-      after_amount: p.amount,
-      reason: m.reason,
-      approval_doc_id: m.approval_doc_id,
-    });
-  }
   await writeYearAudit({
     actor,
     action: "business_program_budget.line_create",
     table: "business_program_budget_lines",
     id: String(row.id),
-    summary: `예산 줄 추가(${py.fiscal_year}): '${name}' — ${p.descriptive.item_name} ${won(p.amount)}${
-      m ? ` (확정 뒤 추가 · ${labelOf(CHANGE_KINDS, m.change_kind)} · 사유: ${m.reason})` : ""
-    }`,
+    summary: `예산 줄 추가(${py.fiscal_year}): '${name}' — ${p.descriptive.item_name} ${won(p.amount)}`,
     before: null,
-    after: change ? { line: row, change } : row,
+    after: row,
   });
   return { id: String(row.id) };
 }
@@ -558,13 +587,12 @@ export async function updateBudgetLineRow(
   const patch = locked
     ? { ...p.descriptive, updated_at: new Date().toISOString() }
     : { ...p.descriptive, ...p.calc, original_amount: p.amount, current_amount: p.amount, updated_at: new Date().toISOString() };
-  const { data, error } = await supabaseAdmin
-    .from("business_program_budget_lines")
-    .update(patch)
-    .eq("id", lineId)
-    .select("*")
-    .single();
+  // 확정 전 수정은 '아직 잠기지 않은 줄' 일 때만 — 그 사이 확정되면 금액을 덮어쓰지 않습니다.
+  let q = supabaseAdmin.from("business_program_budget_lines").update(patch).eq("id", lineId);
+  if (!locked) q = q.is("locked_at", null);
+  const { data, error } = await q.select("*").maybeSingle();
   if (error) throw new Error(error.message);
+  if (!data) return "그 사이 처음 계획이 확정되었습니다. 화면을 새로 고친 뒤 다시 하세요.";
   const after = data as Record<string, unknown>;
   const labels: Record<string, string> = {
     side: "구분",
@@ -623,32 +651,21 @@ export async function deleteBudgetLineRow(actor: BusinessProgramActor, lineId: s
 export async function lockBudgetRow(actor: BusinessProgramActor, programYearId: string): Promise<string | null> {
   const py = await loadPy(programYearId);
   if (!py) return "연도별 사업을 찾을 수 없습니다.";
-  if (py.budget_locked_at) return "이미 확정했습니다.";
+  if (py.budget_locked_at) return RPC_ERRORS.already_locked;
+  // 확정은 DB 함수 하나(budget_lock)가 처리합니다 — 사업 행 잠금 · 줄 없음/이미 확정 검사 ·
+  //   각 줄 original_amount = current_amount, locked_at · budget_locked_at·by 기록.
+  const { error } = await supabaseAdmin.rpc("budget_lock", { p_program_year_id: py.id, p_by: actor.name });
+  if (error) return rpcError(error);
+  // 기록용 — 확정된 줄 합계(읽기만).
   const { data: lines, error: lErr } = await supabaseAdmin
     .from("business_program_budget_lines")
-    .select("id,side,original_amount,current_amount")
+    .select("id,side,item_name,original_amount,current_amount")
     .eq("program_year_id", py.id);
   if (lErr) throw new Error(lErr.message);
-  const list = (lines ?? []) as { id: string; side: string; original_amount: number; current_amount: number }[];
-  if (list.length === 0) return "예산 줄이 없습니다. 줄을 먼저 입력하세요.";
-  const now = new Date().toISOString();
-  // 다른 사람이 동시에 확정하지 않게 '아직 확정 안 된 행' 만 바꿉니다.
-  const { data: upd, error } = await supabaseAdmin
-    .from("business_program_years")
-    .update({ budget_locked_at: now, budget_locked_by: actor.name, updated_at: now })
-    .eq("id", py.id)
-    .is("budget_locked_at", null)
-    .select("id");
-  if (error) throw new Error(error.message);
-  if (!upd || upd.length === 0) return "이미 확정했습니다.";
-  const { error: lockErr } = await supabaseAdmin
-    .from("business_program_budget_lines")
-    .update({ locked_at: now })
-    .eq("program_year_id", py.id)
-    .is("locked_at", null);
-  if (lockErr) throw new Error(lockErr.message);
+  const list = (lines ?? []) as { id: string; side: string; current_amount: number }[];
   const exp = list.filter((l) => l.side === "expenditure").reduce((s, l) => s + num(l.current_amount), 0);
   const rev = list.filter((l) => l.side === "revenue").reduce((s, l) => s + num(l.current_amount), 0);
+  const after = await loadPy(py.id);
   await writeYearAudit({
     actor,
     action: "business_program_budget.lock",
@@ -656,22 +673,21 @@ export async function lockBudgetRow(actor: BusinessProgramActor, programYearId: 
     id: py.id,
     summary: `예산 처음 계획 확정(${py.fiscal_year}): '${await pyName(py)}' — 줄 ${list.length}개 · 지출 ${won(exp)} · 수입 ${won(rev)}`,
     before: { budget_locked_at: null, budget_locked_by: null },
-    after: { budget_locked_at: now, budget_locked_by: actor.name, lines: list },
+    after: { budget_locked_at: after?.budget_locked_at ?? null, budget_locked_by: after?.budget_locked_by ?? actor.name, lines: list },
   });
   return null;
 }
 
 // ---------------------------------------------------------------------
 // 확정 뒤 금액 변경(관리자만 — 서버 액션이 검사)
-//   expected_before: 화면이 본 현재 금액 — 그 사이 다른 사람이 바꿨으면 거절(덮어쓰기 방지).
-//   transfer(줄 사이 이동): 상대 줄(같은 사업·같은 구분)에서 같은 금액을 반대로 옮기고 기록을 두 줄 남깁니다.
+//   DB 함수 budget_change_line 하나로 처리합니다 — 줄 잠금 · expected_before 와 지금 금액 비교(stale_amount) ·
+//   current_amount 갱신 · 변경 기록. transfer(줄 사이 이동)면 상대 줄을 반대로 옮기고 기록을 두 줄 남깁니다.
+//   함수가 안 보는 것(확정 여부 · 같은 구분끼리 이동 · 결재 문서 존재)은 여기서 먼저 읽어서 막습니다.
+//   단가·인원·횟수는 바꾸지 않습니다(처음 계획의 산출 그대로 — 화면 계산기는 바뀔 금액만 구함).
 // ---------------------------------------------------------------------
 export type AmountChangeInput = ChangeMeta & {
   after_amount: number | string;
   expected_before: number;
-  unit_price?: number | string | null;
-  qty?: number | string | null;
-  times?: number | string | null;
   counterpart_line_id?: string | null;
 };
 
@@ -681,101 +697,51 @@ export async function changeBudgetAmountRow(
   input: AmountChangeInput,
 ): Promise<string | null> {
   const line = await loadLineRow(lineId);
-  if (!line) return "예산 줄을 찾을 수 없습니다.";
+  if (!line) return RPC_ERRORS.line_not_found;
   const py = await loadPy(String(line.program_year_id));
   if (!py) return "연도별 사업을 찾을 수 없습니다.";
   if (!py.budget_locked_at) return "처음 계획을 확정하기 전에는 줄에서 금액을 바로 고치세요.";
   const m = validMeta(input);
   const docMsg = await assertApprovalDoc(m.approval_doc_id);
   if (docMsg) return docMsg;
-  const before = num(line.current_amount);
-  if (Number(input.expected_before) !== before)
-    return "그 사이 다른 사람이 금액을 바꿨습니다. 화면을 새로 고친 뒤 다시 하세요.";
+  const before = Number(input.expected_before);
+  if (!Number.isInteger(before)) return RPC_ERRORS.stale_amount;
   const after = amountOf(input.after_amount, "바뀔 금액");
-  if (after === before) return "바뀔 금액이 지금 금액과 같습니다.";
-  const delta = after - before;
+  if (after === num(line.current_amount)) return "바뀔 금액이 지금 금액과 같습니다.";
 
   let other: Record<string, unknown> | null = null;
   if (m.change_kind === "transfer") {
     const cid = textOrNull(input.counterpart_line_id);
-    if (!cid) return "'줄 사이 이동'은 금액을 주고받을 상대 줄을 골라야 합니다.";
-    if (cid === lineId) return "상대 줄은 다른 줄이어야 합니다.";
+    if (!cid || cid === lineId) return RPC_ERRORS.transfer_target_required;
     other = await loadLineRow(cid);
-    if (!other || String(other.program_year_id) !== py.id) return "상대 줄을 찾을 수 없습니다.";
+    if (!other) return RPC_ERRORS.transfer_target_not_found;
+    if (String(other.program_year_id) !== py.id) return RPC_ERRORS.transfer_other_program;
     if (other.side !== line.side) return "같은 구분(지출끼리·수입끼리)의 줄 사이에서만 옮길 수 있습니다.";
-    if (num(other.current_amount) - delta < 0)
-      return `상대 줄 '${String(other.item_name)}' 의 금액(${won(num(other.current_amount))})보다 많이 옮길 수 없습니다.`;
   }
 
-  const unit = input.unit_price === undefined ? undefined : intOrNull(input.unit_price);
-  const qty = input.qty === undefined ? undefined : numOrNull(input.qty);
-  const times = input.times === undefined ? undefined : numOrNull(input.times);
-  const now = new Date().toISOString();
-  const patch: Record<string, unknown> = { current_amount: after, updated_at: now };
-  if (unit !== undefined) patch.unit_price = unit;
-  if (qty !== undefined) patch.qty = qty;
-  if (times !== undefined) patch.times = times;
+  const { error } = await supabaseAdmin.rpc("budget_change_line", {
+    p_line_id: lineId,
+    p_new_amount: after,
+    p_kind: m.change_kind,
+    p_reason: m.reason,
+    p_expected_current: before,
+    p_approval_doc_id: m.approval_doc_id,
+    p_driver_id: actor.driverId,
+    p_name: actor.name,
+    p_transfer_line_id: other ? String(other.id) : null,
+  });
+  if (error) return rpcError(error);
 
-  // 지금 금액이 그대로일 때만 바꿉니다(동시 변경 방지).
-  const { data: upd, error } = await supabaseAdmin
-    .from("business_program_budget_lines")
-    .update(patch)
-    .eq("id", lineId)
-    .eq("current_amount", before)
-    .select("*");
-  if (error) throw new Error(error.message);
-  if (!upd || upd.length === 0) return "그 사이 다른 사람이 금액을 바꿨습니다. 화면을 새로 고친 뒤 다시 하세요.";
-  const changes: Record<string, unknown>[] = [
-    await insertChange(actor, {
-      program_year_id: py.id,
-      line_id: lineId,
-      change_kind: m.change_kind,
-      before_amount: before,
-      after_amount: after,
-      reason: m.reason,
-      approval_doc_id: m.approval_doc_id,
-    }),
-  ];
-
-  let otherNote = "";
-  if (other) {
-    const oBefore = num(other.current_amount);
-    const oAfter = oBefore - delta;
-    const { data: oUpd, error: oErr } = await supabaseAdmin
-      .from("business_program_budget_lines")
-      .update({ current_amount: oAfter, updated_at: now })
-      .eq("id", String(other.id))
-      .eq("current_amount", oBefore)
-      .select("id");
-    if (oErr) throw new Error(oErr.message);
-    if (!oUpd || oUpd.length === 0) {
-      // 상대 줄이 그 사이 바뀜 — 이 줄을 되돌리고 기록도 되돌림 기록으로 남깁니다(기록 표는 지우지 않음).
-      await supabaseAdmin.from("business_program_budget_lines").update({ current_amount: before, updated_at: now }).eq("id", lineId);
-      await insertChange(actor, {
-        program_year_id: py.id,
-        line_id: lineId,
-        change_kind: "transfer",
-        before_amount: after,
-        after_amount: before,
-        reason: `되돌림: 상대 줄 '${String(other.item_name)}' 이(가) 그 사이 바뀌어 이동을 취소함`,
-        approval_doc_id: null,
-      });
-      return "상대 줄의 금액이 그 사이 바뀌어 이동을 취소했습니다. 화면을 새로 고친 뒤 다시 하세요.";
-    }
-    changes.push(
-      await insertChange(actor, {
-        program_year_id: py.id,
-        line_id: String(other.id),
-        change_kind: "transfer",
-        before_amount: oBefore,
-        after_amount: oAfter,
-        reason: m.reason,
-        approval_doc_id: m.approval_doc_id,
-      }),
-    );
-    otherNote = ` · 상대 줄 '${String(other.item_name)}' ${won(oBefore)} → ${won(oAfter)}`;
-  }
-
+  // 기록용 — 바뀐 뒤 줄과 방금 남긴 변경 기록(읽기만).
+  const ids = other ? [lineId, String(other.id)] : [lineId];
+  const [lineAfter, otherAfter, changes] = await Promise.all([
+    loadLineRow(lineId),
+    other ? loadLineRow(String(other.id)) : Promise.resolve(null),
+    recentChanges(ids, ids.length),
+  ]);
+  const otherNote = other
+    ? ` · 상대 줄 '${String(other.item_name)}' ${won(num(other.current_amount))} → ${won(num(otherAfter?.current_amount))}`
+    : "";
   await writeYearAudit({
     actor,
     action: "business_program_budget.change",
@@ -786,7 +752,7 @@ export async function changeBudgetAmountRow(
       m.change_kind,
     )} · 사유: ${m.reason})${otherNote}`,
     before: other ? { line, other } : line,
-    after: { line: (upd as Record<string, unknown>[])[0], changes },
+    after: { line: lineAfter, other: otherAfter, changes },
   });
   return null;
 }
