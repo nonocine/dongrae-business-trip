@@ -15,11 +15,11 @@ function Img({ src, fallback, alt, className }: { src: string; fallback: React.R
 
 export default function Letterhead() {
   return (
-    <div className="grid grid-cols-[5rem_1fr_5rem] items-center gap-2" aria-label="동래구청소년센터 레터헤드">
+    <div className="grid grid-cols-[8rem_1fr_8rem] items-center gap-2" aria-label="동래구청소년센터 레터헤드">
       <Img
         src="/brand/letterhead-icon.png"
         alt="동래구청소년센터 아이콘"
-        className="h-16 w-16 object-contain"
+        className="h-[4.4rem] w-32 object-contain object-left"
         fallback={
           // eslint-disable-next-line @next/next/no-img-element -- 저장소 기본 아이콘
           <img src="/images/logo3.png" alt="동래구청소년센터 아이콘" className="h-16 w-16 object-contain" />
@@ -29,7 +29,7 @@ export default function Letterhead() {
         <Img
           src="/brand/letterhead-wordmark.png"
           alt="On 동래, In 청소년 동래구청소년센터"
-          className="h-14 max-w-full object-contain"
+          className="h-16 max-w-full object-contain"
           fallback={
             <div className="text-center leading-tight">
               <p className="text-xs font-semibold text-ink-body">
@@ -40,7 +40,7 @@ export default function Letterhead() {
           }
         />
       </div>
-      <Img src="/brand/letterhead-character.png" alt="onnainna 캐릭터" className="ml-auto h-16 w-16 object-contain" fallback={<span />} />
+      <Img src="/brand/letterhead-character.png" alt="onnainna 캐릭터" className="ml-auto h-[4.4rem] w-32 object-contain object-right" fallback={<span />} />
     </div>
   );
 }
