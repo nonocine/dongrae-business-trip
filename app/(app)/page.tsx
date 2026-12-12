@@ -259,7 +259,8 @@ export default async function Home({
   //   로그인 전 첫 화면의 공개 채용 카드는 그대로입니다(위 분기).
   const { ctx } = await getShellData();
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 px-4 py-5 sm:py-6">
+    // 문 타일을 PC 에서 한 줄 4개로 놓으려고 본문 폭을 넓혔습니다(예전 max-w-3xl).
+    <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-5 sm:py-6">
       {ctx.isM0 && recruitmentCount > 0 && <RecruitmentBanner count={recruitmentCount} />}
       {suggestPin && <PinSuggestBanner />}
       <EmployeeDashboard name={session.name} />

@@ -22,6 +22,7 @@ import {
   type MenuContext,
   type MenuDoor,
 } from "@/lib/menu";
+import { TASK_COVERED_HREFS, doorTaskCounts, type DoorTaskInput } from "@/lib/pendingTaskDoors";
 
 export { MENU_HOME };
 
@@ -49,8 +50,10 @@ export type MenuNavDoor = {
   icon: string;
   desc: string;
   items: MenuNavItem[];
-  // 문 안 배지 합(사이드바 문 목록에 표시).
+  // 문 배지 — 문 안 메뉴 배지 합 + 이 문의 확인할 일(lib/pendingTaskDoors). 사이드바 문 목록·첫 화면 타일.
   badge: number;
+  // 문 타일을 눌렀을 때 갈 곳 — 이 문의 첫 메뉴(준비 중·이전 기능 제외).
+  firstHref: string;
 };
 
 export type MenuTree = {
@@ -58,11 +61,15 @@ export type MenuTree = {
   doors: MenuNavDoor[];
 };
 
+// tasks — 확인할 일(lib/pendingTasks). 주면 종류별 숫자를 문 배지에 더하고, 확인할 일이 이미 세는
+//   메뉴 배지(증명서 승인·직인 결재 — TASK_COVERED_HREFS)는 문 합계에서 뺍니다(두 번 세지 않게).
 export function buildMenuTree(
   ctx: MenuContext,
   badges: Record<string, number | undefined>,
+  tasks?: DoorTaskInput,
 ): MenuTree {
   const doors: MenuNavDoor[] = [];
+  const taskByDoor = tasks ? doorTaskCounts(tasks) : {};
   for (const door of MENU_DOORS) {
     const visible = menuItemsForDoor(door, ctx);
     if (!doorHasContent(visible)) continue;
@@ -85,6 +92,7 @@ export function buildMenuTree(
       };
     });
     const info = MENU_DOOR_INFO[door];
+    const first = items.find((i) => !i.pending && !i.legacy);
     doors.push({
       door,
       label: info.label,
@@ -92,7 +100,12 @@ export function buildMenuTree(
       desc: info.desc,
       items,
       // 바로가기 배지는 원래 문에서 이미 셉니다 — 두 번 더하지 않습니다.
-      badge: items.reduce((s, it) => s + (it.shortcut ? 0 : it.badge ?? 0), 0),
+      badge:
+        items.reduce(
+          (s, it) => s + (it.shortcut || (tasks && TASK_COVERED_HREFS.has(it.href)) ? 0 : it.badge ?? 0),
+          0,
+        ) + (taskByDoor[door] ?? 0),
+      firstHref: first?.href ?? "",
     });
   }
   return { doors };

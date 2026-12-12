@@ -23,7 +23,8 @@ import {
 } from "../lib/menu";
 import { buildMenuTree } from "../lib/menuTree";
 import { EMPLOYEE_ROLES, isEmployeeRoleKey } from "../lib/employeeRoles";
-import { findActive } from "../lib/menuActive";
+import { findActive, matchScore } from "../lib/menuActive";
+import { PENDING_TASK_DOOR, doorTaskCounts } from "../lib/pendingTaskDoors";
 import { SEARCH_SHORTCUTS, buildSearchIndex, searchEntries } from "../lib/menuSearch";
 
 function assert(cond: boolean, message: string) {
@@ -305,6 +306,18 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   const boss = buildMenuTree({ ...ctx(true, [], true), isManagerAdmin: true, canSendSms: true }, {});
   const at = (t: typeof boss, p: string, q = "", h = "") => findActive(t, p, new URLSearchParams(q), h);
   assert(at(boss, "/").door === "", "메인에서는 어느 문도 켜지지 않아야 합니다(문 목록).");
+  // 메인(/)·어느 문에도 없는 주소 = 문 없음 — 사람 유형 전부, 해시·쿼리가 붙어도.
+  //   (2026-12 버그: 준비 중 항목의 빈 경로가 "/" 로 읽혀 메인에서 결재·문서 문이 켜짐)
+  assert(matchScore("", "/", new URLSearchParams()) === 0, "경로 없는 항목(준비 중)은 어느 주소와도 맞으면 안 됩니다.");
+  for (const isM0 of [false, true])
+    for (const roles of [[], ["hr"], ["facility"], ["business_admin", "accounting"]])
+      for (const isManagerAdmin of [false, true]) {
+        const t = buildMenuTree({ isM0, roles: new Set(roles), isPersonnel: isM0, isManagerAdmin, canSendSms: true, hasMyTrainings: true }, {});
+        for (const [p, q, h] of [["/", "", ""], ["/", "google_error=x", ""], ["/", "", "#top"], ["/no-such-page", "", ""], ["/recruitment", "", ""]]) {
+          const r = at(t, p, q, h);
+          assert(r.door === "" && r.key === "", `${p}${q ? `?${q}` : ""}${h} 에서 문이 켜졌습니다(${r.door}/${r.key}) — isM0=${isM0} 직무=${roles.join("+")}`);
+        }
+      }
   assert(at(boss, "/business-years").door === "business", "연도별 사업은 사업 문(원래 집)이 켜져야 합니다.");
   assert(at(boss, "/hr/facility/institution-visits", "tab=stats").door === "facility", "기관방문 통계 탭은 시설·안전 문(원래 집)이어야 합니다.");
   assert(at(boss, "/hr", "tab=records").key === "admin-records", "/hr?tab=records 는 직원 인사관리(사람 문)여야 합니다.");
@@ -320,6 +333,35 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   assert(at(plain, "/mail", "", "#contracts").key === "common-mail", "다른 경로에서는 해시가 선택에 끼어들면 안 됩니다.");
   assert(at(boss, "/hr/facility/safety/123").key === "facility-safety", "하위 경로도 그 항목으로 잡혀야 합니다.");
   void empty;
+}
+
+// --- 7-2) 첫 화면 문 타일 — 첫 메뉴로 이동 · 확인할 일 숫자를 문별로 -------------------------
+{
+  const boss: MenuContext = { ...ctx(true, ["facility"], true), isManagerAdmin: true, canSendSms: true };
+  const t = buildMenuTree(boss, {});
+  for (const d of t.doors) {
+    const first = d.items.find((i) => i.key && d.firstHref === i.href);
+    assert(!!d.firstHref && !!first && !first.pending && !first.legacy, `${d.door}: 타일이 갈 첫 메뉴가 준비 중·이전 기능이면 안 됩니다.`);
+  }
+  assert(t.doors.find((d) => d.door === "docs")?.firstHref === "/seal-register", "결재·문서 타일은 첫 메뉴(직인사용대장)로 가야 합니다.");
+  // 확인할 일 종류 → 문(사용자 지정 배정).
+  const expectDoor: Record<string, string> = {
+    seal: "docs", leavePromotionOverdue: "people", leavePromotionSoon: "people", leavePromotionPlanMissing: "people",
+    institutionVisitCheck: "facility", instructorSeal: "business", lectureCertificate: "business", certificate: "people",
+    employmentContractSign: "people", salaryContractSign: "people", appointment: "people",
+  };
+  assert(JSON.stringify(Object.keys(PENDING_TASK_DOOR).sort()) === JSON.stringify(Object.keys(expectDoor).sort()), "확인할 일 종류 목록이 예상과 다릅니다.");
+  for (const [k, d] of Object.entries(expectDoor)) assert(PENDING_TASK_DOOR[k as keyof typeof PENDING_TASK_DOOR] === d, `확인할 일 ${k} 은(는) ${d} 문이어야 합니다.`);
+  const tasks = [
+    { kind: "seal", count: 2 }, { kind: "certificate", count: 3 }, { kind: "appointment", count: 1 },
+    { kind: "leavePromotionSoon", count: 4 }, { kind: "institutionVisitCheck", count: 5 }, { kind: "lectureCertificate", count: 6 },
+  ] as const;
+  assert(JSON.stringify(doorTaskCounts(tasks)) === JSON.stringify({ docs: 2, people: 8, facility: 5, business: 6 }), "확인할 일 문별 합계가 다릅니다.");
+  // 같은 일을 메뉴 배지와 확인할 일로 두 번 세지 않음(증명서·직인), 다른 배지(메일)는 그대로.
+  const tb = buildMenuTree(boss, { "/hr/certificates": 3, "/seal-register": 2, "/mail": 7 }, tasks);
+  const badgeOf = (d: string) => tb.doors.find((x) => x.door === d)?.badge;
+  assert(badgeOf("docs") === 2 && badgeOf("people") === 8, `문 배지가 두 번 셉니다: 결재·문서 ${badgeOf("docs")}, 사람 ${badgeOf("people")}`);
+  assert(badgeOf("facility") === 5 && badgeOf("business") === 6 && badgeOf("comms") === 7, "시설·사업·소통 문 배지가 다릅니다.");
 }
 
 // --- 8) 상단 검색 — 관리 동작 찾기·초성·권한 ----------------------------------------
@@ -346,6 +388,9 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   // 같은 주소·이름은 한 번만(감사·평가 바로가기가 원래 항목과 겹치지 않게).
   assert(bi.filter((e) => e.href === "/business-years").length === 1, "연도별 사업이 검색에 두 번 나옵니다.");
   assert(bi.find((e) => e.href === "/business-years")?.where === "사업", "연도별 사업의 검색 분류는 원래 문(사업)이어야 합니다.");
+  // 준비 중 항목은 검색 결과에 나오지 않습니다(문 안 사이드바에서만 회색으로).
+  const pendingKeys = new Set(MENU_ITEMS.filter((i) => i.pending).map((i) => i.key));
+  assert(!bi.some((e) => pendingKeys.has(e.key) || !e.href), "준비 중 항목이 검색에 나오면 안 됩니다.");
   // 권한 — 일반 직원에게는 관리 동작이 보이지 않습니다(브라우저로 내려가지도 않음).
   const hrefsOf = (idx: typeof si) => new Set(idx.map((e) => e.href));
   for (const h of ["/admin/erp", "/hr/backup", "/admin/sensitive", "/hr/seal", "/sms", "/admin?tab=accounts", "/press-news/homepage"]) {
@@ -376,6 +421,7 @@ console.log("✓ 같은 주소 합친 뒤에도 예전에 보이던 사람은 �
 console.log("✓ 채용은 M0 만 — 메뉴·검색");
 console.log("✓ isM0 || 직무 · 인사 파일 · 감사·평가 · 관장 전용 조건");
 console.log("✓ 문 열림(볼 메뉴가 있을 때만)·배지 합계·원래 문 표시");
-console.log("✓ 지금 주소 → 문 자동 판단(바로가기보다 원래 집 우선)");
-console.log("✓ 상단 검색 — 관리 동작·초성 검색, 권한 없는 항목 제외");
+console.log("✓ 지금 주소 → 문 자동 판단(바로가기보다 원래 집 우선) · 메인(/)·문 밖 주소는 문 없음");
+console.log("✓ 첫 화면 문 타일 — 첫 메뉴로 이동 · 확인할 일 숫자를 문별로(두 번 세지 않음)");
+console.log("✓ 상단 검색 — 관리 동작·초성 검색, 권한 없는 항목·준비 중 제외");
 console.log("\n메뉴 노출 조건 검증 통과");

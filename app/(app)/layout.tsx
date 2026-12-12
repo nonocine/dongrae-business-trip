@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Header from "@/app/components/Header";
 import { getSession } from "@/app/actions";
-import { getShellData } from "@/app/(app)/shellData";
+import { getMyPendingTasks, getShellData } from "@/app/(app)/shellData";
 import Sidebar from "@/app/(app)/Sidebar";
 import { buildMenuTree } from "@/lib/menuTree";
 
@@ -53,10 +53,10 @@ export default async function AppLayout({
   //   사이드바도 당연히 붙지 않습니다.
   if (!session) return <>{children}</>;
 
-  const { ctx, badges } = await getShellData();
+  const [{ ctx, badges }, tasks] = await Promise.all([getShellData(), getMyPendingTasks()]);
   // 사이드바와 폰 드로어(Header 안)가 같은 트리를 씁니다 — 권한별로 보이는
-  //   항목이 PC 와 폰에서 어긋날 수 없습니다.
-  const tree = buildMenuTree(ctx, badges);
+  //   항목이 PC 와 폰에서 어긋날 수 없습니다. 확인할 일은 문 배지에 더합니다(lib/pendingTaskDoors).
+  const tree = buildMenuTree(ctx, badges, tasks);
 
   return (
     <>

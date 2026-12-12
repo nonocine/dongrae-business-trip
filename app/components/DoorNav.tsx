@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { MENU_HOME, type MenuNavDoor, type MenuNavItem, type MenuTree } from "@/lib/menuTree";
@@ -10,7 +10,7 @@ import { goToHash, useLocationHash } from "@/lib/useLocationHash";
 // =====================================================================
 // 문(door) 메뉴 — PC 좌측 사이드바와 폰 드로어가 같은 컴포넌트를 씁니다(2026-12).
 //
-//   · 첫 화면(어느 문에도 속하지 않는 주소)에서는 '문 목록' 을 보여 줍니다.
+//   · 메인(/)과 어느 문에도 속하지 않는 주소에서는 '문 목록'(+모두의 도구)을 보여 줍니다.
 //   · 어떤 문의 화면에 있으면 그 문의 메뉴만 + 맨 위 "← 전체 문".
 //     지금 어느 문인지는 주소로 자동 판단합니다(lib/menuActive findActive).
 //   · 문 목록에서 문을 누르면 이동 없이 그 문의 메뉴를 펼쳐 보여 줍니다.
@@ -40,6 +40,16 @@ export default function DoorNav({
   // 사용자가 고른 문(null = 전체 문 목록) — 고른 그 주소에서만 유효합니다.
   const [picked, setPicked] = useState<{ door: string | null; at: string } | null>(null);
   const [legacyOpen, setLegacyOpen] = useState<boolean | null>(null);
+  // 링크를 누르면(로고로 같은 메인 주소에 다시 와도) 고른 문을 잊고 주소 기준으로 돌아갑니다.
+  //   안 그러면 메인에서 문을 펼친 뒤 메인 링크를 눌러도 그 문이 남습니다(주소가 같아서).
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]");
+      if (a) setPicked(null);
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
   const currentDoor = picked && picked.at === here ? picked.door : active.door || null;
   const door = currentDoor ? tree.doors.find((d) => d.door === currentDoor) : undefined;
 

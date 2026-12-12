@@ -30,7 +30,7 @@ export default async function Header() {
   let searchEntries: SearchEntry[] = [];
   if (session) {
     const [{ ctx, badges }, tasks] = await Promise.all([getShellData(), getMyPendingTasks()]);
-    tree = buildMenuTree(ctx, badges);
+    tree = buildMenuTree(ctx, badges, tasks);
     pendingCount = pendingTaskTotal(tasks);
     searchEntries = buildSearchIndex(ctx);
   }

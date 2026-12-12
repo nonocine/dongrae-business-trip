@@ -35,6 +35,9 @@ export function matchScore(
     if (pathname !== p) return 0;
     return normHash(want) === normHash(hash) ? p.length + 1500 : 0;
   }
+  // 경로 없는 항목(준비 중) — 어느 주소와도 맞지 않습니다. 빈 경로를 "/" 로 읽으면 메인(/)이
+  //   준비 중 항목의 문(결재·문서)으로 잡힙니다(2026-12 버그).
+  if (!href) return 0;
   const [rawPath, rawQuery] = href.split("?");
   const path = rawPath || "/";
   if (rawQuery) {
