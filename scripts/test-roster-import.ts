@@ -4,6 +4,9 @@ import {
   dupKey,
   findHeaderRow,
   guessMapping,
+  maskName,
+  matchesCheckInQuery,
+  normalizeCheckInQuery,
   normalizeDraft,
   normalizeGender,
   normalizeRow,
@@ -41,7 +44,7 @@ assert.equal(parseBirthYear("2030", 2026), undefined);
 const row = normalizeRow(["7", "김하나", "여", "1학년", "3반", "2013-05-01", "010-1234-5678", "부산", "130501-4******", "010", ""], map, { school: "동래중학교", school_level: "" }, 2026);
 assert.deepEqual(row.errors, []);
 assert.deepEqual(row.draft, {
-  name: "김하나", gender: "F", school: "동래중학교", school_level: "중", grade: "1", class_no: "3", member_ref: "7", birth_year: 2013, is_youth: true,
+  name: "김하나", gender: "F", school: "동래중학교", school_level: "중", grade: "1", class_no: "3", student_no: "7", birth_year: 2013, is_youth: true,
 });
 assert.ok(!JSON.stringify(row.draft).includes("010"), "연락처가 결과에 들어가면 안 됩니다.");
 const bad = normalizeRow(["x", "", "?", "9", "", "", "", "", "", "", ""], map, { school: "", school_level: "" }, 2026);
@@ -55,6 +58,21 @@ assert.ok(typeof d !== "string");
 assert.ok(!("phone" in d) && !("address" in d));
 assert.equal(d.is_youth, true);
 assert.equal(typeof normalizeDraft({ name: "a", grade: "7" }, 2026), "string");
-assert.equal(dupKey({ name: "김 하나", grade: "1", class_no: "3" }), dupKey({ name: "김하나", grade: "1", class_no: "3" }));
+assert.equal(dupKey({ name: "김 하나", grade: "1", class_no: "3", student_no: "7" }), dupKey({ name: "김하나", grade: "1", class_no: "3", student_no: "7" }));
+assert.notEqual(dupKey({ name: "김하나", grade: "1", class_no: "3", student_no: "7" }), dupKey({ name: "김하나", grade: "1", class_no: "3", student_no: "8" }), "번호가 다르면 다른 사람입니다.");
+// 번호는 student_no — member_ref(홈페이지 회원 ID)는 엑셀로 채우지 않습니다.
+assert.ok(!("member_ref" in row.draft), "엑셀 번호가 member_ref 로 가면 안 됩니다.");
+assert.ok(typeof d !== "string" && !("member_ref" in d), "서버 정리 결과에 member_ref 가 있으면 안 됩니다.");
+
+// 5) QR 출석(로그인 없음) — 이름 가리기 · 성/첫 글자로만 찾기
+assert.equal(maskName("홍길동"), "홍*동");
+assert.equal(maskName("홍길"), "홍*");
+assert.equal(maskName("남궁민수"), "남**수");
+assert.equal(maskName("김"), "김");
+assert.equal(normalizeCheckInQuery(" 김 "), "김");
+assert.equal(normalizeCheckInQuery("남궁"), "남궁");
+assert.equal(normalizeCheckInQuery("홍길동"), null, "이름 전체로는 찾을 수 없어야 합니다.");
+assert.equal(normalizeCheckInQuery(""), null);
+assert.ok(matchesCheckInQuery("홍길동", "홍") && !matchesCheckInQuery("김홍도", "홍"), "성·첫 글자로 시작하는 사람만 맞아야 합니다.");
 
 console.log("명단 엑셀 정리 규칙 검사 통과");

@@ -201,7 +201,7 @@ export default function RosterUpload({
         </label>
         <label className="flex items-center gap-2 self-end text-sm text-ink-body">
           <input type="checkbox" checked={skipDup} onChange={(e) => setSkipDup(e.target.checked)} />
-          중복(이름+학년+반) 줄은 빼고 저장
+          중복(이름+학년+반+번호) 줄은 빼고 저장
         </label>
       </div>
 
@@ -273,7 +273,7 @@ export default function RosterUpload({
                           r.draft.school_level,
                           r.draft.grade ? `${r.draft.grade}학년` : null,
                           r.draft.class_no ? `${r.draft.class_no}반` : null,
-                          r.draft.member_ref ? `${r.draft.member_ref}번` : null,
+                          r.draft.student_no ? `${r.draft.student_no}번` : null,
                           r.draft.birth_year,
                           r.draft.is_youth ? null : "성인",
                         ]

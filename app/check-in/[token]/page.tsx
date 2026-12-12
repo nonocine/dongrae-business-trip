@@ -3,7 +3,7 @@ import { loadCheckIn, type CheckInInfo } from "@/lib/businessRoundData";
 import CheckInClient from "./CheckInClient";
 
 // QR 출석 — 참여자가 휴대폰으로 QR 을 찍으면 여는 화면(로그인 없음, (app) 껍데기 밖).
-//   토큰은 그 일정 날짜(한국 시간)에만 통합니다. 명단에서 자기 이름을 눌러 출석합니다.
+//   토큰은 그 일정 날짜(한국 시간)에만 통합니다. 성·이름 첫 글자로 찾아(이름은 가려서) 자기를 눌러 출석합니다.
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "출석 체크 | 동래구청소년센터",

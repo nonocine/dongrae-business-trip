@@ -4,7 +4,8 @@
 //        → normalizeRow(줄마다) → 미리보기 → 저장(서버가 normalizeDraft 로 한 번 더 검사).
 //   ⚠️ 연락처·주소·주민번호(보호자 연락처·이메일 포함) 열은 'sensitive' 로 표시하고 절대 저장하지 않습니다.
 //      명단 표(business_participants)에는 그런 칸이 아예 없습니다.
-//   '번호'(반 안의 번호)는 member_ref 칸에 둡니다(명단 정렬·동명이인 구분용).
+//   '번호'(반 안의 번호)는 student_no 칸에 둡니다(명단 정렬·동명이인 구분용).
+//   member_ref 는 홈페이지 회원 ID 전용 — 여기서는 쓰지 않습니다(엑셀로 채우지 않음).
 // =====================================================================
 import { SCHOOL_LEVELS, YOUTH_LEVELS, type SchoolLevel } from "@/lib/businessRoundOptions";
 
@@ -85,7 +86,7 @@ export type ParticipantDraft = {
   school_level: SchoolLevel | null;
   grade: string | null;
   class_no: string | null;
-  member_ref: string | null; // 번호
+  student_no: string | null; // 번호
   birth_year: number | null;
   is_youth: boolean;
 };
@@ -209,7 +210,7 @@ export function normalizeRow(cells: string[], mapping: ColumnUse[], defaults: Ro
       school_level: level,
       grade: gradeInfo.grade,
       class_no: classInfo.classNo ?? gradeInfo.classNo,
-      member_ref: num && /^\d{1,3}$/.test(num) ? String(Number(num)) : null,
+      student_no: num && /^\d{1,3}$/.test(num) ? String(Number(num)) : null,
       birth_year: birth ?? null,
       is_youth: isYouthLevel(level),
     },
@@ -228,7 +229,7 @@ export function normalizeDraft(v: unknown, thisYear: number): ParticipantDraft |
   if (grade && !/^[1-6]$/.test(grade)) return `${name}: 학년이 올바르지 않습니다.`;
   const by = o.birth_year === null || o.birth_year === undefined || o.birth_year === "" ? null : Number(o.birth_year);
   if (by !== null && (!Number.isInteger(by) || by < 1920 || by > thisYear)) return `${name}: 생년이 올바르지 않습니다.`;
-  const ref = clean(o.member_ref);
+  const ref = clean(o.student_no);
   if (ref && !/^\d{1,3}$/.test(ref)) return `${name}: 번호가 올바르지 않습니다.`;
   return {
     name,
@@ -237,38 +238,60 @@ export function normalizeDraft(v: unknown, thisYear: number): ParticipantDraft |
     school_level: level,
     grade: grade || null,
     class_no: clean(o.class_no).slice(0, 20) || null,
-    member_ref: ref || null,
+    student_no: ref || null,
     birth_year: by,
     is_youth: typeof o.is_youth === "boolean" ? o.is_youth : isYouthLevel(level),
   };
 }
 
-// 중복 판단 — 이름 + 학년 + 반(공백 무시).
-export function dupKey(p: { name: string; grade: string | null; class_no: string | null }): string {
-  return [p.name, p.grade ?? "", p.class_no ?? ""].map((s) => s.replace(/\s+/g, "")).join("|");
+// 중복 판단 — 이름 + 학년 + 반 + 번호(공백 무시).
+export function dupKey(p: { name: string; grade: string | null; class_no: string | null; student_no: string | null }): string {
+  return [p.name, p.grade ?? "", p.class_no ?? "", p.student_no ?? ""].map((s) => s.replace(/\s+/g, "")).join("|");
 }
 
 // 명단 정렬 — 학년 → 반 → 번호 → 이름.
 export function compareParticipants(
-  a: { grade: string | null; class_no: string | null; member_ref: string | null; name: string; sort_order?: number },
-  b: { grade: string | null; class_no: string | null; member_ref: string | null; name: string; sort_order?: number },
+  a: { grade: string | null; class_no: string | null; student_no: string | null; name: string; sort_order?: number },
+  b: { grade: string | null; class_no: string | null; student_no: string | null; name: string; sort_order?: number },
 ): number {
   const n = (s: string | null) => (s && /^\d+$/.test(s) ? Number(s) : 9999);
   return (
     n(a.grade) - n(b.grade) ||
     n(a.class_no) - n(b.class_no) ||
     (a.class_no ?? "").localeCompare(b.class_no ?? "", "ko") ||
-    n(a.member_ref) - n(b.member_ref) ||
+    n(a.student_no) - n(b.student_no) ||
     (a.sort_order ?? 0) - (b.sort_order ?? 0) ||
     a.name.localeCompare(b.name, "ko")
   );
 }
 
 // 학년·반·번호 짧은 표시 — "2학년 3반 12번".
-export function gradeClassText(p: { grade: string | null; class_no: string | null; member_ref?: string | null }): string {
+export function gradeClassText(p: { grade: string | null; class_no: string | null; student_no?: string | null }): string {
   const parts: string[] = [];
   if (p.grade) parts.push(`${p.grade}학년`);
   if (p.class_no) parts.push(/^\d+$/.test(p.class_no) ? `${p.class_no}반` : p.class_no);
-  if (p.member_ref) parts.push(`${p.member_ref}번`);
+  if (p.student_no) parts.push(`${p.student_no}번`);
   return parts.join(" ");
+}
+
+// ---------------------------------------------------------------------
+// 로그인 없는 화면(QR 출석)용 — 이름 가리기 · 성/첫 글자로 찾기
+// ---------------------------------------------------------------------
+// 홍길동 → 홍*동, 홍길 → 홍*, 남궁민수 → 남**수. 한 글자는 그대로.
+export function maskName(name: string): string {
+  const chars = [...name.replace(/\s+/g, "")];
+  if (chars.length <= 1) return chars.join("");
+  if (chars.length === 2) return `${chars[0]}*`;
+  return `${chars[0]}${"*".repeat(chars.length - 2)}${chars[chars.length - 1]}`;
+}
+
+// 찾는 말 — 성 또는 이름 첫 글자(1~2글자). 그보다 길면 받지 않습니다(이름 전체로 있는지 확인하는 용도를 막음).
+export const CHECKIN_QUERY_MAX = 2;
+export function normalizeCheckInQuery(q: string): string | null {
+  const s = String(q ?? "").replace(/\s+/g, "");
+  const n = [...s].length;
+  return n >= 1 && n <= CHECKIN_QUERY_MAX ? s : null;
+}
+export function matchesCheckInQuery(name: string, query: string): boolean {
+  return name.replace(/\s+/g, "").startsWith(query);
 }

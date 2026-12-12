@@ -214,7 +214,8 @@ export function headcountTotal(s: Pick<RoundSession, "youth_male" | "youth_femal
 // ---------------------------------------------------------------------
 // 명단·출석(B 단계)
 // ---------------------------------------------------------------------
-// 명단 한 사람. 연락처·주소·주민번호는 표에 칸이 없습니다. member_ref = 반 안의 번호.
+// 명단 한 사람. 연락처·주소·주민번호는 표에 칸이 없습니다. student_no = 반 안의 번호.
+//   (member_ref 는 홈페이지 회원 ID 전용이라 이 화면에서는 읽지도 쓰지도 않습니다.)
 export type RoundParticipant = {
   id: string;
   name: string;
@@ -223,7 +224,7 @@ export type RoundParticipant = {
   school: string | null;
   grade: string | null;
   class_no: string | null;
-  member_ref: string | null;
+  student_no: string | null;
   birth_year: number | null;
   is_youth: boolean;
   source: string;

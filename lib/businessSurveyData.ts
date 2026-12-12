@@ -1,7 +1,10 @@
 // 만족도 양식·응답 — 서버 전용(클라이언트 import 금지).
-//   표: business_survey_templates(양식, version) · business_survey_responses(응답, template_id·template_version·channel).
-//   양식 문항을 바꿔 저장하면 version+1. 이전 버전 문항은 audit_logs(양식 저장 기록의 before/after)에 남아,
-//   결과 화면이 응답의 버전에 맞는 문항으로 보여 줍니다(이전 응답은 이전 버전 그대로).
+//   표: business_survey_templates(양식, 현재 version·questions) ·
+//       business_survey_template_versions(버전마다 문항 한 행, unique(template_id, version)) ·
+//       business_survey_responses(응답, template_id·template_version·channel).
+//   양식을 새로 만들거나 복사하면 v1 행, 문항을 바꿔 저장하면 version+1 행을 버전 표에 넣습니다.
+//   결과 집계는 응답의 template_id + template_version 으로 버전 표의 문항을 읽습니다(이전 응답은 이전 버전 그대로).
+//   audit_logs 는 누가 언제 바꿨는지 기록용으로만 남기고 집계에는 쓰지 않습니다.
 //   만족도 링크 = /survey/<회차 id>?k=<키>. 키는 SESSION_SECRET 으로 만든 HMAC(회차마다 다름, 따로 저장 안 함).
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -19,6 +22,29 @@ import {
 } from "@/lib/businessRoundOptions";
 
 const TABLE = "business_survey_templates";
+const VERSIONS = "business_survey_template_versions";
+
+// 버전 행 넣기. 이미 있으면(같은 template_id·version) 그대로 둡니다 — 버전 행은 한 번 넣으면 고치지 않습니다.
+async function putVersionRow(templateId: string, version: number, questions: SurveyQuestion[], by: string | null): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from(VERSIONS)
+    .upsert(
+      { template_id: templateId, version, questions, created_by: by },
+      { onConflict: "template_id,version", ignoreDuplicates: true },
+    );
+  if (error) throw new Error(error.message);
+}
+
+// 이 양식이 지금까지 쓴 문항 key 의 가장 큰 번호(모든 버전) — 지운 문항의 key 를 새 문항이 다시 쓰지 않게.
+async function maxKeyNo(templateId: string): Promise<number> {
+  const { data, error } = await supabaseAdmin.from(VERSIONS).select("questions").eq("template_id", templateId);
+  if (error) throw new Error(error.message);
+  let max = 0;
+  for (const r of (data ?? []) as { questions: unknown }[])
+    for (const q of Array.isArray(r.questions) ? r.questions : [])
+      max = Math.max(max, Number(String((q as { key?: unknown })?.key ?? "").slice(1)) || 0);
+  return max;
+}
 
 function toTemplate(r: Record<string, unknown>): SurveyTemplate {
   const qs = sanitizeQuestions(r.questions);
@@ -57,32 +83,19 @@ async function defaultTemplate(): Promise<SurveyTemplate | null> {
   return row ? toTemplate(row) : null;
 }
 
-// 양식 id → 버전 → 문항. 현재 행 + 저장 기록(audit_logs before/after)에서 모읍니다.
+// 양식 id → 버전 → 문항. 버전 표(business_survey_template_versions)에서만 읽습니다.
 export async function loadTemplateVersions(ids: string[]): Promise<Map<string, Map<number, SurveyQuestion[]>>> {
   const out = new Map<string, Map<number, SurveyQuestion[]>>();
   const list = [...new Set(ids.filter(isUuid))];
   if (list.length === 0) return out;
-  const put = (id: string, row: unknown) => {
-    const o = (row ?? {}) as Record<string, unknown>;
-    const v = Number(o.version);
-    const qs = sanitizeQuestions(o.questions);
-    if (!Number.isInteger(v) || typeof qs === "string") return;
-    const m = out.get(id) ?? new Map<number, SurveyQuestion[]>();
-    if (!m.has(v)) m.set(v, qs);
-    out.set(id, m);
-  };
-  const { data: cur } = await supabaseAdmin.from(TABLE).select("id, version, questions").in("id", list);
-  for (const r of (cur ?? []) as Record<string, unknown>[]) put(String(r.id), r);
-  const { data: logs } = await supabaseAdmin
-    .from("audit_logs")
-    .select("target_id, before_data, after_data")
-    .eq("target_table", TABLE)
-    .in("target_id", list)
-    .order("created_at", { ascending: false })
-    .limit(2000);
-  for (const l of (logs ?? []) as { target_id: string; before_data: unknown; after_data: unknown }[]) {
-    put(l.target_id, l.after_data);
-    put(l.target_id, l.before_data);
+  const { data, error } = await supabaseAdmin.from(VERSIONS).select("template_id, version, questions").in("template_id", list);
+  if (error) throw new Error(error.message);
+  for (const r of (data ?? []) as { template_id: string; version: number; questions: unknown }[]) {
+    const qs = sanitizeQuestions(r.questions);
+    if (typeof qs === "string") continue;
+    const m = out.get(r.template_id) ?? new Map<number, SurveyQuestion[]>();
+    m.set(Number(r.version), qs);
+    out.set(r.template_id, m);
   }
   return out;
 }
@@ -100,11 +113,22 @@ export async function saveTemplateRow(
   if (id) {
     const before = await loadTemplate(id);
     if (!before) return { error: "양식을 찾을 수 없습니다." };
-    const qs = sanitizeQuestions(mergeKeys(before.questions, input.questions));
+    const qs = sanitizeQuestions(mergeKeys(before.questions, input.questions, await maxKeyNo(id)));
     if (typeof qs === "string") return { error: qs };
     const changed = JSON.stringify(qs) !== JSON.stringify(before.questions);
     if (before.is_default && input.is_active === false) return { error: "기본 양식은 사용 중지할 수 없습니다. 다른 양식을 기본으로 정한 뒤 바꾸세요." };
     const version = changed ? before.version + 1 : before.version;
+    if (changed) {
+      // 지금 버전 행이 빠져 있으면 먼저 채우고(이미 받은 응답 보호), 새 버전 행을 넣은 뒤 양식을 바꿉니다.
+      await putVersionRow(id, before.version, before.questions, null);
+      const { error: vErr } = await supabaseAdmin
+        .from(VERSIONS)
+        .insert({ template_id: id, version, questions: qs, created_by: actor.name });
+      if (vErr) {
+        if (vErr.code === "23505") return { error: "다른 사람이 방금 이 양식을 저장했습니다. 화면을 새로 고친 뒤 다시 고치세요." };
+        throw new Error(vErr.message);
+      }
+    }
     const patch = {
       name,
       questions: qs,
@@ -114,7 +138,10 @@ export async function saveTemplateRow(
       updated_at: new Date().toISOString(),
     };
     const { error } = await supabaseAdmin.from(TABLE).update(patch).eq("id", id);
-    if (error) throw new Error(error.message);
+    if (error) {
+      if (changed) await supabaseAdmin.from(VERSIONS).delete().eq("template_id", id).eq("version", version);
+      throw new Error(error.message);
+    }
     await writeYearAudit({
       actor,
       action: "business_survey_template.update",
@@ -135,6 +162,13 @@ export async function saveTemplateRow(
     .single();
   if (error) throw new Error(error.message);
   const newId = String((data as { id: string }).id);
+  try {
+    await putVersionRow(newId, 1, qs, actor.name);
+  } catch (e) {
+    // v1 행 없이 양식만 남지 않게 되돌립니다.
+    await supabaseAdmin.from(TABLE).delete().eq("id", newId);
+    throw e;
+  }
   await writeYearAudit({
     actor,
     action: "business_survey_template.create",
@@ -147,11 +181,11 @@ export async function saveTemplateRow(
   return { id: newId, version: 1 };
 }
 
-// 화면이 보낸 문항의 key 를 믿되, 지워진 key 를 새 문항이 다시 쓰지 않게 — 예전 key 보다 큰 번호부터 새로.
-function mergeKeys(before: SurveyQuestion[], next: unknown): unknown {
+// 화면이 보낸 문항의 key 를 믿되, 지워진 key 를 새 문항이 다시 쓰지 않게 — 모든 버전에서 쓴 key 보다 큰 번호부터 새로.
+function mergeKeys(before: SurveyQuestion[], next: unknown, usedMax: number): unknown {
   if (!Array.isArray(next)) return next;
   const known = new Set(before.map((q) => q.key));
-  let max = 0;
+  let max = usedMax;
   for (const q of before) max = Math.max(max, Number(q.key.slice(1)) || 0);
   for (const q of next) max = Math.max(max, Number(String((q as { key?: unknown })?.key ?? "").slice(1)) || 0);
   return next.map((q) => {
@@ -311,6 +345,8 @@ export async function submitPublicSurvey(
     return { ok: false, reason: "설문 문항이 바뀌었습니다. 화면을 새로 고친 뒤 다시 답해 주세요." };
   const clean = sanitizeAnswers(s.tpl.questions, answers);
   if (typeof clean === "string") return { ok: false, reason: clean };
+  // 집계는 버전 표를 읽으므로, 혹시 빠진 버전 행이 있으면 지금 문항으로 채웁니다(있으면 그대로).
+  await putVersionRow(s.tpl.id, s.tpl.version, s.tpl.questions, null);
   const { error } = await supabaseAdmin.from("business_survey_responses").insert({
     round_id: s.round.id,
     template_id: s.tpl.id,

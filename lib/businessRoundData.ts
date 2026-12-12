@@ -12,7 +12,11 @@ import { kstTodayYmd } from "@/lib/trainings";
 import {
   MAX_ROSTER_ROWS,
   compareParticipants,
+  CHECKIN_QUERY_MAX,
   gradeClassText,
+  maskName,
+  matchesCheckInQuery,
+  normalizeCheckInQuery,
   normalizeDraft,
   type ParticipantDraft,
 } from "@/lib/rosterImport";
@@ -666,7 +670,7 @@ export async function setRoundDocLink(
 // 명단(B 단계) — business_participants
 // =====================================================================
 const PARTICIPANT_COLS =
-  "id, name, gender, school_level, school, grade, class_no, member_ref, birth_year, is_youth, source, import_batch_id, note, sort_order, created_at";
+  "id, name, gender, school_level, school, grade, class_no, student_no, birth_year, is_youth, source, import_batch_id, note, sort_order, created_at";
 
 function toParticipant(r: Record<string, unknown>): RoundParticipant {
   return {
@@ -677,7 +681,7 @@ function toParticipant(r: Record<string, unknown>): RoundParticipant {
     school: (r.school as string | null) ?? null,
     grade: (r.grade as string | null) ?? null,
     class_no: (r.class_no as string | null) ?? null,
-    member_ref: (r.member_ref as string | null) ?? null,
+    student_no: (r.student_no as string | null) ?? null,
     birth_year: r.birth_year === null || r.birth_year === undefined ? null : num(r.birth_year),
     is_youth: r.is_youth !== false,
     source: String(r.source ?? "manual"),
@@ -911,18 +915,15 @@ export function randomToken(): string {
 }
 
 // ---------------------------------------------------------------------
-// QR 출석(로그인 없음) — app/check-in 이 씁니다. 이름 목록 외의 정보는 내보내지 않습니다.
+// QR 출석(로그인 없음) — app/check-in 이 씁니다.
+//   처음에는 명단을 내보내지 않습니다. 성·이름 첫 글자(1~2글자)를 넣으면 그 글자로 시작하는 사람만,
+//   이름은 가려서(홍*동) 학년·반과 함께 돌려줍니다. 전체 이름·생년·학교 등은 내보내지 않습니다.
 // ---------------------------------------------------------------------
 export type CheckInInfo =
   | { ok: false; reason: string }
-  | {
-      ok: true;
-      roundTitle: string;
-      programName: string;
-      sessionDate: string;
-      timeText: string;
-      people: { id: string; name: string; hint: string | null }[];
-    };
+  | { ok: true; roundTitle: string; programName: string; sessionDate: string; timeText: string; hasPeople: boolean };
+
+export type CheckInMatch = { id: string; masked: string; hint: string };
 
 async function sessionByToken(token: string) {
   if (!/^[A-Za-z0-9_-]{16,64}$/.test(token)) return null;
@@ -935,42 +936,74 @@ async function sessionByToken(token: string) {
   return data as { id: string; round_id: string; session_date: string | null; time_start: string | null; time_end: string | null } | null;
 }
 
-export async function loadCheckIn(token: string): Promise<CheckInInfo> {
+// 토큰 → 오늘 쓸 수 있는 일정·회차. 안 되면 이유.
+type OpenCheckIn =
+  | { reason: string }
+  | {
+      s: { id: string; round_id: string; session_date: string; time_start: string | null; time_end: string | null };
+      round: Round;
+    };
+
+async function openCheckIn(token: string): Promise<OpenCheckIn> {
   const s = await sessionByToken(token);
-  if (!s) return { ok: false, reason: "출석 QR 을 찾을 수 없습니다. 담당 선생님께 새 QR 을 받아 주세요." };
-  const today = kstTodayYmd();
-  if (s.session_date !== today)
+  if (!s) return { reason: "출석 QR 을 찾을 수 없습니다. 담당 선생님께 새 QR 을 받아 주세요." };
+  if (s.session_date !== kstTodayYmd())
     return {
-      ok: false,
       reason: s.session_date
         ? `이 QR 은 ${s.session_date.replaceAll("-", ".")} 하루만 쓸 수 있습니다.`
         : "이 일정에 날짜가 없어 QR 출석을 쓸 수 없습니다.",
     };
   const round = await loadRound(s.round_id);
-  if (!round || round.status === "cancelled") return { ok: false, reason: "운영하지 않는 회차입니다." };
+  if (!round || round.status === "cancelled") return { reason: "운영하지 않는 회차입니다." };
+  return { s: { ...s, session_date: s.session_date as string }, round }; // 위에서 오늘 날짜와 같음을 확인
+}
+
+export async function loadCheckIn(token: string): Promise<CheckInInfo> {
+  const o = await openCheckIn(token);
+  if ("reason" in o) return { ok: false, reason: o.reason };
+  const { s, round } = o;
   const owner = await loadRoundOwner(round.program_year_id);
-  const people = await loadParticipants(round.id);
-  // 같은 이름이 있으면 학년·반으로 구분해 보여 줍니다.
-  const nameCount = new Map<string, number>();
-  for (const p of people) nameCount.set(p.name, (nameCount.get(p.name) ?? 0) + 1);
+  const { count } = await supabaseAdmin
+    .from("business_participants")
+    .select("id", { count: "exact", head: true })
+    .eq("round_id", round.id);
   return {
     ok: true,
     roundTitle: round.title,
     programName: owner?.program_name ?? "",
     sessionDate: s.session_date,
     timeText: s.time_start ? `${String(s.time_start).slice(0, 5)}~${s.time_end ? String(s.time_end).slice(0, 5) : ""}` : "",
-    people: people.map((p) => ({
-      id: p.id,
-      name: p.name,
-      hint: (nameCount.get(p.name) ?? 0) > 1 ? gradeClassText({ grade: p.grade, class_no: p.class_no }) || "같은 이름" : null,
-    })),
+    hasPeople: (count ?? 0) > 0,
   };
 }
 
-export async function submitCheckIn(token: string, participantId: string): Promise<{ ok: true; already: boolean; name: string } | { ok: false; reason: string }> {
-  const s = await sessionByToken(token);
-  if (!s) return { ok: false, reason: "출석 QR 을 찾을 수 없습니다." };
-  if (s.session_date !== kstTodayYmd()) return { ok: false, reason: "오늘 쓸 수 있는 QR 이 아닙니다." };
+export async function searchCheckIn(
+  token: string,
+  query: string,
+): Promise<{ ok: true; people: CheckInMatch[] } | { ok: false; reason: string }> {
+  const q = normalizeCheckInQuery(query);
+  if (!q) return { ok: false, reason: `성 또는 이름 첫 글자(${CHECKIN_QUERY_MAX}글자까지)를 넣어 주세요.` };
+  const o = await openCheckIn(token);
+  if ("reason" in o) return { ok: false, reason: o.reason };
+  const people = (await loadParticipants(o.round.id)).filter((p) => matchesCheckInQuery(p.name, q)).slice(0, 50);
+  const rows = people.map((p) => ({ id: p.id, masked: maskName(p.name), hint: gradeClassText({ grade: p.grade, class_no: p.class_no }) }));
+  // 가린 이름·학년·반까지 같으면 번호를 더해 구분합니다.
+  const seen = new Map<string, number>();
+  for (const r of rows) seen.set(`${r.masked}|${r.hint}`, (seen.get(`${r.masked}|${r.hint}`) ?? 0) + 1);
+  return {
+    ok: true,
+    people: rows.map((r, i) =>
+      (seen.get(`${r.masked}|${r.hint}`) ?? 0) > 1
+        ? { ...r, hint: gradeClassText({ grade: people[i].grade, class_no: people[i].class_no, student_no: people[i].student_no }) }
+        : r,
+    ),
+  };
+}
+
+export async function submitCheckIn(token: string, participantId: string): Promise<{ ok: true; already: boolean; masked: string } | { ok: false; reason: string }> {
+  const o = await openCheckIn(token);
+  if ("reason" in o) return { ok: false, reason: o.reason };
+  const s = o.s;
   if (!isUuid(participantId)) return { ok: false, reason: "이름을 다시 골라 주세요." };
   const { data: p, error: pErr } = await supabaseAdmin
     .from("business_participants")
@@ -989,5 +1022,5 @@ export async function submitCheckIn(token: string, participantId: string): Promi
     )
     .select("id");
   if (error) throw new Error(error.message);
-  return { ok: true, already: (data ?? []).length === 0, name: person.name };
+  return { ok: true, already: (data ?? []).length === 0, masked: maskName(person.name) };
 }

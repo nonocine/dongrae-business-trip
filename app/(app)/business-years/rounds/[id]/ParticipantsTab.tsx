@@ -19,7 +19,7 @@ type PForm = {
   school_level: string;
   grade: string;
   class_no: string;
-  member_ref: string;
+  student_no: string;
   birth_year: string;
   is_youth: boolean;
   note: string;
@@ -33,7 +33,7 @@ function pFormOf(p: RoundParticipant | null, defaultSchool: string): PForm {
     school_level: p?.school_level ?? "",
     grade: p?.grade ?? "",
     class_no: p?.class_no ?? "",
-    member_ref: p?.member_ref ?? "",
+    student_no: p?.student_no ?? "",
     birth_year: p?.birth_year ? String(p.birth_year) : "",
     is_youth: p?.is_youth ?? true,
     note: p?.note ?? "",
@@ -47,7 +47,7 @@ const draftOf = (f: PForm) => ({
   school_level: f.school_level || null,
   grade: f.grade || null,
   class_no: f.class_no || null,
-  member_ref: f.member_ref || null,
+  student_no: f.student_no || null,
   birth_year: f.birth_year ? Number(f.birth_year) : null,
   is_youth: f.is_youth,
 });
@@ -323,7 +323,7 @@ function ParticipantEditor({
         </label>
         <label className={labelCls}>
           번호
-          <input className={inputCls} inputMode="numeric" value={form.member_ref} onChange={(e) => set("member_ref", e.target.value.replace(/[^0-9]/g, "").slice(0, 3))} />
+          <input className={inputCls} inputMode="numeric" value={form.student_no} onChange={(e) => set("student_no", e.target.value.replace(/[^0-9]/g, "").slice(0, 3))} />
         </label>
         <label className={labelCls}>
           출생연도
