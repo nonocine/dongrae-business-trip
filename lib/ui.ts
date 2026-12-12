@@ -2,8 +2,11 @@
 // 각 컴포넌트가 클래스 문자열을 중복 정의하지 않도록 이 모듈에서 통합합니다.
 
 // --- 카드 ---
+//   2026-12 화면 대비: 회청 바탕(--app-bg) 위 흰 카드 + 1px 테두리(--line #c9d1db) + 약한 그림자.
 export const cardCls =
-  "rounded-xl border border-line bg-card p-4 shadow-sm sm:p-5";
+  "rounded-xl border border-line bg-card p-4 shadow-[0_1px_3px_rgb(15_23_42/0.07)] sm:p-5";
+// 카드 사이 간격(넓게) — 화면 세로 묶음에.
+export const stackCls = "space-y-6";
 
 // =====================================================================
 // 구분선 스타일 (2026-09, 관장 피드백)
@@ -66,12 +69,15 @@ const RULE_BAR: Record<RuleTone, string> = {
   navy: "border-l-navy",
 };
 export function sectionTitleCls(tone: RuleTone = "navy"): string {
-  return `border-l-[3px] ${RULE_BAR[tone]} pl-2.5 text-base font-bold text-ink`;
+  return `border-l-4 ${RULE_BAR[tone]} pl-2.5 text-base font-bold text-ink`;
 }
+// 구획 제목 — 왼쪽 4px 세로 띠를 그 문의 색으로(감싼 요소에 style={{"--door": 색}}; 없으면 남색).
+export const doorTitleCls = "border-l-4 border-l-[color:var(--door,var(--navy))] pl-2.5 text-base font-bold text-ink";
 
 // 표 — 머리줄과 행 경계를 같은 선으로 통일.
+//   머리 행 배경 #e8eef5 · 글자 진하게 / 행 구분선 #d5dce4(--rule).
 export const tableHeadCls =
-  "border-b border-rule text-left text-xs font-medium text-ink-hint";
+  "border-b border-rule bg-table-head text-left text-xs font-semibold text-ink";
 export const tableRowCls = "border-b border-rule/70 last:border-0";
 
 // --- 입력 ---

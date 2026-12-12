@@ -5,13 +5,21 @@
   --canvas: #ffffff;
   --surface: #f8f9fa;
   --card: #ffffff;
-  --line: #e5e7eb;
+  /* 카드 테두리 — 2026-12 화면 대비(관장): 회청 바탕 위 흰 카드가 또렷하게. */
+  --line: #c9d1db;
+  /* 앱 바탕(연한 회청) · 표 머리 · 결재 칸 */
+  --app-bg: #eef2f6;
+  --table-head: #e8eef5;
+  --grid-line: #6b7a8c;
+  --grid-head: #e3eaf4;
+  --turn: #e0a800;
 
   /* 텍스트 */
   --ink: #1a1a1a;
   --ink-body: #374151;
-  --ink-muted: #6b7280;
-  --ink-hint: #9ca3af;
+  /* 보조 글씨는 흰 바탕 대비 7:1 근처(#4b5563 = 7.6:1), 비활성·자리 안내만 #6b7280(4.8:1). */
+  --ink-muted: #4b5563;
+  --ink-hint: #6b7280;
 
   /* 포인트 (공공기관 톤) */
   --navy: #1e3a5f;
@@ -52,7 +60,7 @@
        --rule      : 기본 구분선(중성). 카드 경계는 전부 이것.
        --rule-*    : 포인트용. 섹션 제목 왼쪽 띠·카드 상단 선처럼 '한 군데' 에만.
      ※ --line(#e5e7eb)보다 한 톤 진합니다 — 흰 배경에서 경계가 보이게. */
-  --rule: #dcdfe4;
+  --rule: #d5dce4;
   --rule-blue: #c6d3e8;
   --rule-red: #f8c7c3;
   --rule-green: #c5e7cf;
@@ -99,6 +107,11 @@
   --color-surface: var(--surface);
   --color-card: var(--card);
   --color-line: var(--line);
+  --color-app-bg: var(--app-bg);
+  --color-table-head: var(--table-head);
+  --color-grid-line: var(--grid-line);
+  --color-grid-head: var(--grid-head);
+  --color-turn: var(--turn);
 
   --color-ink: var(--ink);
   --color-ink-body: var(--ink-body);
@@ -400,7 +413,8 @@ html:not([data-sidebar="collapsed"]) .sb-rail {
 }
 /* 본문 바탕 — 아주 옅은 그라데이션(흰 → 연한 하늘·살구). 표·입력·카드는 지금처럼 흰 불투명. */
 .app-canvas {
-  background: linear-gradient(165deg, #ffffff 0%, #f2f8fe 48%, #fff5ec 100%);
+  /* 2026-12 화면 대비 — 흰 카드가 떠 보이게 바탕을 연한 회청으로(유리 사이드바와 같은 차가운 톤). */
+  background: linear-gradient(165deg, #f2f5f8 0%, var(--app-bg) 45%, #ecf0f5 100%);
   background-attachment: fixed;
 }
 /* 폰·태블릿 드로어 — 왼쪽에서 밀려 나오는 둥근 판. */
@@ -494,3 +508,25 @@ html[data-glass="off"] .sb-glow {
 .approval-body .selectedCell { background: #e0e7ff; }
 .approval-a4 { width: 100%; max-width: 210mm; padding: 15mm; }
 @media print { .approval-a4 { max-width: none; padding: 0; } .approval-a4 table { break-inside: avoid; } }
+
+/* ---- 전자결재 작성(2026-12) ---- */
+/* 공문 들여쓰기 — 문단 data-indent(0~4). 에디터·시행문·인쇄 같은 폭. */
+.approval-body p[data-indent="1"] { padding-left: 1.6em; }
+.approval-body p[data-indent="2"] { padding-left: 3.2em; }
+.approval-body p[data-indent="3"] { padding-left: 4.8em; }
+.approval-body p[data-indent="4"] { padding-left: 6.4em; }
+/* 채우지 않은 자리표시({{사업명}} 등) — 노란 강조. 방금 바뀐 곳(flash)은 잠깐 노랗다가 사라짐. */
+.approval-body mark { background: transparent; color: inherit; }
+.approval-body mark[data-kind="ph"] { background: #fde68a; border-radius: 2px; box-shadow: 0 0 0 1px #f59e0b inset; }
+.approval-body mark[data-kind="flash"] { animation: approval-flash 4s ease-out forwards; border-radius: 2px; }
+@keyframes approval-flash { 0%, 55% { background: #fde047; } 100% { background: transparent; } }
+.approval-flash-input { animation: approval-flash 4s ease-out forwards; }
+@media (prefers-reduced-motion: reduce) {
+  .approval-body mark[data-kind="flash"], .approval-flash-input { animation: none; background: #fef3c7; }
+}
+/* A4 종이(작성 화면) — 210mm × 297mm, 여백 15mm. 확대·축소는 zoom. */
+.approval-paper { width: 210mm; min-height: 297mm; padding: 15mm; background: #fff; box-shadow: 0 1px 2px rgb(15 23 42 / 0.08), 0 8px 24px -8px rgb(15 23 42 / 0.18); border: 1px solid var(--line); }
+.approval-paper .ProseMirror { min-height: 90mm; }
+.approval-paper .paper-field { width: 100%; background: transparent; border: 0; border-bottom: 1px dashed #c9d1db; padding: 0.1rem 0.25rem; outline: none; }
+.approval-paper .paper-field:focus { border-bottom-color: var(--navy); background: #f6f9fc; }
+.approval-paper .paper-field::placeholder { color: var(--ink-hint); }

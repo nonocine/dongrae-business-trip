@@ -1,6 +1,7 @@
 // ERP 전자결재 목록의 결재 칸 — 칸 머리 '협조김혜지팀장'·'담당김민정팀원'·'결재박준우팀장'(구분+이름+직급),
 //   칸 안은 결재한 칸만 도장(없으면 이름), 전결·대결·후결·반려는 작은 표시. (서버·클라이언트 공용, 상태 없음)
-//   PC: 표 / 휴대폰: compact 로 작은 원 도장 줄.
+//   PC: 표 / 휴대폰: compact 로 작은 원 도장 줄. 결재함 목록·결재판·작성 화면 미리보기가 모두 이 컴포넌트.
+//   모양(2026-12): 선 1px #6b7a8c · 머리 줄 #e3eaf4 · 지금 차례 칸 노란 테두리 2px · 전결·대결은 작은 붉은 글자.
 import { listStampOrder, type ApprovalLine } from "@/lib/approval";
 
 export type StampLine = Pick<
@@ -21,8 +22,11 @@ function mark(l: StampLine): { text: string; tone: "red" | "navy" | "muted" } | 
   if (l.acted_as === "proxy") return { text: l.post_confirmed_at ? "대결·후결" : "대결", tone: "red" };
   if (l.status === "skipped") return { text: l.skip_reason === "after_final" ? "전결" : "생략", tone: "muted" };
   if (l.status === "pending") return { text: l.role === "cooperate" ? "협조중" : "결재중", tone: "navy" };
+  if (l.status === "waiting" && l.role === "draft") return { text: "기안", tone: "muted" };
   return null;
 }
+// 지금 차례 칸 — 결재 대기(pending) 중인 결재 칸.
+const isTurn = (l: StampLine) => l.status === "pending" && l.role === "approve";
 const TONE = { red: "text-stamp", navy: "text-navy", muted: "text-ink-muted" } as const;
 
 function StampFace({ l, size }: { l: StampLine; size: "sm" | "md" }) {
@@ -49,7 +53,7 @@ export default function StampTable({ lines, compact = false }: { lines: StampLin
           return (
             <li key={l.id} className="flex flex-col items-center" title={`${h.kind} ${h.name} ${h.rank}${m ? ` · ${m.text}` : ""}`}>
               <span
-                className={`flex h-8 w-8 items-center justify-center overflow-hidden rounded-full border ${l.status === "approved" ? "border-stamp/50 bg-white" : l.status === "rejected" ? "border-stamp bg-stamp-soft" : "border-line bg-surface"}`}
+                className={`flex h-8 w-8 items-center justify-center overflow-hidden rounded-full ${isTurn(l) ? "border-2 border-turn bg-white" : l.status === "approved" ? "border border-stamp/50 bg-white" : l.status === "rejected" ? "border border-stamp bg-stamp-soft" : "border border-grid-line/60 bg-white"}`}
               >
                 <StampFace l={l} size="sm" />
               </span>
@@ -62,7 +66,7 @@ export default function StampTable({ lines, compact = false }: { lines: StampLin
       </ul>
     );
   return (
-    <table className="border-collapse text-center" aria-label="결재 칸">
+    <table className="border-collapse border border-grid-line text-center" aria-label="결재 칸">
       <thead>
         <tr>
           {cols.map((l) => {
@@ -71,7 +75,7 @@ export default function StampTable({ lines, compact = false }: { lines: StampLin
               <th
                 key={l.id}
                 scope="col"
-                className={`w-16 border border-line px-0.5 py-0.5 text-[10px] font-normal leading-tight ${l.role === "cooperate" ? "bg-amber-50" : "bg-surface"}`}
+                className="w-16 border border-grid-line bg-grid-head px-0.5 py-0.5 text-[10px] font-normal leading-tight text-ink"
               >
                 <span className="font-semibold">{h.kind}</span>
                 <span className="block truncate">
@@ -88,7 +92,11 @@ export default function StampTable({ lines, compact = false }: { lines: StampLin
           {cols.map((l) => {
             const m = mark(l);
             return (
-              <td key={l.id} className="relative h-12 w-16 border border-line bg-white p-0.5 align-middle">
+              <td
+                key={l.id}
+                className={`relative h-12 w-16 border border-grid-line bg-white p-0.5 align-middle ${isTurn(l) ? "outline-2 -outline-offset-2 outline-turn" : ""}`}
+                aria-current={isTurn(l) ? "step" : undefined}
+              >
                 <div className="flex h-full items-center justify-center">
                   <StampFace l={l} size="md" />
                 </div>

@@ -418,10 +418,13 @@ export function listStampOrder<L extends Pick<ApprovalLine, "role" | "seq">>(lin
 }
 
 // 관련근거 한 줄 — '관련근거 : 동래26-1470(2026.12.03.)호 [제목]'.
-export function relatedBasisText(ref: { doc_no_label: string | null; completed_at: string | null; title: string }): string {
+export function relatedBasisValue(ref: { doc_no_label: string | null; completed_at: string | null; title: string }): string {
   const no = ref.doc_no_label ?? "번호 없음";
   const day = ymdDot(ref.completed_at, true);
-  return `관련근거 : ${no}${day ? `(${day})` : ""}호 [${ref.title}]`;
+  return `${no}${day ? `(${day})` : ""}호 [${ref.title}]`;
+}
+export function relatedBasisText(ref: { doc_no_label: string | null; completed_at: string | null; title: string }): string {
+  return `관련근거 : ${relatedBasisValue(ref)}`;
 }
 export function relatedBasisHtml(ref: { doc_no_label: string | null; completed_at: string | null; title: string }): string {
   return `<p>${escapeHtml(relatedBasisText(ref))}</p>`;

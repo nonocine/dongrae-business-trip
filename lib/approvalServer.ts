@@ -13,6 +13,7 @@ import { kstTodayYmd } from "@/lib/trainings";
 import { sendSlackDM } from "@/lib/slack";
 import { APP_BASE_URL } from "@/lib/pendingDigest";
 import { loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/approvalCounts";
+import { kstYm, prevYm, rollMonth, squashTitle } from "@/lib/approvalTemplate";
 import {
   availableActions,
   canViewDoc,
@@ -109,7 +110,7 @@ const ALIGN = [/^left$/, /^right$/, /^center$/, /^justify$/];
 export function cleanHtml(html: string): string {
   return sanitizeHtml(String(html ?? "").slice(0, 200_000), {
     allowedTags: ["p", "br", "strong", "b", "em", "i", "u", "s", "h2", "h3", "h4", "ul", "ol", "li", "blockquote", "hr", "table", "thead", "tbody", "tr", "th", "td", "colgroup", "col"],
-    allowedAttributes: { p: ["style"], h2: ["style"], h3: ["style"], h4: ["style"], td: ["colspan", "rowspan", "style"], th: ["colspan", "rowspan", "style"], col: ["style"] },
+    allowedAttributes: { p: ["style", "data-indent"], h2: ["style"], h3: ["style"], h4: ["style"], td: ["colspan", "rowspan", "style"], th: ["colspan", "rowspan", "style"], col: ["style"] },
     allowedStyles: { "*": { "text-align": ALIGN } },
   });
 }
@@ -415,6 +416,9 @@ export type DraftInput = {
   business_program_id: string | null;
   round_id: string | null;
   related_document_id?: string | null; // 관련근거(완료 문서)
+  recipient_text?: string | null; // 수신(비우면 '내부결재')
+  via_text?: string | null; // (경유)
+  copy_attachments_from?: string | null; // 이전 문서에서 복사해 처음 저장할 때 — 그 문서의 첨부를 함께 복사
   approvers: string[]; // 결재 순서대로(drivers.id)
   cooperators: string[];
   viewers: string[];
@@ -422,7 +426,7 @@ export type DraftInput = {
 
 const RETENTION_SET = new Set(["permanent", "10y", "5y", "1y"]);
 
-export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id: string } | { error: string }> {
+export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id: string; warn?: string } | { error: string }> {
   const title = String(input.title ?? "").trim().slice(0, 200);
   if (!title) return { error: "제목을 입력하세요." };
   if (!RETENTION_SET.has(input.retention)) return { error: "보존기간을 고르세요." };
@@ -436,6 +440,7 @@ export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id
   for (const x of [...approvers, ...cooperators, ...viewers]) if (!known.has(x)) return { error: "재직 중이 아닌 사람이 결재선에 있습니다." };
 
   let docId = input.id && isUuid(input.id) ? input.id : null;
+  let copied: { ok: number; failed: number } | null = null;
   // 관련근거 — 내가 볼 수 있는 완료 문서만.
   let relatedId: string | null = null;
   if (isUuid(input.related_document_id) && input.related_document_id !== docId) {
@@ -456,6 +461,8 @@ export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id
     business_program_id: isUuid(input.business_program_id) ? input.business_program_id : null,
     round_id: isUuid(input.round_id) ? input.round_id : null,
     related_document_id: relatedId,
+    recipient_text: String(input.recipient_text ?? "").trim().slice(0, 200) || null,
+    via_text: String(input.via_text ?? "").trim().slice(0, 200) || null,
     drafter_department: me.department,
     updated_at: new Date().toISOString(),
   };
@@ -487,10 +494,31 @@ export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id
     if (error) throw new Error(error.message);
     docId = String((data as { id: string }).id);
     await supabaseAdmin.from("approval_events").insert({ document_id: docId, action: "create", actor_driver_id: me.driverId, actor_name: me.name });
+    if (isUuid(input.copy_attachments_from)) copied = await copyAttachments(me, input.copy_attachments_from, docId);
   }
   await replaceLines(docId, me, approvers.map((x) => known.get(x)!), cooperators.map((x) => known.get(x)!));
   await replaceViewers(docId, me, viewers);
-  return { id: docId };
+  return copied && copied.failed > 0 ? { id: docId, warn: `원문서 첨부 ${copied.failed}개는 복사하지 못했습니다.` } : { id: docId };
+}
+
+// 이전 문서 첨부를 새 문서로 복사(볼 수 있는 문서만, 저장소 안에서 파일 복사).
+async function copyAttachments(me: ApprovalMe, srcId: string, docId: string): Promise<{ ok: number; failed: number }> {
+  const src = await loadDoc(srcId);
+  if (!src || !(src.drafter_driver_id === me.driverId || canViewDoc(src, me, isInvolved(src, me.driverId)))) return { ok: 0, failed: 0 };
+  const list: Attachment[] = [];
+  let failed = 0;
+  for (const a of src.attachments.slice(0, ATTACH_MAX)) {
+    const ext = (a.path.match(/\.([a-z0-9]{1,8})$/)?.[1] ?? "bin").toLowerCase();
+    const to = `docs/${docId}/${crypto.randomUUID()}.${ext}`;
+    const { error } = await supabaseAdmin.storage.from(APPROVAL_FILES_BUCKET).copy(a.path, to);
+    if (error) failed++;
+    else list.push({ ...a, path: to, uploaded_at: new Date().toISOString() });
+  }
+  if (list.length) {
+    const { error } = await supabaseAdmin.from("approval_documents").update({ attachments: list }).eq("id", docId).eq("status", "draft");
+    if (error) throw new Error(error.message);
+  }
+  return { ok: list.length, failed };
 }
 
 async function replaceLines(docId: string, me: ApprovalMe, approvers: StaffRef[], cooperators: StaffRef[]) {
@@ -667,7 +695,7 @@ export type InboxRow = {
 };
 
 const ROW_COLS =
-  "id, title, doc_subtype, status, doc_no_label, drafter_name, drafter_driver_id, submitted_at, completed_at, created_at, updated_at, visibility, fiscal_year, is_electronic, recipient_text, retention";
+  "id, title, doc_subtype, status, doc_no_label, drafter_name, drafter_driver_id, submitted_at, completed_at, created_at, updated_at, visibility, fiscal_year, is_electronic, recipient_text, retention, business_program_id";
 const LIST_LINE_COLS = "id, target_id, seq, role, slot_label, approver_name, approver_rank, status, acted_as, decided_at, proxy_for_name, post_confirmed_at, skip_reason, stamp_path";
 const LIST_MAX = 500;
 
@@ -943,4 +971,164 @@ export async function loadRoundOptions(programId: string): Promise<{ id: string;
 // 결재함 탭 배지 — 메뉴 배지·첫 화면 확인할 일과 같은 숫자(lib/approvalCounts, 요청마다 한 번).
 export async function loadInboxCounts(me: ApprovalMe): Promise<ApprovalCounts> {
   return loadApprovalCounts(me.driverId);
+}
+
+// ---------------------------------------------------------------------
+// 작성 시작 — 이전 문서로 · 지난달 문서 이어 쓰기
+// ---------------------------------------------------------------------
+export type SourcePick = {
+  id: string;
+  title: string;
+  doc_no_label: string | null;
+  status: DocStatus;
+  date: string | null; // 상신(없으면 작성)
+  completed_at: string | null;
+  drafter_name: string | null;
+  program_name: string | null;
+  mine: boolean;
+};
+
+async function programNames(ids: (string | null)[]): Promise<Map<string, string>> {
+  const uniq = [...new Set(ids.filter((x): x is string => !!x))];
+  if (!uniq.length) return new Map();
+  const { data } = await supabaseAdmin.from("business_programs").select("id, name").in("id", uniq);
+  return new Map(((data ?? []) as Raw[]).map((r) => [String(r.id), String(r.name ?? "")]));
+}
+
+function toSource(r: Raw, me: ApprovalMe, names: Map<string, string>): SourcePick {
+  return {
+    id: String(r.id),
+    title: String(r.title ?? ""),
+    doc_no_label: str(r.doc_no_label),
+    status: String(r.status) as DocStatus,
+    date: str(r.submitted_at) ?? str(r.created_at),
+    completed_at: str(r.completed_at),
+    drafter_name: str(r.drafter_name),
+    program_name: r.business_program_id ? (names.get(String(r.business_program_id)) ?? null) : null,
+    mine: r.drafter_driver_id === me.driverId,
+  };
+}
+
+async function ownRows(me: ApprovalMe, limit = 300): Promise<Raw[]> {
+  const { data, error } = await supabaseAdmin
+    .from("approval_documents")
+    .select(ROW_COLS)
+    .eq("drafter_driver_id", me.driverId)
+    .neq("status", "canceled")
+    .order("updated_at", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return (data ?? []) as Raw[];
+}
+
+// 이전 문서로 — 내 문서(임시저장 포함) + 내가 볼 수 있는 완료 문서. 제목·번호·사업으로 찾기(최근 30건).
+export async function listCopySources(me: ApprovalMe, text: string): Promise<SourcePick[]> {
+  const inv = await involvedIds(me.driverId);
+  const [own, linked, open] = await Promise.all([
+    ownRows(me),
+    rowsByIds([...inv.lines, ...inv.viewers], "approved"),
+    (async () => {
+      let q = supabaseAdmin.from("approval_documents").select(ROW_COLS).eq("status", "approved");
+      if (!me.isDirector) q = q.eq("visibility", "public");
+      const { data, error } = await q.order("completed_at", { ascending: false }).limit(300);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as Raw[];
+    })(),
+  ]);
+  const seen = new Map<string, Raw>();
+  for (const r of [...own, ...linked, ...open]) seen.set(String(r.id), r);
+  const rows = [...seen.values()];
+  const names = await programNames(rows.map((r) => str(r.business_program_id)));
+  const q = text.trim().toLowerCase();
+  return rows
+    .map((r) => toSource(r, me, names))
+    .filter((s) => !q || [s.title, s.doc_no_label, s.program_name].some((v) => String(v ?? "").toLowerCase().includes(q)))
+    .sort((a, b) => Number(b.mine) - Number(a.mine) || String(b.date ?? "").localeCompare(String(a.date ?? "")))
+    .slice(0, 30);
+}
+
+// 지난달 문서 이어 쓰기 추천 — 지난달(한국 시간)에 내가 올린 문서 중, 이번 달에 같은 제목(달 넘김 뒤)이 아직 없는 것.
+//   'N월'이 든 제목 → 관련 사업이 있는 것 → 최근 것 순으로 3건.
+export async function suggestContinue(me: ApprovalMe): Promise<(SourcePick & { rolledTitle: string })[]> {
+  const today = kstTodayYmd();
+  const cur = { y: Number(today.slice(0, 4)), m: Number(today.slice(5, 7)) };
+  const last = prevYm(cur);
+  const rows = await ownRows(me);
+  const ymOf = (r: Raw) => kstYm(str(r.submitted_at) ?? str(r.created_at));
+  const thisMonth = new Set(
+    rows.filter((r) => { const k = ymOf(r); return k && k.y === cur.y && k.m === cur.m; }).map((r) => squashTitle(String(r.title ?? ""))),
+  );
+  const cands = rows.filter((r) => {
+    if (r.status !== "pending" && r.status !== "approved") return false;
+    const k = ymOf(r);
+    return !!k && k.y === last.y && k.m === last.m;
+  });
+  const names = await programNames(cands.map((r) => str(r.business_program_id)));
+  const monthRe = new RegExp(`(?<![\\d.])${last.m}\\s*월`);
+  return cands
+    .map((r) => ({ ...toSource(r, me, names), rolledTitle: rollMonth(String(r.title ?? ""), last).text }))
+    .filter((s) => !thisMonth.has(squashTitle(s.rolledTitle)))
+    .sort(
+      (a, b) =>
+        Number(monthRe.test(b.title)) - Number(monthRe.test(a.title)) ||
+        Number(!!b.program_name) - Number(!!a.program_name) ||
+        String(b.date ?? "").localeCompare(String(a.date ?? "")),
+    )
+    .slice(0, 3);
+}
+
+// 고른 문서를 작성 화면에 옮길 내용 — 제목·본문·결재선·협조·공람·관련 사업(첨부는 저장 때 선택 복사).
+export type CopySource = {
+  id: string;
+  title: string;
+  html: string;
+  retention: Retention | null;
+  visibility: "public" | "secret";
+  org_unit: OrgUnit;
+  business_program_id: string | null;
+  program_name: string | null;
+  approvers: string[];
+  cooperators: string[];
+  viewers: string[];
+  attachmentCount: number;
+  baseIso: string; // 달 넘김 기준(상신, 없으면 작성)
+  related: RelatedPick | null; // 완료 문서면 관련근거로 쓸 수 있음
+};
+
+export async function loadCopySource(me: ApprovalMe, id: string): Promise<CopySource | null> {
+  const doc = await loadDoc(id);
+  if (!doc) return null;
+  if (!(doc.drafter_driver_id === me.driverId || canViewDoc(doc, me, isInvolved(doc, me.driverId)))) return null;
+  const staff = new Set((await listStaff()).map((s) => s.id));
+  const who = (role: string) =>
+    doc.lines
+      .filter((l) => l.role === role)
+      .map((l) => (l.acted_as === "proxy" ? l.proxy_for_driver_id : l.approver_driver_id))
+      .filter((x): x is string => !!x && staff.has(x) && x !== me.driverId);
+  const names = await programNames([doc.business_program_id]);
+  return {
+    id: doc.id,
+    title: doc.title,
+    html: doc.html,
+    retention: doc.retention,
+    visibility: doc.visibility,
+    org_unit: doc.org_unit,
+    business_program_id: doc.business_program_id,
+    program_name: doc.business_program_id ? (names.get(doc.business_program_id) ?? null) : null,
+    approvers: who("approve"),
+    cooperators: who("cooperate"),
+    viewers: doc.viewers.map((v) => v.driver_id).filter((x) => staff.has(x) && x !== me.driverId),
+    attachmentCount: doc.attachments.length,
+    baseIso: doc.submitted_at ?? doc.created_at,
+    related:
+      doc.status === "approved"
+        ? { id: doc.id, doc_no_label: doc.doc_no_label, title: doc.title, completed_at: doc.completed_at, drafter_name: doc.drafter_name }
+        : null,
+  };
+}
+
+// 시행문 바닥줄의 기안자 이메일(작성 미리보기).
+export async function loadDriverEmail(driverId: string): Promise<string | null> {
+  const { data } = await supabaseAdmin.from("employee_profiles").select("email").eq("driver_id", driverId).maybeSingle();
+  return str((data as Raw | null)?.email)?.trim() || null;
 }

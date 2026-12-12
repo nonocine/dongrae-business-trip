@@ -21,9 +21,14 @@ import {
   saveTemplate,
   searchRelatedDocs,
   signAttachmentUpload,
+  listCopySources,
+  loadCopySource,
+  type CopySource,
   type RelatedPick,
   type DraftInput,
+  type SourcePick,
 } from "@/lib/approvalServer";
+import { bumpTemplateUse, deleteDocTemplate, saveDocTemplate, type TemplateInput } from "@/lib/approvalDocTemplates";
 
 type Fail = { ok: false; message: string };
 type Result<T = object> = ({ ok: true } & T) | Fail;
@@ -37,14 +42,14 @@ function refresh(id?: string) {
   revalidatePath("/", "layout"); // 문 배지·첫 화면 확인할 일
 }
 
-export async function saveApprovalDraft(input: DraftInput): Promise<Result<{ id: string }>> {
+export async function saveApprovalDraft(input: DraftInput): Promise<Result<{ id: string; warn: string | null }>> {
   try {
     const me = await resolveApprovalMe();
     if (!me) return NO_ME;
     const r = await saveDraft(me, input);
     if ("error" in r) return { ok: false, message: r.error };
     refresh(r.id);
-    return { ok: true, id: r.id };
+    return { ok: true, id: r.id, warn: r.warn ?? null };
   } catch (e) {
     return fail(e, "저장하지 못했습니다.");
   }
@@ -230,5 +235,66 @@ export async function removeLineTemplate(id: string): Promise<Result> {
     return msg ? { ok: false, message: msg } : { ok: true };
   } catch (e) {
     return fail(e, "지우지 못했습니다.");
+  }
+}
+
+// ---------------- 작성 시작(양식 · 이전 문서) ----------------
+export async function pickDocTemplate(id: string): Promise<Result> {
+  try {
+    const me = await resolveApprovalMe();
+    if (!me) return NO_ME;
+    await bumpTemplateUse(me, String(id));
+    return { ok: true };
+  } catch (e) {
+    return fail(e, "양식을 고르지 못했습니다.");
+  }
+}
+
+export async function findCopySources(text: string): Promise<Result<{ docs: SourcePick[] }>> {
+  try {
+    const me = await resolveApprovalMe();
+    if (!me) return NO_ME;
+    return { ok: true, docs: await listCopySources(me, String(text ?? "").slice(0, 60)) };
+  } catch (e) {
+    return fail(e, "문서를 찾지 못했습니다.");
+  }
+}
+
+export async function getCopySource(id: string): Promise<Result<{ source: CopySource }>> {
+  try {
+    const me = await resolveApprovalMe();
+    if (!me) return NO_ME;
+    const source = await loadCopySource(me, String(id));
+    return source ? { ok: true, source } : { ok: false, message: "문서를 볼 수 없습니다." };
+  } catch (e) {
+    return fail(e, "문서를 불러오지 못했습니다.");
+  }
+}
+
+// 내 양식으로 저장(누구나) · 공용 양식 저장·편집(관장 — saveDocTemplate 안에서 직급 확인).
+export async function saveDocTemplateAction(input: TemplateInput): Promise<Result<{ id: string }>> {
+  try {
+    const me = await resolveApprovalMe();
+    if (!me) return NO_ME;
+    const r = await saveDocTemplate(me, input);
+    if ("error" in r) return { ok: false, message: r.error };
+    revalidatePath("/approvals/new");
+    revalidatePath("/approvals/templates");
+    return { ok: true, id: r.id };
+  } catch (e) {
+    return fail(e, "양식을 저장하지 못했습니다.");
+  }
+}
+
+export async function removeDocTemplate(id: string): Promise<Result> {
+  try {
+    const me = await resolveApprovalMe();
+    if (!me) return NO_ME;
+    const msg = await deleteDocTemplate(me, String(id));
+    revalidatePath("/approvals/new");
+    revalidatePath("/approvals/templates");
+    return msg ? { ok: false, message: msg } : { ok: true };
+  } catch (e) {
+    return fail(e, "양식을 지우지 못했습니다.");
   }
 }
