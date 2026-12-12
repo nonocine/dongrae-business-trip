@@ -57,7 +57,7 @@ import {
 //
 //   ★ 2026-09 개편 — 직급이 아니라 '직무·권한등급' 으로 엽니다.
 //     예전에는 drivers.rank ∈ (관장·부장) 또는 Google master 만 통과했습니다.
-//     그래서 (1) hr·recruitment 직무를 받은 팀원이 대시보드 카드를 눌러도
+//     그래서 (1) hr 직무를 받은 팀원이 대시보드 카드를 눌러도
 //     홈으로 튕겼고, (2) rank=팀원 + auth_level='M0' 인 직원도 튕겼습니다
 //     (권한등급 모듈의 취지가 여기서만 안 먹었습니다).
 //     '부장이 인사를 본다' 는 조직 전제에 묶여 있어 위임도, 다른 기관 적용도
@@ -67,7 +67,8 @@ import {
 //     · 인사(records) 영역 = 인사 파일 열람(personnel) 보유자만 — 관장·부장·master
 //       자동 + 관장이 지정한 사람(lib/personnel.ts). ★ 2026-10 관장 결정: hr 직무·
 //       권한등급 M0 만으로는 다른 직원 인사기록을 볼 수 없습니다.
-//     · 채용(recruitment) 영역 = isM0Grant(관장·부장·master·auth_level M0) 또는 채용 직무
+//     · 채용(recruitment) 영역 = isM0Grant(관장·부장·master·auth_level M0) 만
+//       (2026-12 채용 직무 폐지 — 직무로는 열리지 않습니다)
 //
 //   ★ 영역(scope)을 나눈 이유: 두 직무는 하는 일이 다릅니다. 채용 담당자에게
 //     전 직원 인사기록카드를 열어 줄 이유가 없고, 인사 담당자에게 지원자
@@ -97,12 +98,10 @@ export type HrAccess = {
   scopes: HrScope[];
 };
 
-// 직무 → 열어 줄 영역. (인사 영역은 직무가 아니라 personnel 판정 — 아래)
-// ★ 2026-12 관장 결정: 채용 영역(recruitment)은 M0 만 — recruitment 직무로는 더 이상 열리지 않습니다.
+// ★ 2026-12 관장 결정: 채용 영역(recruitment)은 M0 만 — 채용 직무는 폐지했습니다.
 //   (메뉴 lib/menu.ts recruitment-manage·검색·첫 화면 배너와 같은 기준. 배정된 면접 심사위원은
 //    app/recruitment/[slug]/interview 가 judge 배정으로 따로 통과시킵니다.)
-//   직무 → 영역 매핑이 다시 생기면 여기에 넣습니다.
-const HR_SCOPE_BY_ROLE: Record<string, HrScope> = {};
+//   직무로 여는 영역은 인사 카드 열람(hr → recordsView) 하나뿐입니다(아래).
 
 // 접근 컨텍스트 — 권한이 없으면 null.
 async function resolveHrAccess(): Promise<HrAccess | null> {
@@ -172,9 +171,6 @@ async function resolveHrAccess(): Promise<HrAccess | null> {
       ...(personnel ? (["records"] as HrScope[]) : []),
       // hr 직무 — 인사 파일 열람이 없으면 카드 '열람'만(recordsView).
       ...(!personnel && roles.includes("hr") ? (["recordsView"] as HrScope[]) : []),
-      ...roles
-        .map((r) => HR_SCOPE_BY_ROLE[r])
-        .filter((s): s is HrScope => s !== undefined),
     ]),
   ];
   if (scopes.length === 0) return null;

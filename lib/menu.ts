@@ -542,7 +542,7 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "any", of: [{ kind: "role", role: "mutual" }, { kind: "m0" }] },
   },
   {
-    // ★ 2026-12 관장 결정: 채용은 M0 만(recruitment 직무로는 더 이상 들어오지 않습니다).
+    // ★ 2026-12 관장 결정: 채용은 M0 만(채용 직무는 폐지).
     //   가드도 같은 기준(app/(app)/hr/actions.ts resolveHrAccess — 채용 영역은 M0 만).
     key: "recruitment-manage",
     door: "people",

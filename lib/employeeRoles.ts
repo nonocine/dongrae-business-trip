@@ -4,6 +4,7 @@
 //   * employee_roles.role_key 에 저장되는 값과 key 가 일치해야 합니다.
 //   * 한 직원이 여러 직무를 가질 수 있고(다중), 0개도 허용합니다.
 //   * 향후 직무는 이 배열에 항목을 추가해 확장(연결될 실제 기능은 별도 개발).
+//   * 2026-12 '채용(recruitment)' 직무 폐지 — 채용은 M0 만(직무로 열지 않음).
 //   * 표시(HR 인사기록카드·직원 마이페이지)·저장 검증이 이 단일 출처를 공유합니다.
 // =====================================================================
 export type EmployeeRole = {
@@ -22,7 +23,6 @@ export const EMPLOYEE_ROLES: EmployeeRole[] = [
     label: "인사",
     description: "의무교육 일정·계약서 조항·명함첩 (직원 파일은 인사 파일 열람)",
   },
-  { key: "recruitment", label: "채용", description: "지원자 심사" },
   {
     key: "saem",
     label: "강사관리",

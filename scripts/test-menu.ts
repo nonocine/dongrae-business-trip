@@ -22,6 +22,7 @@ import {
   type MenuVisibility,
 } from "../lib/menu";
 import { buildMenuTree } from "../lib/menuTree";
+import { EMPLOYEE_ROLES, isEmployeeRoleKey } from "../lib/employeeRoles";
 import { findActive } from "../lib/menuActive";
 import { SEARCH_SHORTCUTS, buildSearchIndex, searchEntries } from "../lib/menuSearch";
 
@@ -164,7 +165,6 @@ const OLD: [string, MenuVisibility][] = [
   ["/hr/duty-dashboard", { kind: "m0OrRole", role: "hr" }],
   ["/hr/trainings", { kind: "roleOrPersonnel", role: "hr" }],
   ["/hr/mutual/ledger", { kind: "role", role: "mutual" }],
-  ["/hr?tab=recruitment", { kind: "role", role: "recruitment" }],
   ["/bangka/members", { kind: "m0OrRole", role: "bangka" }],
   ["/bangka/enroll", { kind: "m0OrRole", role: "bangka" }],
   ["/bangka/posts", { kind: "m0OrRole", role: "bangka" }],
@@ -187,10 +187,10 @@ const OLD: [string, MenuVisibility][] = [
   ["/activities", { kind: "managerAdmin" }],
   ["/new", { kind: "managerAdmin" }],
 ];
-assert(OLD.length === 58, `예전 목록 수가 다릅니다(58 + 준비 중 예산·admin-roles 같은 주소 = 60): ${OLD.length}`);
+assert(OLD.length === 57, `예전 목록 수가 다릅니다(57 — 폐지된 채용 직무 행 1개 제외): ${OLD.length}`);
 {
   // 사람 유형 전부 — M0 여부 × 열람 권한 × 관장 × 문자 × 직무 묶음.
-  const ROLE_SETS = [[], ["hr"], ["facility"], ["accounting"], ["mutual"], ["recruitment"], ["bangka"], ["erp_finance"], ["saem"], ["business_admin"], ["hr", "mutual", "facility"]];
+  const ROLE_SETS = [[], ["hr"], ["facility"], ["accounting"], ["mutual"], ["bangka"], ["erp_finance"], ["saem"], ["business_admin"], ["hr", "mutual", "facility"]];
   const people: MenuContext[] = [];
   for (const isM0 of [false, true])
     for (const isPersonnel of [false, true])
@@ -202,7 +202,6 @@ assert(OLD.length === 58, `예전 목록 수가 다릅니다(58 + 준비 중 예
   for (const c of people) {
     const nowHrefs = new Set(MENU_ITEMS.filter((i) => !i.pending && canSeeMenuItem(i, c)).map((i) => i.href));
     for (const [h, show] of OLD) {
-      if (h === "/hr?tab=recruitment") continue; // 채용은 M0 만으로 일부러 좁혔습니다(아래 4).
       if (!meetsVisibility(show, c)) continue;
       checked++;
       assert(
@@ -219,11 +218,14 @@ assert(OLD.length === 58, `예전 목록 수가 다릅니다(58 + 준비 중 예
   const recruitHrefs = MENU_ITEMS.filter((i) => i.href.includes("tab=recruitment"));
   assert(recruitHrefs.length === 1 && recruitHrefs[0].key === "recruitment-manage", "채용 관리 항목은 하나여야 합니다.");
   assert(sees(ctx(true, []), "recruitment-manage"), "M0 는 채용 관리를 봅니다.");
-  assert(!sees(ctx(false, ["recruitment"]), "recruitment-manage"), "recruitment 직무만으로는 채용 관리가 안 보여야 합니다.");
+  // 채용 직무는 폐지 — 직무 목록에 없어야 하고, 어떤 직무를 다 가져도 M0 가 아니면 안 보입니다.
+  assert(!EMPLOYEE_ROLES.some((r) => r.key === "recruitment") && !isEmployeeRoleKey("recruitment"), "채용(recruitment) 직무가 직무 목록에 남아 있습니다.");
+  const allRoles = EMPLOYEE_ROLES.map((r) => r.key);
+  assert(!sees(ctx(false, allRoles, true), "recruitment-manage"), "직무를 모두 가져도 M0 가 아니면 채용 관리가 안 보여야 합니다.");
   assert(!sees(ctx(false, ["hr"], true), "recruitment-manage"), "인사 담당·열람 권한자도 M0 가 아니면 채용 관리가 안 보여야 합니다.");
-  assert(sees(ctx(true, []), "admin-external-judges") && !sees(ctx(false, ["recruitment"]), "admin-external-judges"), "외부 심사위원도 M0 만.");
+  assert(sees(ctx(true, []), "admin-external-judges") && !sees(ctx(false, allRoles, true), "admin-external-judges"), "외부 심사위원도 M0 만.");
   // 검색에도 안 나옵니다.
-  const recr = buildSearchIndex(ctx(false, ["recruitment", "hr"], true));
+  const recr = buildSearchIndex(ctx(false, allRoles, true));
   assert(!recr.some((e) => e.href.includes("tab=recruitment") || e.href === "/hr/external-judges"), "M0 아닌 사람 검색에 채용이 나오면 안 됩니다.");
   assert(buildSearchIndex(ctx(true, [])).some((e) => e.href === "/hr?tab=recruitment"), "M0 검색에는 채용 관리가 나와야 합니다.");
 }

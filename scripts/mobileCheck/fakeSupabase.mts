@@ -196,7 +196,7 @@ export function startFakeSupabase(port: number, schemaPath: string) {
     }
     // 직무: 가짜 관장은 모든 직무 보유
     if (table === "employee_roles" && (forced.driver_id === BOSS_ID || !forced.driver_id)) {
-      const keys = ["facility", "accounting", "hr", "personnel", "recruitment", "mutual", "saem", "bangka", "press", "mail"];
+      const keys = ["facility", "accounting", "hr", "personnel", "mutual", "saem", "bangka", "press", "mail"];
       return keys.map((k, i) => makeRow(table, sel, i, { ...forced, driver_id: BOSS_ID, role_key: k }));
     }
     const limit = Number(q.get("limit") ?? "") || Infinity;
