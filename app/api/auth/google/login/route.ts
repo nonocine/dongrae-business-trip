@@ -1,21 +1,14 @@
 import { NextResponse } from "next/server";
 import { GOOGLE_WORKSPACE_DOMAIN } from "@/lib/googleAuth";
+import { googleCallbackUri } from "@/lib/googleRedirect";
 
 // Google Workspace 로그인 시작 — /api/auth/google/login?next=/hr 진입 시
 // Google 인가 페이지로 302 redirect. 로그인 후 이동 경로는 state 로 전달.
 
 export const dynamic = "force-dynamic";
 
-// 콜백 redirect_uri — 토큰 교환과 반드시 동일해야 하므로 login/callback 동일 규칙.
-//   GOOGLE_REDIRECT_URI 가 있으면 그것을, 없으면 요청 origin 기준으로 파생.
-function callbackUri(request: Request): string {
-  const env = process.env.GOOGLE_REDIRECT_URI;
-  if (env) return env;
-  return new URL(
-    "/api/auth/google/callback",
-    new URL(request.url).origin
-  ).toString();
-}
+// 콜백 redirect_uri — 토큰 교환과 반드시 동일해야 하므로 login/callback 동일 규칙(lib/googleRedirect).
+const callbackUri = googleCallbackUri;
 
 // 오픈 리다이렉트 방지 — 내부 절대경로만 허용.
 function safeNext(raw: string): string {

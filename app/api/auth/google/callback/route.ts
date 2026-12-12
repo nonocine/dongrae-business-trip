@@ -11,6 +11,7 @@ import {
   type GoogleSession,
 } from "@/lib/googleAuth";
 import { signPayload } from "@/lib/signedCookie";
+import { googleCallbackUri } from "@/lib/googleRedirect";
 import { TRUSTED_DEVICE_COOKIE, TRUSTED_DEVICE_MAX_AGE } from "@/lib/pin";
 
 // Google 콜백 — 인가 코드 수신 → 토큰 교환 → 사용자 조회 →
@@ -24,14 +25,9 @@ export const dynamic = "force-dynamic";
 const LEGACY_ADMIN_COOKIE = "dongrae_admin";
 const EMPLOYEE_COOKIE = "dongrae_employee";
 
-function callbackUri(request: Request): string {
-  const env = process.env.GOOGLE_REDIRECT_URI;
-  if (env) return env;
-  return new URL(
-    "/api/auth/google/callback",
-    new URL(request.url).origin
-  ).toString();
-}
+// login 과 같은 규칙(lib/googleRedirect) — 미리보기는 브랜치 고정 주소 기준.
+//   로그인 후 이동·실패 안내도 이 주소의 origin 으로 보내 쿠키가 같은 주소에 남습니다.
+const callbackUri = googleCallbackUri;
 
 function safeNext(raw: string): string {
   const n = raw.trim();
