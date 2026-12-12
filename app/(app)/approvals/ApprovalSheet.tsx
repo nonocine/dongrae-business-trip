@@ -1,174 +1,152 @@
-// 결재판 문서 모양(서버 컴포넌트) — 화면 보기와 인쇄(A4 센터 양식)가 같이 씁니다.
-//   위: 결재 칸(담당 | 팀장 | 부장 | 관장 — 직급·도장(없으면 이름)·시각·전결/대결/후결)
-//   협조 줄(의견) · 문서 정보 · 본문(서버에서 정리된 HTML).
-import { approveLines, cooperateLabel, cooperateLines, draftLine, lineMark, RETENTIONS, type ApprovalLine } from "@/lib/approval";
+// 시행문(ERP 양식) — 결재판 '문서 보기' 탭과 인쇄·PDF 가 같이 씁니다(서버 컴포넌트).
+//   레터헤드 → 수신·(경유)·제목 → 본문(에디터 그대로) → 붙임 → 결재 줄(담당·팀장·부장·관장 + 도장) → 협조 줄
+//   → 시행 번호(날짜)·접수 / 주소·누리집 / 전화·전송·기안자 이메일·공개 여부.
+import { approveLines, cooperateLines, draftLine, ymdDot, type ApprovalLine } from "@/lib/approval";
 import type { ApprovalDoc } from "@/lib/approvalServer";
+import Letterhead from "./Letterhead";
 
-const fmt = (iso: string | null, withTime = true) =>
-  iso
-    ? new Intl.DateTimeFormat("ko-KR", {
-        timeZone: "Asia/Seoul",
-        year: "2-digit",
-        month: "2-digit",
-        day: "2-digit",
-        ...(withTime ? { hour: "2-digit", minute: "2-digit", hour12: false } : {}),
-      }).format(new Date(iso))
-    : "";
+export const CENTER = {
+  name: "동래구청소년센터",
+  address: "우 48264 부산광역시 동래구 문화로90 (명륜동)",
+  homepage: "https://www.onnainna.kr",
+  tel: "051)988-0924",
+  fax: "051)988-0925",
+} as const;
 
-export const ORG_NAME: Record<string, string> = { G1: "동래구청소년센터", G3: "동래구청소년센터 방과후아카데미" };
+type StampMap = Record<string, string>;
 
-function StampCell({ line, stampUrl, showStamp }: { line: ApprovalLine; stampUrl?: string; showStamp: boolean }) {
-  const done = line.status === "approved";
-  const mark = lineMark(line);
-  const rankLabel = line.role === "draft" ? "담당" : line.acted_as === "proxy" ? (line.slot_label ?? "결재") : (line.approver_rank ?? line.slot_label ?? "결재");
+function Stamp({ url, name, show }: { url?: string; name: string | null; show: boolean }) {
+  if (show && url)
+    // eslint-disable-next-line @next/next/no-img-element -- 비공개 버킷 도장(짧은 서명 URL)
+    return <img src={url} alt={`${name ?? ""} 도장`} className="inline-block h-9 w-9 object-contain align-middle" />;
+  return null;
+}
+
+// 결재 줄 한 칸 — 직급(담당) · 이름 · 도장 / 전결·대결·후결·반려 표시.
+function Slot({ l, stamps, postStamps, show }: { l: ApprovalLine; stamps: StampMap; postStamps: StampMap; show: boolean }) {
+  const label = l.role === "draft" ? "담당" : (l.slot_label ?? l.approver_rank ?? "결재");
+  const tag = (t: string) => <span className="mx-0.5 text-[11px] font-bold text-stamp">{t}</span>;
+  if (l.status === "skipped")
+    return (
+      <span className="inline-flex items-center gap-1">
+        <span className="text-ink-muted">{label}</span>
+        <span className="inline-block w-10" aria-label="빈 칸" />
+      </span>
+    );
+  if (l.acted_as === "proxy")
+    return (
+      <>
+        <span className="inline-flex items-center gap-1">
+          <span>{label}</span>
+          <span>{l.proxy_for_name}</span>
+          {tag("후결")}
+          {l.post_confirmed_at && <Stamp url={postStamps[l.id]} name={l.proxy_for_name} show={show} />}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          {tag("대결")}
+          <span>{l.approver_rank}</span>
+          <span>{l.approver_name}</span>
+          <Stamp url={stamps[l.id]} name={l.approver_name} show={show} />
+        </span>
+      </>
+    );
   return (
-    <td className="w-24 border border-ink/60 p-0 text-center align-top">
-      <div className="border-b border-ink/60 bg-surface/60 py-0.5 text-xs font-semibold print:bg-transparent">{rankLabel}</div>
-      <div className="flex h-16 flex-col items-center justify-center px-1">
-        {done ? (
-          showStamp && stampUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element -- 짧은 서명 URL(비공개 버킷) 도장 이미지
-            <img src={stampUrl} alt={`${line.approver_name ?? ""} 도장`} className="h-12 w-12 object-contain" />
-          ) : (
-            <span className="text-sm font-semibold">{line.approver_name}</span>
-          )
-        ) : line.status === "skipped" ? (
-          <span className="text-lg text-ink-muted">／</span>
-        ) : line.status === "rejected" ? (
-          <span className="text-sm font-bold text-stamp">반려</span>
-        ) : (
-          <span className="text-xs text-ink-muted">{line.approver_name}</span>
-        )}
-      </div>
-      <div className="min-h-8 border-t border-ink/30 px-0.5 py-0.5 text-[10px] leading-tight text-ink-muted">
-        {line.acted_as === "proxy" && <div className="font-semibold text-ink">대결 {line.approver_name}</div>}
-        {line.acted_as === "final" && <div className="font-semibold text-ink">전결</div>}
-        {line.status === "skipped" && <div>{mark}</div>}
-        {line.status === "pending" && <div>{mark}</div>}
-        {line.decided_at && <div>{fmt(line.decided_at)}</div>}
-        {line.acted_as === "proxy" && <div>{line.post_confirmed_at ? `후결 ${fmt(line.post_confirmed_at, false)}` : "후결 대기"}</div>}
-      </div>
-    </td>
+    <span className="inline-flex items-center gap-1">
+      <span>{label}</span>
+      {l.acted_as === "final" && tag("전결")}
+      <span>{l.approver_name}</span>
+      {l.status === "approved" && <Stamp url={stamps[l.id]} name={l.approver_name} show={show} />}
+      {l.status === "rejected" && tag("반려")}
+    </span>
   );
 }
 
 export default function ApprovalSheet({
   doc,
   stampUrls,
+  postStampUrls = {},
+  drafterEmail = null,
+  relatedText = null,
   showStamp = true,
-  print = false,
 }: {
   doc: ApprovalDoc;
-  stampUrls: Record<string, string>;
+  stampUrls: StampMap;
+  postStampUrls?: StampMap;
+  drafterEmail?: string | null;
+  relatedText?: string | null; // 본문에 관련근거가 아직 없을 때만 위에 덧붙임(옛 문서)
   showStamp?: boolean;
-  print?: boolean;
 }) {
   const d = draftLine(doc.lines);
-  const cols = [...(d ? [d] : []), ...approveLines(doc.lines)];
+  const main = [...(d ? [d] : []), ...approveLines(doc.lines)];
   const coops = cooperateLines(doc.lines);
-  const retention = RETENTIONS.find((r) => r.value === doc.retention)?.label ?? "-";
+  const execDay = ymdDot(doc.completed_at, true);
   return (
-    <article className={print ? "approval-print" : ""}>
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <p className="text-xs text-ink-muted">{ORG_NAME[doc.org_unit] ?? ORG_NAME.G1}</p>
-          <h2 className="mt-1 text-center text-2xl font-bold tracking-widest text-ink print:text-3xl">기 안 문</h2>
-        </div>
-        <table className="border-collapse bg-card" aria-label="결재 칸">
-          <tbody>
-            <tr>
-              <th className="w-6 border border-ink/60 px-1 text-xs font-semibold [writing-mode:vertical-rl]" scope="row">
-                결재
-              </th>
-              {cols.map((l) => (
-                <StampCell key={l.id} line={l} stampUrl={stampUrls[l.id]} showStamp={showStamp} />
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      </header>
+    <article className="approval-doc mx-auto max-w-[180mm] bg-white text-[14px] leading-relaxed text-ink">
+      <Letterhead />
+      <div className="mt-3 border-t-2 border-ink" />
 
-      {coops.length > 0 && (
-        <table className="mt-3 w-full border-collapse text-sm" aria-label="협조">
-          <tbody>
-            {coops.map((c) => (
-              <tr key={c.id}>
-                <th scope="row" className="w-16 border border-ink/40 bg-surface/60 px-2 py-1 text-xs font-semibold print:bg-transparent">
-                  협조
-                </th>
-                <td className="w-40 border border-ink/40 px-2 py-1">
-                  {c.approver_name} <span className="text-xs text-ink-muted">{c.approver_rank ?? ""}</span>
-                </td>
-                <td className="border border-ink/40 px-2 py-1">
-                  <span className="mr-2 text-xs text-ink-muted">[{cooperateLabel(c, doc.status)}]</span>
-                  {c.comment}
-                  {c.decided_at && <span className="ml-2 text-xs text-ink-muted">{fmt(c.decided_at)}</span>}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <dl className="mt-4 grid grid-cols-[4.5rem_1fr] gap-y-1">
+        <dt className="font-semibold">수신</dt>
+        <dd>{doc.recipient_text ?? "내부결재"}</dd>
+        <dt className="font-semibold">(경유)</dt>
+        <dd>{doc.via_text ?? ""}</dd>
+        <dt className="self-center font-semibold">제목</dt>
+        <dd className="text-lg font-bold">{doc.title}</dd>
+      </dl>
+      <div className="mt-2 border-t border-ink/70" />
 
-      <table className="mt-3 w-full border-collapse text-sm" aria-label="문서 정보">
-        <tbody>
-          <tr>
-            <th scope="row" className="w-24 border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              문서번호
-            </th>
-            <td className="border border-ink/40 px-2 py-1">{doc.doc_no_label ?? "(완료 때 부여)"}</td>
-            <th scope="row" className="w-24 border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              시행일자
-            </th>
-            <td className="border border-ink/40 px-2 py-1">{fmt(doc.completed_at, false) || "-"}</td>
-          </tr>
-          <tr>
-            <th scope="row" className="border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              기안자
-            </th>
-            <td className="border border-ink/40 px-2 py-1">
-              {doc.drafter_name}
-              {doc.drafter_department ? ` (${doc.drafter_department})` : ""}
-            </td>
-            <th scope="row" className="border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              기안일자
-            </th>
-            <td className="border border-ink/40 px-2 py-1">{fmt(doc.submitted_at ?? doc.created_at, false)}</td>
-          </tr>
-          <tr>
-            <th scope="row" className="border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              보존기간
-            </th>
-            <td className="border border-ink/40 px-2 py-1">{retention}</td>
-            <th scope="row" className="border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              공개 여부
-            </th>
-            <td className="border border-ink/40 px-2 py-1">{doc.visibility === "secret" ? "보안" : "공개"}</td>
-          </tr>
-          <tr>
-            <th scope="row" className="border border-ink/40 bg-surface/60 px-2 py-1 text-xs print:bg-transparent">
-              제목
-            </th>
-            <td colSpan={3} className="border border-ink/40 px-2 py-1 font-semibold">
-              {doc.title}
-            </td>
-          </tr>
-        </tbody>
-      </table>
+      {relatedText && <p className="mt-3">{relatedText}</p>}
+      <div className="approval-body mt-3 min-h-32" dangerouslySetInnerHTML={{ __html: doc.html }} />
 
-      <div className="approval-body mt-4 min-h-40 text-[15px]" dangerouslySetInnerHTML={{ __html: doc.html }} />
-
-      {doc.attachments.length > 0 && print && (
-        <div className="mt-6 text-sm">
-          <p className="font-semibold">붙임</p>
-          <ol className="list-decimal pl-6">
-            {doc.attachments.map((a) => (
-              <li key={a.path}>{a.name}</li>
+      {doc.attachments.length > 0 && (
+        <div className="mt-4 grid grid-cols-[3rem_1fr]">
+          <span className="font-semibold">붙임</span>
+          <ol className="space-y-0.5">
+            {doc.attachments.map((a, i) => (
+              <li key={a.path}>
+                {i + 1}. {a.name} 1부.{i === doc.attachments.length - 1 ? "  끝." : ""}
+              </li>
             ))}
           </ol>
         </div>
       )}
-      {print && <p className="mt-8 text-center text-lg font-bold tracking-widest">{ORG_NAME[doc.org_unit] ?? ORG_NAME.G1}</p>}
+
+      <div className="mt-10 border-t border-ink/70 pt-3 text-[13px]">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1" aria-label="결재">
+          {main.map((l) => (
+            <Slot key={l.id} l={l} stamps={stampUrls} postStamps={postStampUrls} show={showStamp} />
+          ))}
+        </p>
+        {coops.length > 0 && (
+          <p className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1" aria-label="협조">
+            <span className="font-semibold">협조</span>
+            {coops.map((c) => (
+              <span key={c.id} className="inline-flex items-center gap-1">
+                <span>{c.approver_rank}</span>
+                <span>{c.approver_name}</span>
+                {c.status === "approved" ? (
+                  <Stamp url={stampUrls[c.id]} name={c.approver_name} show={showStamp} />
+                ) : (
+                  <span className="text-[11px] text-ink-muted">{doc.status === "pending" ? "(의견 대기)" : "(미응답)"}</span>
+                )}
+              </span>
+            ))}
+          </p>
+        )}
+      </div>
+
+      <footer className="mt-3 border-t border-ink/70 pt-2 text-[12px] leading-6">
+        <p>
+          시행 {doc.doc_no_label ?? "(완료 때 부여)"} ({execDay || "      .  .  ."}) <span className="ml-6">접수</span>
+        </p>
+        <p>
+          {CENTER.address} / {CENTER.homepage}
+        </p>
+        <p>
+          전화 {CENTER.tel} / 전송 {CENTER.fax}
+          {drafterEmail ? ` / ${drafterEmail}` : ""} / {doc.visibility === "secret" ? "비공개" : "공개"}
+        </p>
+      </footer>
     </article>
   );
 }

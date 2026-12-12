@@ -10,6 +10,11 @@ import {
   canViewDoc,
   isDirectorRank,
   teamKey,
+  listStampOrder,
+  printFileName,
+  relatedBasisHtml,
+  relatedBasisText,
+  ymdDot,
   type Actor,
   type ApprovalDocState,
   type ApprovalLine,
@@ -282,6 +287,27 @@ const status = (d: ApprovalDocState, id: string) => d.lines.find((l) => l.id ===
   assert.equal(canViewDoc({ status: "approved", visibility: "secret", drafter_driver_id: "y" }, me, false), false, "보안 문서");
   assert.equal(canViewDoc({ status: "approved", visibility: "secret", drafter_driver_id: "y" }, me, true), true, "결재선·공람자는 보안 문서도");
   assert.equal(canViewDoc({ status: "draft", visibility: "public", drafter_driver_id: "y" }, { driverId: "z", isDirector: true }, true), false, "임시저장은 기안자만");
+}
+
+// --- 11) ERP 양식 표기 — 날짜·관련근거·PDF 파일 이름·결재 칸 차례 ---------------------
+{
+  assert.equal(ymdDot("2026-12-02T16:30:00Z"), "2026.12.03", "한국 시간 기준 날짜");
+  assert.equal(ymdDot("2026-12-03T01:00:00Z", true), "2026.12.03.");
+  assert.equal(ymdDot(null), "");
+  const ref = { doc_no_label: "동래26-1470", completed_at: "2026-12-03T02:00:00Z", title: "겨울 캠프 운영 계획" };
+  assert.equal(relatedBasisText(ref), "관련근거 : 동래26-1470(2026.12.03.)호 [겨울 캠프 운영 계획]");
+  assert.equal(relatedBasisHtml({ ...ref, title: "<b>x</b> & y" }), "<p>관련근거 : 동래26-1470(2026.12.03.)호 [&lt;b&gt;x&lt;/b&gt; &amp; y]</p>", "제목은 HTML 이스케이프");
+  assert.equal(
+    printFileName({ doc_no_label: "동래26-9001", title: "여름/캠프: 계획?", drafter_name: "김팀원", completed_at: "2026-12-11T03:00:00Z", submitted_at: null, created_at: "2026-12-10T00:00:00Z" }),
+    "동래26-9001_여름 캠프 계획_김팀원_20261211",
+    "번호_제목_기안자_YYYYMMDD, 파일 이름에 못 쓰는 글자 제거",
+  );
+  assert.equal(
+    printFileName({ doc_no_label: null, title: "초안", drafter_name: "김팀원", completed_at: null, submitted_at: null, created_at: "2026-12-10T00:00:00Z" }),
+    "미발번_초안_김팀원_20261210",
+  );
+  const d = freshDoc(true);
+  assert.deepEqual(listStampOrder(d.lines).map((l) => l.id), ["c1", "c2", "l1", "l2", "l3", "l4"], "협조 → 담당 → 결재 차례");
 }
 
 console.log("test-approval: ok");

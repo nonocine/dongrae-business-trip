@@ -2,12 +2,25 @@
 
 // 내부기안 본문 — 서식 있는 에디터(tiptap). 굵게·기울임·밑줄·제목·목록·정렬·표.
 //   저장은 HTML(서버가 sanitize-html 로 허용 태그만 남김).
+import { useEffect } from "react";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import TextAlign from "@tiptap/extension-text-align";
 import { TableKit } from "@tiptap/extension-table";
 
-export default function RichEditor({ initialHtml, onChange }: { initialHtml: string; onChange: (html: string) => void }) {
+// prependTop: 본문 맨 위에 넣을 문단(관련근거). key 가 바뀔 때마다 한 번 넣고,
+//   맨 위 문단이 이미 같은 머리말(prefix)로 시작하면 그 문단을 바꿉니다.
+export type PrependTop = { key: number; html: string; prefix: string };
+
+export default function RichEditor({
+  initialHtml,
+  onChange,
+  prependTop,
+}: {
+  initialHtml: string;
+  onChange: (html: string) => void;
+  prependTop?: PrependTop | null;
+}) {
   const editor = useEditor({
     extensions: [
       StarterKit.configure({ link: false, codeBlock: false, code: false, heading: { levels: [2, 3, 4] } }),
@@ -27,6 +40,14 @@ export default function RichEditor({ initialHtml, onChange }: { initialHtml: str
     },
     onUpdate: ({ editor: e }) => onChange(e.getHTML()),
   });
+
+  useEffect(() => {
+    if (!editor || !prependTop) return;
+    const first = editor.state.doc.firstChild;
+    const chain = editor.chain();
+    if (first && first.textContent.startsWith(prependTop.prefix)) chain.deleteRange({ from: 0, to: first.nodeSize });
+    chain.insertContentAt(0, prependTop.html).run();
+  }, [editor, prependTop]);
 
   return (
     <div className="rounded-lg border border-line bg-card">

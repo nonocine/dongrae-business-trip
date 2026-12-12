@@ -29,11 +29,12 @@ export default async function NewApprovalPage({ searchParams }: { searchParams: 
   if (id && !doc) return shell(<p className={noticeError}>문서를 찾을 수 없습니다.</p>);
   if (doc && (doc.drafter_driver_id !== me.driverId || doc.status !== "draft")) redirect(`/approvals/${doc.id}`);
 
-  const [defaults, templates, programs, rounds] = await Promise.all([
+  const [defaults, templates, programs, rounds, rel] = await Promise.all([
     composeDefaults(me, doc),
     loadActiveTemplates(),
     loadProgramOptions(),
     doc?.business_program_id ? loadRoundOptions(doc.business_program_id) : Promise.resolve([]),
+    doc?.related_document_id ? loadDoc(doc.related_document_id).catch(() => null) : Promise.resolve(null),
   ]);
 
   return shell(
@@ -53,6 +54,9 @@ export default async function NewApprovalPage({ searchParams }: { searchParams: 
               round_id: doc.round_id,
               attachments: doc.attachments,
               related_document_id: doc.related_document_id,
+              related: rel
+                ? { id: rel.id, doc_no_label: rel.doc_no_label, title: rel.title, completed_at: rel.completed_at, drafter_name: rel.drafter_name, approved: rel.status === "approved" }
+                : null,
             }
           : null
       }

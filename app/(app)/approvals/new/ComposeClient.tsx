@@ -7,13 +7,15 @@ import { useRouter } from "next/navigation";
 import dynamic from "next/dynamic";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import Button from "@/app/components/Button";
-import { DOC_SUBTYPE_LABEL, ORG_UNITS, RETENTIONS, type DocSubtype, type OrgUnit, type Retention } from "@/lib/approval";
-import type { Attachment, LineTemplate } from "@/lib/approvalServer";
+import { DOC_SUBTYPE_LABEL, ORG_UNITS, RETENTIONS, relatedBasisHtml, relatedBasisText, ymdDot, type DocSubtype, type OrgUnit, type Retention } from "@/lib/approval";
+import type { PrependTop } from "../RichEditor";
+import type { Attachment, LineTemplate, RelatedPick } from "@/lib/approvalServer";
 import { cardCls, inputCls, labelCls, noticeError, noticeSuccess, noticeWarning } from "@/lib/ui";
 import {
   confirmAttachment,
   deleteApprovalDraft,
   dropAttachment,
+  findRelatedDocs,
   getRoundOptions,
   prepareAttachment,
   saveApprovalDraft,
@@ -38,6 +40,7 @@ type DocInit = {
   round_id: string | null;
   attachments: Attachment[];
   related_document_id: string | null;
+  related: (RelatedPick & { approved: boolean }) | null; // 관련근거(완료 문서) 또는 재기안 원문서
 };
 type Props = {
   me: { id: string; name: string; rank: string | null; department: string | null; hasStamp: boolean };
@@ -75,6 +78,12 @@ export default function ComposeClient(p: Props) {
   const [viewers, setViewers] = useState<string[]>(p.initialViewers);
   const [attachments, setAttachments] = useState<Attachment[]>(p.doc?.attachments ?? []);
   const [uploading, setUploading] = useState(false);
+  const [relatedId, setRelatedId] = useState<string | null>(p.doc?.related_document_id ?? null);
+  const [relatedPick, setRelatedPick] = useState<RelatedPick | null>(p.doc?.related?.approved ? p.doc.related : null);
+  const [relQ, setRelQ] = useState("");
+  const [relHits, setRelHits] = useState<RelatedPick[] | null>(null);
+  const [prepend, setPrepend] = useState<PrependTop | null>(null);
+  const resubmitOf = p.doc?.related && !p.doc.related.approved ? p.doc.related : null;
   const busy = pending || uploading;
 
   const byId = new Map(p.staff.map((s) => [s.id, s]));
@@ -88,6 +97,7 @@ export default function ComposeClient(p: Props) {
     org_unit: orgUnit,
     business_program_id: programId || null,
     round_id: roundId || null,
+    related_document_id: relatedId,
     approvers: approvers.filter(Boolean),
     cooperators,
     viewers,
@@ -136,6 +146,20 @@ export default function ComposeClient(p: Props) {
         const r = await getRoundOptions(id);
         if (r.ok) setRounds(r.rounds);
       });
+  };
+
+  const searchRelated = () =>
+    start(async () => {
+      const r = await findRelatedDocs(relQ);
+      if (!r.ok) return setMsg({ ok: false, text: r.message });
+      setRelHits(r.docs);
+    });
+  const pickRelated = (d: RelatedPick) => {
+    setRelatedId(d.id);
+    setRelatedPick(d);
+    setRelHits(null);
+    // 본문 맨 위에 '관련근거 : 동래26-1470(2026.12.03.)호 [제목]' — 이미 있으면 바꿈.
+    setPrepend((prev) => ({ key: (prev?.key ?? 0) + 1, html: relatedBasisHtml(d), prefix: "관련근거" }));
   };
 
   const applyTemplate = (id: string) => {
@@ -194,7 +218,7 @@ export default function ComposeClient(p: Props) {
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-bold text-ink">{p.doc ? "내부기안 이어 쓰기" : "내부기안 작성"}</h1>
         {p.doc?.subtype === "round_report" && <span className="rounded bg-surface px-2 py-0.5 text-xs text-ink-muted">{DOC_SUBTYPE_LABEL.round_report}</span>}
-        {p.doc?.related_document_id && <span className="rounded bg-surface px-2 py-0.5 text-xs text-ink-muted">재기안</span>}
+        {resubmitOf && <span className="rounded bg-surface px-2 py-0.5 text-xs text-ink-muted">재기안 — 원문서 「{resubmitOf.title}」</span>}
       </div>
       {!p.me.hasStamp && <p className={noticeWarning}>등록된 도장이 없어 결재 칸에 이름이 들어갑니다(내 정보 &gt; 도장 등록).</p>}
 
@@ -204,9 +228,61 @@ export default function ComposeClient(p: Props) {
           <input className={inputCls} value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} placeholder="예: 2027년 여름 캠프 운영 계획" />
         </label>
         <div>
+          <span className={labelCls}>관련근거(선택 — 이전 결재 문서)</span>
+          {relatedPick && (
+            <p className="mt-1 flex flex-wrap items-center gap-2 text-sm">
+              <span className="rounded bg-navy-soft px-2 py-0.5 text-navy">{relatedBasisText(relatedPick)}</span>
+              <button
+                type="button"
+                className="text-xs text-stamp hover:underline"
+                onClick={() => {
+                  setRelatedPick(null);
+                  setRelatedId(resubmitOf?.id ?? null);
+                }}
+              >
+                연결 빼기(본문 글은 직접 지우세요)
+              </button>
+            </p>
+          )}
+          <div className="mt-1 flex gap-2">
+            <input
+              className={`${inputCls} mt-0`}
+              value={relQ}
+              placeholder="제목·문서번호(동래26-…)·기안자로 찾기"
+              aria-label="관련근거 문서 찾기"
+              onChange={(e) => setRelQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  searchRelated();
+                }
+              }}
+            />
+            <Button variant="secondary" type="button" disabled={busy} onClick={searchRelated}>
+              찾기
+            </Button>
+          </div>
+          {relHits && (
+            <ul className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-line text-sm">
+              {relHits.length === 0 && <li className="px-3 py-2 text-ink-muted">맞는 완료 문서가 없습니다.</li>}
+              {relHits.map((d) => (
+                <li key={d.id}>
+                  <button type="button" className="w-full px-3 py-1.5 text-left hover:bg-surface" onClick={() => pickRelated(d)}>
+                    <span className="font-semibold">{d.doc_no_label ?? "번호 없음"}</span>
+                    <span className="ml-2">{d.title}</span>
+                    <span className="ml-2 text-xs text-ink-muted">
+                      {d.drafter_name} · {ymdDot(d.completed_at)}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div>
           <span className={labelCls}>본문</span>
           <div className="mt-1">
-            <RichEditor initialHtml={p.doc?.html ?? ""} onChange={setHtml} />
+            <RichEditor initialHtml={p.doc?.html ?? ""} onChange={setHtml} prependTop={prepend} />
           </div>
         </div>
         <div>

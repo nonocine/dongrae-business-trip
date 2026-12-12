@@ -19,7 +19,9 @@ import {
   saveDraft,
   saveRule,
   saveTemplate,
+  searchRelatedDocs,
   signAttachmentUpload,
+  type RelatedPick,
   type DraftInput,
 } from "@/lib/approvalServer";
 
@@ -141,6 +143,17 @@ export async function openAttachment(docId: string, path: string): Promise<Resul
     return url ? { ok: true, url } : { ok: false, message: "첨부를 열 수 없습니다." };
   } catch (e) {
     return fail(e, "첨부를 열지 못했습니다.");
+  }
+}
+
+// 관련근거 고르기 — 내가 볼 수 있는 완료 문서(제목·번호·기안자 검색).
+export async function findRelatedDocs(text: string): Promise<Result<{ docs: RelatedPick[] }>> {
+  try {
+    const me = await resolveApprovalMe();
+    if (!me) return NO_ME;
+    return { ok: true, docs: await searchRelatedDocs(me, String(text ?? "").slice(0, 60)) };
+  } catch (e) {
+    return fail(e, "문서를 찾지 못했습니다.");
   }
 }
 

@@ -295,7 +295,7 @@ export function approvalTasks(c: ApprovalCounts): PendingTask[] {
     ["approvalTurn", c.turn, "/approvals?tab=turn"],
     ["approvalPostConfirm", c.postConfirm, "/approvals?tab=postConfirm"],
     ["approvalCooperate", c.cooperate, "/approvals?tab=cooperate"],
-    ["approvalRejected", c.rejectedMine, "/approvals?tab=mine&status=rejected"],
+    ["approvalRejected", c.rejectedMine, "/approvals?tab=rejected"],
     ["approvalViewer", c.viewer, "/approvals?tab=viewer"],
   ];
   return rows.filter(([, n]) => n > 0).map(([kind, count, href]) => ({ kind, label: PENDING_TASK_LABEL[kind], count, names: [], href }));

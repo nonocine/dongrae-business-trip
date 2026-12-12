@@ -12,7 +12,7 @@ import { currentAssignment } from "@/lib/appointments";
 import { kstTodayYmd } from "@/lib/trainings";
 import { sendSlackDM } from "@/lib/slack";
 import { APP_BASE_URL } from "@/lib/pendingDigest";
-import { docsByIds, LIST_COLS, loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/approvalCounts";
+import { loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/approvalCounts";
 import {
   availableActions,
   canViewDoc,
@@ -29,6 +29,7 @@ import {
   type DocSubtype,
   type EngineRules,
   type InboxKey,
+  YEAR_FILTERED_TABS,
   type Notify,
   type OrgUnit,
   type Retention,
@@ -149,6 +150,9 @@ export type ApprovalDoc = {
   business_program_id: string | null;
   round_id: string | null;
   attachments: Attachment[];
+  is_electronic: boolean;
+  recipient_text: string | null; // 수신(비면 '내부결재')
+  via_text: string | null; // (경유)
   submitted_at: string | null;
   completed_at: string | null;
   withdrawn_at: string | null;
@@ -158,7 +162,7 @@ export type ApprovalDoc = {
   viewers: { driver_id: string; name: string; read_at: string | null }[];
 };
 const DOC_COLS =
-  "id, org_unit, fiscal_year, doc_type, doc_subtype, title, body, body_fields, visibility, retention, status, doc_no_label, drafter_driver_id, drafter_name, drafter_department, related_document_id, business_program_id, round_id, attachments, submitted_at, completed_at, withdrawn_at, created_at, updated_at";
+  "id, org_unit, fiscal_year, doc_type, doc_subtype, title, body, body_fields, visibility, retention, status, doc_no_label, drafter_driver_id, drafter_name, drafter_department, related_document_id, business_program_id, round_id, attachments, is_electronic, recipient_text, via_text, submitted_at, completed_at, withdrawn_at, created_at, updated_at";
 const LINE_COLS =
   "id, seq, role, slot_label, approver_driver_id, approver_name, approver_rank, status, acted_as, decided_at, comment, stamp_path, proxy_for_driver_id, proxy_for_name, post_confirmed_at, skip_reason";
 
@@ -185,6 +189,9 @@ function toDoc(r: Raw, lines: ApprovalLine[], viewers: ApprovalDoc["viewers"]): 
     business_program_id: str(r.business_program_id),
     round_id: str(r.round_id),
     attachments: Array.isArray(r.attachments) ? (r.attachments as Attachment[]) : [],
+    is_electronic: r.is_electronic !== false,
+    recipient_text: str(r.recipient_text)?.trim() || null,
+    via_text: str(r.via_text)?.trim() || null,
     submitted_at: str(r.submitted_at),
     completed_at: str(r.completed_at),
     withdrawn_at: str(r.withdrawn_at),
@@ -270,6 +277,10 @@ export type ApprovalView = {
   events: ApprovalEvent[];
   actions: ActionKind[];
   stampUrls: Record<string, string>; // line id → URL
+  // 대결된 줄의 원 결재자가 후결 확인했으면 그 사람 도장(line id → URL).
+  postStampUrls: Record<string, string>;
+  drafterEmail: string | null; // 시행문 맨 아래 — 기안자 이메일
+  related: (RelatedPick & { visible: boolean }) | null; // 관련근거 문서
   finalRank: string | null;
   canEdit: boolean; // 임시저장 문서의 기안자
   canResubmit: boolean;
@@ -283,26 +294,48 @@ export async function loadApprovalView(id: string, me: ApprovalMe): Promise<Appr
   if (!canViewDoc(doc, me, isInvolved(doc, me.driverId))) return "forbidden";
   const [events, rules] = await Promise.all([loadEvents(doc.id), engineRules(doc)]);
   const actor = { driverId: me.driverId, name: me.name, rank: me.rank, stampPath: me.stampPath };
-  const stampPaths = doc.lines.filter((l) => l.stamp_path && (l.status === "approved")).map((l) => [l.id, l.stamp_path!] as const);
+  const stampPaths = doc.lines.filter((l) => l.stamp_path && l.status === "approved").map((l) => [l.id, l.stamp_path!] as const);
+  // 후결 — 원 결재자(proxy_for)의 지금 도장.
+  const postIds = doc.lines.filter((l) => l.acted_as === "proxy" && l.post_confirmed_at && l.proxy_for_driver_id).map((l) => l.proxy_for_driver_id!);
+  const peopleIds = [...new Set([...postIds, ...(doc.drafter_driver_id ? [doc.drafter_driver_id] : [])])];
+  const { data: profs } = peopleIds.length
+    ? await supabaseAdmin.from("employee_profiles").select("driver_id, stamp_path, email").in("driver_id", peopleIds)
+    : { data: [] as Raw[] };
+  const prof = new Map(((profs ?? []) as Raw[]).map((p) => [String(p.driver_id), p]));
+  const postPaths = doc.lines
+    .filter((l) => l.acted_as === "proxy" && l.post_confirmed_at && l.proxy_for_driver_id)
+    .map((l) => [l.id, str(prof.get(l.proxy_for_driver_id!)?.stamp_path)] as const);
+  const signed = await signStamps([...stampPaths.map((x) => x[1]), ...postPaths.map((x) => x[1])]);
   const stampUrls: Record<string, string> = {};
-  if (stampPaths.length) {
-    const { data } = await supabaseAdmin.storage.from(HR_BUCKET).createSignedUrls([...new Set(stampPaths.map((x) => x[1]))], 600);
-    const byPath = new Map((data ?? []).filter((x) => x.signedUrl && x.path).map((x) => [x.path!, x.signedUrl]));
-    for (const [lineId, p] of stampPaths) if (byPath.get(p)) stampUrls[lineId] = byPath.get(p)!;
-  }
+  for (const [lineId, p] of stampPaths) if (signed.get(p)) stampUrls[lineId] = signed.get(p)!;
+  const postStampUrls: Record<string, string> = {};
+  for (const [lineId, p] of postPaths) if (p && signed.get(p)) postStampUrls[lineId] = signed.get(p)!;
   // 공람자가 열면 읽음 표시(완료 문서).
   if (doc.status === "approved" && doc.viewers.some((v) => v.driver_id === me.driverId && !v.read_at)) {
     await supabaseAdmin.from("approval_viewers").update({ read_at: new Date().toISOString() }).eq("document_id", doc.id).eq("driver_id", me.driverId);
   }
-  const [round, program] = await Promise.all([
+  const [round, program, rel] = await Promise.all([
     doc.round_id ? supabaseAdmin.from("business_rounds").select("id, title").eq("id", doc.round_id).maybeSingle() : Promise.resolve({ data: null }),
     doc.business_program_id ? supabaseAdmin.from("business_programs").select("id, name").eq("id", doc.business_program_id).maybeSingle() : Promise.resolve({ data: null }),
+    doc.related_document_id ? loadDoc(doc.related_document_id).catch(() => null) : Promise.resolve(null),
   ]);
   return {
     doc,
     events,
     actions: availableActions(stateOf(doc), actor, rules),
     stampUrls,
+    postStampUrls,
+    drafterEmail: doc.drafter_driver_id ? (str(prof.get(doc.drafter_driver_id)?.email) ?? null) : null,
+    related: rel
+      ? {
+          id: rel.id,
+          doc_no_label: rel.doc_no_label,
+          title: rel.title,
+          completed_at: rel.completed_at,
+          drafter_name: rel.drafter_name,
+          visible: canViewDoc(rel, me, isInvolved(rel, me.driverId)),
+        }
+      : null,
     finalRank: rules.finalRank,
     canEdit: doc.status === "draft" && doc.drafter_driver_id === me.driverId,
     canResubmit: (doc.status === "rejected" || doc.status === "withdrawn") && doc.drafter_driver_id === me.driverId,
@@ -381,6 +414,7 @@ export type DraftInput = {
   org_unit: OrgUnit;
   business_program_id: string | null;
   round_id: string | null;
+  related_document_id?: string | null; // 관련근거(완료 문서)
   approvers: string[]; // 결재 순서대로(drivers.id)
   cooperators: string[];
   viewers: string[];
@@ -402,6 +436,17 @@ export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id
   for (const x of [...approvers, ...cooperators, ...viewers]) if (!known.has(x)) return { error: "재직 중이 아닌 사람이 결재선에 있습니다." };
 
   let docId = input.id && isUuid(input.id) ? input.id : null;
+  // 관련근거 — 내가 볼 수 있는 완료 문서만.
+  let relatedId: string | null = null;
+  if (isUuid(input.related_document_id) && input.related_document_id !== docId) {
+    const rel = await loadDoc(input.related_document_id);
+    // 재기안 문서는 원문서(반려·회수)를 이미 관련 문서로 들고 있어 그대로 둡니다.
+    const { data: curRel } = docId ? await supabaseAdmin.from("approval_documents").select("related_document_id").eq("id", docId).maybeSingle() : { data: null };
+    const keep = !!rel && (curRel as { related_document_id?: string | null } | null)?.related_document_id === rel.id;
+    if (!rel || (!keep && (rel.status !== "approved" || !canViewDoc(rel, me, isInvolved(rel, me.driverId)))))
+      return { error: "관련근거 문서를 볼 수 없거나 완료되지 않았습니다." };
+    relatedId = rel.id;
+  }
   const fields = {
     title,
     body: htmlToText(html),
@@ -410,6 +455,7 @@ export async function saveDraft(me: ApprovalMe, input: DraftInput): Promise<{ id
     org_unit: input.org_unit === "G3" ? "G3" : "G1",
     business_program_id: isUuid(input.business_program_id) ? input.business_program_id : null,
     round_id: isUuid(input.round_id) ? input.round_id : null,
+    related_document_id: relatedId,
     drafter_department: me.department,
     updated_at: new Date().toISOString(),
   };
@@ -599,6 +645,10 @@ export async function attachmentUrl(me: ApprovalMe, docId: string, path: string)
 // ---------------------------------------------------------------------
 // 결재함
 // ---------------------------------------------------------------------
+export type ListLine = Pick<
+  ApprovalLine,
+  "id" | "seq" | "role" | "slot_label" | "approver_name" | "approver_rank" | "status" | "acted_as" | "decided_at" | "proxy_for_name" | "post_confirmed_at" | "skip_reason"
+> & { stampUrl: string | null };
 export type InboxRow = {
   id: string;
   title: string;
@@ -606,84 +656,182 @@ export type InboxRow = {
   status: DocStatus;
   doc_no_label: string | null;
   drafter_name: string | null;
-  date: string | null;
-  current: string | null; // 지금 결재할 사람
-  tag: string | null; // 대결 가능 · 읽지 않음 등
+  date: string | null; // 기안일(상신, 없으면 작성)
+  completed_at: string | null;
+  electronic: boolean;
+  secret: boolean;
+  external: boolean; // 수신처가 있으면 외부(대외) 문서, 없으면 내부결재
+  retention: string | null;
+  tag: string | null; // 대결 가능 · 읽지 않음 · 후결 대기
+  lines: ListLine[];
 };
 
-async function currentApprovers(ids: string[]): Promise<Map<string, string>> {
-  if (!ids.length) return new Map();
-  const { data } = await supabaseAdmin.from("approval_lines").select("target_id, approver_name").eq("target_kind", "document").eq("role", "approve").eq("status", "pending").in("target_id", ids);
-  return new Map(((data ?? []) as Raw[]).map((r) => [String(r.target_id), String(r.approver_name ?? "")]));
+const ROW_COLS =
+  "id, title, doc_subtype, status, doc_no_label, drafter_name, drafter_driver_id, submitted_at, completed_at, created_at, updated_at, visibility, fiscal_year, is_electronic, recipient_text, retention";
+const LIST_LINE_COLS = "id, target_id, seq, role, slot_label, approver_name, approver_rank, status, acted_as, decided_at, proxy_for_name, post_confirmed_at, skip_reason, stamp_path";
+const LIST_MAX = 500;
+
+// 도장 이미지 — 경로 묶음을 한 번에 짧은 서명 URL 로(같은 도장은 한 번만).
+async function signStamps(paths: (string | null | undefined)[]): Promise<Map<string, string>> {
+  const uniq = [...new Set(paths.filter((p): p is string => !!p))];
+  if (!uniq.length) return new Map();
+  const { data } = await supabaseAdmin.storage.from(HR_BUCKET).createSignedUrls(uniq, 1800);
+  const out = new Map<string, string>();
+  for (const x of data ?? []) if (x.path && x.signedUrl) out.set(x.path, x.signedUrl);
+  return out;
 }
 
-function row(r: Raw, cur: Map<string, string>, tag: string | null = null): InboxRow {
-  return {
+async function withLines(raws: Raw[], tags: Map<string, string>): Promise<InboxRow[]> {
+  const ids = raws.map((r) => String(r.id));
+  const lineRows: Raw[] = [];
+  for (let i = 0; i < ids.length; i += 150) {
+    const { data, error } = await supabaseAdmin
+      .from("approval_lines")
+      .select(LIST_LINE_COLS)
+      .eq("target_kind", "document")
+      .eq("phase", "main")
+      .in("target_id", ids.slice(i, i + 150))
+      .order("seq");
+    if (error) throw new Error(error.message);
+    lineRows.push(...((data ?? []) as Raw[]));
+  }
+  const stamps = await signStamps(lineRows.filter((l) => l.status === "approved").map((l) => str(l.stamp_path)));
+  const byDoc = new Map<string, ListLine[]>();
+  for (const l of lineRows) {
+    const key = String(l.target_id);
+    const path = str(l.stamp_path);
+    const { target_id: _t, stamp_path: _s, ...rest } = l;
+    void _t;
+    void _s;
+    const ll = { ...(rest as unknown as Omit<ListLine, "stampUrl">), stampUrl: l.status === "approved" && path ? (stamps.get(path) ?? null) : null };
+    (byDoc.get(key) ?? byDoc.set(key, []).get(key)!).push(ll);
+  }
+  return raws.map((r) => ({
     id: String(r.id),
     title: String(r.title ?? ""),
     subtype: r.doc_subtype === "round_report" ? "round_report" : "general",
     status: String(r.status) as DocStatus,
     doc_no_label: str(r.doc_no_label),
     drafter_name: str(r.drafter_name),
-    date: str(r.completed_at) ?? str(r.submitted_at) ?? str(r.updated_at),
-    current: cur.get(String(r.id)) ?? null,
-    tag,
+    date: str(r.submitted_at) ?? str(r.created_at),
+    completed_at: str(r.completed_at),
+    electronic: r.is_electronic !== false,
+    secret: r.visibility === "secret",
+    external: !!String(r.recipient_text ?? "").trim(),
+    retention: str(r.retention),
+    tag: tags.get(String(r.id)) ?? null,
+    lines: byDoc.get(String(r.id)) ?? [],
+  }));
+}
+
+async function rowsByIds(ids: string[], status?: DocStatus): Promise<Raw[]> {
+  const uniq = [...new Set(ids)];
+  const out: Raw[] = [];
+  for (let i = 0; i < uniq.length; i += 150) {
+    let q = supabaseAdmin.from("approval_documents").select(ROW_COLS).in("id", uniq.slice(i, i + 150));
+    if (status) q = q.eq("status", status);
+    const { data, error } = await q;
+    if (error) throw new Error(error.message);
+    out.push(...((data ?? []) as Raw[]));
+  }
+  return out;
+}
+
+// 내가 결재선(결재·협조·기안·대결된 원 결재자)·공람에 든 문서 id.
+async function involvedIds(driverId: string): Promise<{ lines: Set<string>; viewers: Set<string> }> {
+  const [l1, l2, v] = await Promise.all([
+    supabaseAdmin.from("approval_lines").select("target_id").eq("target_kind", "document").eq("approver_driver_id", driverId).limit(5000),
+    supabaseAdmin.from("approval_lines").select("target_id").eq("target_kind", "document").eq("proxy_for_driver_id", driverId).limit(5000),
+    supabaseAdmin.from("approval_viewers").select("document_id").eq("driver_id", driverId).limit(5000),
+  ]);
+  for (const q of [l1, l2, v]) if (q.error) throw new Error(q.error.message);
+  return {
+    lines: new Set([...((l1.data ?? []) as Raw[]), ...((l2.data ?? []) as Raw[])].map((x) => String(x.target_id))),
+    viewers: new Set(((v.data ?? []) as Raw[]).map((x) => String(x.document_id))),
   };
 }
 
-export async function loadInbox(
-  me: ApprovalMe,
-  tab: InboxKey,
-  f: { year?: number; subtype?: string; q?: string; mineStatus?: string } = {},
-): Promise<InboxRow[]> {
-  const refs = await myInboxRefs(me.driverId);
-  if (tab === "turn") {
-    const rows = await docsByIds([...refs.turn, ...refs.proxy], "pending");
-    const cur = await currentApprovers(rows.map((r) => String(r.id)));
-    return rows.map((r) => row(r, cur, refs.turn.includes(String(r.id)) ? null : "대결 가능"));
-  }
-  if (tab === "cooperate") {
-    const rows = await docsByIds(refs.cooperate, "pending");
-    return rows.map((r) => row(r, new Map(), "협조"));
-  }
-  if (tab === "viewer") {
-    const unread = new Set(refs.viewers.filter((v) => !v.read_at).map((v) => v.document_id));
-    const rows = await docsByIds(refs.viewers.map((v) => v.document_id), "approved");
-    return rows.map((r) => row(r, new Map(), unread.has(String(r.id)) ? "읽지 않음" : null)).sort((a, b) => Number(!!b.tag) - Number(!!a.tag));
-  }
-  if (tab === "postConfirm") {
-    const rows = await docsByIds(refs.post);
-    return rows.map((r) => row(r, new Map(), "후결 대기"));
-  }
-  if (tab === "mine") {
-    let q = supabaseAdmin.from("approval_documents").select(LIST_COLS).eq("drafter_driver_id", me.driverId);
-    if (f.mineStatus && ["draft", "pending", "approved", "rejected", "withdrawn"].includes(f.mineStatus)) q = q.eq("status", f.mineStatus);
-    const { data, error } = await q.order("updated_at", { ascending: false }).limit(300);
+const byNewest = (a: Raw, b: Raw) =>
+  String(b.submitted_at ?? b.created_at ?? "").localeCompare(String(a.submitted_at ?? a.created_at ?? ""));
+
+export type InboxFilters = { year?: number; q?: string };
+
+// 결재함 한 갈래의 목록(최근 것부터). 연도는 all·mine·rejected·done 에만, 검색(제목·번호·기안자)은 모든 갈래에.
+export async function loadInbox(me: ApprovalMe, tab: InboxKey, f: InboxFilters = {}): Promise<InboxRow[]> {
+  const tags = new Map<string, string>();
+  let raws: Raw[] = [];
+  const year = f.year && YEAR_FILTERED_TABS.has(tab) ? f.year : undefined;
+
+  if (tab === "turn" || tab === "cooperate" || tab === "viewer" || tab === "postConfirm") {
+    const refs = await myInboxRefs(me.driverId);
+    if (tab === "turn") {
+      raws = await rowsByIds([...refs.turn, ...refs.proxy], "pending");
+      const mine = new Set(refs.turn);
+      for (const r of raws) if (!mine.has(String(r.id))) tags.set(String(r.id), "대결 가능");
+    } else if (tab === "cooperate") {
+      raws = await rowsByIds(refs.cooperate, "pending");
+    } else if (tab === "viewer") {
+      raws = await rowsByIds(refs.viewers.map((v) => v.document_id), "approved");
+      for (const v of refs.viewers) if (!v.read_at) tags.set(v.document_id, "읽지 않음");
+    } else {
+      raws = await rowsByIds(refs.post);
+      for (const r of raws) tags.set(String(r.id), "후결 대기");
+    }
+  } else if (tab === "mine" || tab === "rejected") {
+    let q = supabaseAdmin.from("approval_documents").select(ROW_COLS).eq("drafter_driver_id", me.driverId);
+    if (tab === "rejected") q = q.eq("status", "rejected");
+    if (year) q = q.eq("fiscal_year", year);
+    const { data, error } = await q.order("updated_at", { ascending: false }).limit(LIST_MAX);
     if (error) throw new Error(error.message);
-    const rows = (data ?? []) as Raw[];
-    const cur = await currentApprovers(rows.filter((r) => r.status === "pending").map((r) => String(r.id)));
-    return rows.map((r) => row(r, cur));
-  }
-  // 완료 보관함 — 공개 문서 + 내가 관여한 보안 문서(관장은 전부).
-  let q = supabaseAdmin.from("approval_documents").select(LIST_COLS).eq("status", "approved");
-  if (f.year) q = q.eq("fiscal_year", f.year);
-  if (f.subtype === "general" || f.subtype === "round_report") q = q.eq("doc_subtype", f.subtype);
-  if (f.q?.trim()) q = q.ilike("title", `%${f.q.trim().replace(/[%_,()]/g, " ")}%`);
-  const { data, error } = await q.order("completed_at", { ascending: false }).limit(300);
-  if (error) throw new Error(error.message);
-  const rows = (data ?? []) as Raw[];
-  const secret = rows.filter((r) => r.visibility === "secret" && r.drafter_driver_id !== me.driverId).map((r) => String(r.id));
-  let allowed = new Set<string>();
-  if (secret.length && !me.isDirector) {
-    const [{ data: ls }, { data: vs }] = await Promise.all([
-      supabaseAdmin.from("approval_lines").select("target_id").eq("target_kind", "document").in("target_id", secret).or(`approver_driver_id.eq.${me.driverId},proxy_for_driver_id.eq.${me.driverId}`),
-      supabaseAdmin.from("approval_viewers").select("document_id").eq("driver_id", me.driverId).in("document_id", secret),
+    raws = (data ?? []) as Raw[];
+  } else {
+    // all · done — 내가 기안했거나 결재선·공람에 든 문서 + (all 이면) 공개 완료 문서. 관장은 임시저장 말고 전부.
+    const inv = await involvedIds(me.driverId);
+    const ids = [...new Set([...inv.lines, ...(tab === "all" ? inv.viewers : [])])];
+    const [own, linked, open] = await Promise.all([
+      (async () => {
+        let q = supabaseAdmin.from("approval_documents").select(ROW_COLS).eq("drafter_driver_id", me.driverId);
+        if (tab === "done") q = q.eq("status", "approved");
+        if (year) q = q.eq("fiscal_year", year);
+        const { data, error } = await q.limit(LIST_MAX);
+        if (error) throw new Error(error.message);
+        return (data ?? []) as Raw[];
+      })(),
+      rowsByIds(ids, tab === "done" ? "approved" : undefined),
+      (async () => {
+        if (tab !== "all") return [] as Raw[];
+        let q = supabaseAdmin.from("approval_documents").select(ROW_COLS);
+        q = me.isDirector ? q.neq("status", "draft") : q.eq("status", "approved").eq("visibility", "public");
+        if (year) q = q.eq("fiscal_year", year);
+        const { data, error } = await q.order("updated_at", { ascending: false }).limit(LIST_MAX);
+        if (error) throw new Error(error.message);
+        return (data ?? []) as Raw[];
+      })(),
     ]);
-    allowed = new Set([...((ls ?? []) as Raw[]).map((x) => String(x.target_id)), ...((vs ?? []) as Raw[]).map((x) => String(x.document_id))]);
+    const seen = new Map<string, Raw>();
+    for (const r of [...own, ...linked, ...open]) {
+      // 남의 임시저장은 결재선에 들어 있어도 안 보임.
+      if (r.status === "draft" && r.drafter_driver_id !== me.driverId) continue;
+      if (year && Number(r.fiscal_year) !== year) continue;
+      seen.set(String(r.id), r);
+    }
+    raws = [...seen.values()];
   }
+
+  const q = (f.q ?? "").trim().toLowerCase();
+  if (q) raws = raws.filter((r) => [r.title, r.doc_no_label, r.drafter_name].some((v) => String(v ?? "").toLowerCase().includes(q)));
+  raws.sort(byNewest);
+  return withLines(raws.slice(0, LIST_MAX), tags);
+}
+
+// 관련근거 고르기 — 내가 볼 수 있는 완료 문서를 제목·번호로 찾기(최근 것부터 20건).
+export type RelatedPick = { id: string; doc_no_label: string | null; title: string; completed_at: string | null; drafter_name: string | null };
+export async function searchRelatedDocs(me: ApprovalMe, text: string): Promise<RelatedPick[]> {
+  const rows = await loadInbox(me, "all", { q: text });
   return rows
-    .filter((r) => r.visibility !== "secret" || me.isDirector || r.drafter_driver_id === me.driverId || allowed.has(String(r.id)))
-    .map((r) => row(r, new Map(), r.visibility === "secret" ? "보안" : null));
+    .filter((r) => r.status === "approved")
+    .slice(0, 20)
+    .map((r) => ({ id: r.id, doc_no_label: r.doc_no_label, title: r.title, completed_at: r.completed_at, drafter_name: r.drafter_name }));
 }
 
 // ---------------------------------------------------------------------

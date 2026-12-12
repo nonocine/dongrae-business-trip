@@ -7,7 +7,7 @@
 --   판단(누가 무엇을 할 수 있는가 · 다음 상태)은 서버 TS(lib/approval.ts — 단위 테스트
 --   scripts/test-approval.ts)에서 하고, 이 함수는 그 결과를 '한 묶음(한 트랜잭션)'으로 반영합니다:
 --     문서 잠금(for update) → 버전(updated_at) 확인(동시 처리 방지) → 결재 줄·문서 수정 →
---     (마지막 결재면) 문서번호 발번 '내부 YYYY-NNNN'(doc_number_next) → 이력(approval_events) → 감사(audit_logs).
+--     (마지막 결재면) 문서번호 발번 '동래YY-N'(doc_number_next) → 이력(approval_events) → 감사(audit_logs).
 -- =====================================================================
 
 create or replace function public.approval_apply(
@@ -61,7 +61,7 @@ begin
   if p_issue_number then
     if d.doc_no is not null then raise exception 'approval_already_numbered'; end if;
     v_no := public.doc_number_next('app', d.fiscal_year, d.doc_type);
-    v_label := '내부 ' || d.fiscal_year || '-' || lpad(v_no::text, 4, '0');
+    v_label := '동래' || lpad((d.fiscal_year % 100)::text, 2, '0') || '-' || v_no::text;  -- ERP 와 같은 '동래YY-N'(예: 동래26-1486)
   end if;
 
   update public.approval_documents x set

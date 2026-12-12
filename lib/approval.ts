@@ -368,16 +368,71 @@ export function slotLabelFor(role: ApprovalRole, rank: string | null): string {
   return rank || "결재";
 }
 
-// 결재함 묶음 — 한 문서가 여러 칸에 들 수 있음.
-export type InboxKey = "turn" | "cooperate" | "viewer" | "mine" | "archive" | "postConfirm";
+// 결재함 묶음(ERP 전자결재 목록과 같은 갈래) — 한 문서가 여러 칸에 들 수 있음.
+//   all 전체(볼 수 있는 문서) · mine MY 기안 · turn MY 결재대기(대결 가능 포함) · rejected MY 반려(내 문서)
+//   done MY 완료(내가 기안·결재·협조한 완료 문서) · cooperate 협조 요청 · viewer 공람 · postConfirm 후결 대기
+export type InboxKey = "all" | "mine" | "turn" | "rejected" | "done" | "cooperate" | "viewer" | "postConfirm";
 export const INBOX_TABS: { key: InboxKey; label: string }[] = [
-  { key: "turn", label: "결재할 문서" },
+  { key: "all", label: "전체" },
+  { key: "mine", label: "MY 기안" },
+  { key: "turn", label: "MY 결재대기" },
+  { key: "rejected", label: "MY 반려" },
+  { key: "done", label: "MY 완료" },
   { key: "cooperate", label: "협조 요청" },
   { key: "viewer", label: "공람" },
-  { key: "mine", label: "내가 올린 문서" },
-  { key: "archive", label: "완료 보관함" },
   { key: "postConfirm", label: "후결 대기" },
 ];
+// 연도·검색을 거는 갈래(나머지는 '지금 할 일'이라 연도와 무관하게 다 보임).
+export const YEAR_FILTERED_TABS: ReadonlySet<InboxKey> = new Set(["all", "mine", "rejected", "done"]);
+
+// ERP 목록 상태 배지 — 작성/진행/반려/완료(회수·취소는 그대로).
+export const LIST_STATUS_LABEL: Record<DocStatus, string> = {
+  draft: "작성",
+  pending: "진행",
+  approved: "완료",
+  rejected: "반려",
+  withdrawn: "회수",
+  canceled: "취소",
+};
+
+// 날짜 'YYYY.MM.DD'(한국 시간). 끝에 점을 붙이면 공문 표기 'YYYY.MM.DD.'.
+export function ymdDot(iso: string | null | undefined, trailingDot = false): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return "";
+  const k = new Date(t + 9 * 3600_000);
+  const s = `${k.getUTCFullYear()}.${String(k.getUTCMonth() + 1).padStart(2, "0")}.${String(k.getUTCDate()).padStart(2, "0")}`;
+  return trailingDot ? `${s}.` : s;
+}
+
+// 결재 칸 머리 — '협조김혜지팀장' · '담당김민정팀원' · '결재박준우팀장'(구분+이름+직급).
+export function stampHeader(line: Pick<ApprovalLine, "role" | "acted_as" | "approver_name" | "approver_rank" | "proxy_for_name" | "slot_label">) {
+  const kind = line.role === "cooperate" ? "협조" : line.role === "draft" ? "담당" : "결재";
+  return { kind, name: line.approver_name ?? "", rank: line.approver_rank ?? "" };
+}
+
+// 목록·결재판의 결재 칸 차례 — 협조 → 담당 → 결재(ERP 목록과 같은 순서).
+export function listStampOrder<L extends Pick<ApprovalLine, "role" | "seq">>(lines: L[]): L[] {
+  const by = (role: ApprovalRole) => lines.filter((l) => l.role === role).sort((a, b) => a.seq - b.seq);
+  return [...by("cooperate"), ...by("draft"), ...by("approve")];
+}
+
+// 관련근거 한 줄 — '관련근거 : 동래26-1470(2026.12.03.)호 [제목]'.
+export function relatedBasisText(ref: { doc_no_label: string | null; completed_at: string | null; title: string }): string {
+  const no = ref.doc_no_label ?? "번호 없음";
+  const day = ymdDot(ref.completed_at, true);
+  return `관련근거 : ${no}${day ? `(${day})` : ""}호 [${ref.title}]`;
+}
+export function relatedBasisHtml(ref: { doc_no_label: string | null; completed_at: string | null; title: string }): string {
+  return `<p>${escapeHtml(relatedBasisText(ref))}</p>`;
+}
+
+// 인쇄·PDF 파일 이름 — '번호_제목_기안자_YYYYMMDD'(ERP 와 같게). 파일 이름에 못 쓰는 글자는 뺌.
+export function printFileName(doc: { doc_no_label: string | null; title: string; drafter_name: string | null; completed_at: string | null; submitted_at: string | null; created_at: string }): string {
+  const day = ymdDot(doc.completed_at ?? doc.submitted_at ?? doc.created_at).replaceAll(".", "");
+  const clean = (s: string) => s.replace(/[\\/:*?"<>|\r\n\t]+/g, " ").replace(/\s+/g, " ").trim();
+  return [doc.doc_no_label ?? "미발번", clean(doc.title).slice(0, 80), doc.drafter_name ?? "", day].map(clean).filter(Boolean).join("_");
+}
 
 // 문서를 볼 수 있는가 — 공개 완료 문서는 직원 누구나, 그 밖은 기안자·결재선·공람자·관장.
 export function canViewDoc(
