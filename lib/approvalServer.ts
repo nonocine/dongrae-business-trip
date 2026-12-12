@@ -12,6 +12,7 @@ import { currentAssignment } from "@/lib/appointments";
 import { kstTodayYmd } from "@/lib/trainings";
 import { sendSlackDM } from "@/lib/slack";
 import { APP_BASE_URL } from "@/lib/pendingDigest";
+import { docsByIds, LIST_COLS, loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/approvalCounts";
 import {
   availableActions,
   canViewDoc,
@@ -609,44 +610,6 @@ export type InboxRow = {
   current: string | null; // 지금 결재할 사람
   tag: string | null; // 대결 가능 · 읽지 않음 등
 };
-export type InboxCounts = Record<InboxKey, number> & { rejectedMine: number };
-
-type LineRef = { target_id: string; approver_driver_id: string | null; approver_name: string | null; role: string; status: string; acted_as: string; proxy_for_driver_id: string | null; post_confirmed_at: string | null };
-
-async function myInboxRefs(me: ApprovalMe) {
-  const nowIso = new Date().toISOString();
-  const { data: abs } = await supabaseAdmin.from("approval_absences").select("absent_driver_id").eq("delegate_driver_id", me.driverId).lte("start_at", nowIso).gt("end_at", nowIso);
-  const absentIds = ((abs ?? []) as { absent_driver_id: string }[]).map((a) => a.absent_driver_id);
-  const sel = "target_id, approver_driver_id, approver_name, role, status, acted_as, proxy_for_driver_id, post_confirmed_at";
-  const [mine, proxy, post, viewers] = await Promise.all([
-    supabaseAdmin.from("approval_lines").select(sel).eq("target_kind", "document").eq("approver_driver_id", me.driverId).eq("status", "pending"),
-    absentIds.length
-      ? supabaseAdmin.from("approval_lines").select(sel).eq("target_kind", "document").eq("role", "approve").eq("status", "pending").in("approver_driver_id", absentIds)
-      : Promise.resolve({ data: [] as LineRef[] }),
-    supabaseAdmin.from("approval_lines").select(sel).eq("target_kind", "document").eq("acted_as", "proxy").eq("proxy_for_driver_id", me.driverId).is("post_confirmed_at", null),
-    supabaseAdmin.from("approval_viewers").select("document_id, read_at").eq("driver_id", me.driverId),
-  ]);
-  const m = (mine.data ?? []) as LineRef[];
-  return {
-    turn: m.filter((l) => l.role === "approve").map((l) => l.target_id),
-    proxy: ((proxy.data ?? []) as LineRef[]).map((l) => l.target_id),
-    cooperate: m.filter((l) => l.role === "cooperate").map((l) => l.target_id),
-    post: ((post.data ?? []) as LineRef[]).map((l) => l.target_id),
-    viewers: (viewers.data ?? []) as { document_id: string; read_at: string | null }[],
-  };
-}
-
-const LIST_COLS = "id, title, doc_subtype, status, doc_no_label, drafter_name, submitted_at, completed_at, updated_at, visibility, drafter_driver_id, fiscal_year";
-
-async function docsByIds(ids: string[], status?: DocStatus): Promise<Raw[]> {
-  const uniq = [...new Set(ids)];
-  if (!uniq.length) return [];
-  let q = supabaseAdmin.from("approval_documents").select(LIST_COLS).in("id", uniq);
-  if (status) q = q.eq("status", status);
-  const { data, error } = await q.order("updated_at", { ascending: false });
-  if (error) throw new Error(error.message);
-  return (data ?? []) as Raw[];
-}
 
 async function currentApprovers(ids: string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
@@ -673,7 +636,7 @@ export async function loadInbox(
   tab: InboxKey,
   f: { year?: number; subtype?: string; q?: string; mineStatus?: string } = {},
 ): Promise<InboxRow[]> {
-  const refs = await myInboxRefs(me);
+  const refs = await myInboxRefs(me.driverId);
   if (tab === "turn") {
     const rows = await docsByIds([...refs.turn, ...refs.proxy], "pending");
     const cur = await currentApprovers(rows.map((r) => String(r.id)));
@@ -721,41 +684,6 @@ export async function loadInbox(
   return rows
     .filter((r) => r.visibility !== "secret" || me.isDirector || r.drafter_driver_id === me.driverId || allowed.has(String(r.id)))
     .map((r) => row(r, new Map(), r.visibility === "secret" ? "보안" : null));
-}
-
-// 배지 — 결재할(대결 가능 포함)·협조·안 읽은 공람·후결 대기 + 최근 30일 내 반려된 내 문서.
-export async function loadInboxCounts(me: ApprovalMe): Promise<InboxCounts> {
-  const refs = await myInboxRefs(me);
-  const since = new Date(Date.now() - 30 * 86400_000).toISOString();
-  const [turnDocs, coopDocs, viewDocs, rej] = await Promise.all([
-    docsByIds([...refs.turn, ...refs.proxy], "pending"),
-    docsByIds(refs.cooperate, "pending"),
-    docsByIds(refs.viewers.filter((v) => !v.read_at).map((v) => v.document_id), "approved"),
-    supabaseAdmin.from("approval_documents").select("id").eq("drafter_driver_id", me.driverId).eq("status", "rejected").gte("updated_at", since),
-  ]);
-  const rejIds = ((rej.data ?? []) as Raw[]).map((r) => String(r.id));
-  let rejectedMine = rejIds.length;
-  if (rejIds.length) {
-    const { data: re } = await supabaseAdmin.from("approval_documents").select("related_document_id").in("related_document_id", rejIds);
-    rejectedMine -= new Set(((re ?? []) as Raw[]).map((r) => String(r.related_document_id))).size;
-  }
-  return {
-    turn: turnDocs.length,
-    cooperate: coopDocs.length,
-    viewer: viewDocs.length,
-    postConfirm: new Set(refs.post).size,
-    mine: 0,
-    archive: 0,
-    rejectedMine,
-  };
-}
-
-// 결재 대기 숫자(메뉴 배지·첫 화면) — driverId 만으로(세션 없이도).
-export async function approvalCountsForDriver(driverId: string): Promise<InboxCounts | null> {
-  const { data } = await supabaseAdmin.from("drivers").select("id, name, rank").eq("id", driverId).maybeSingle();
-  const d = data as { id: string; name: string; rank: string | null } | null;
-  if (!d) return null;
-  return loadInboxCounts({ driverId: d.id, name: d.name, rank: d.rank, stampPath: null, department: null, isDirector: d.rank === "관장" });
 }
 
 // ---------------------------------------------------------------------
@@ -862,4 +790,9 @@ export async function loadRoundOptions(programId: string): Promise<{ id: string;
   const { data } = await supabaseAdmin.from("business_rounds").select("id, title, round_no, program_year_id").in("program_year_id", ys.map((y) => y.id)).order("round_no");
   const fy = new Map(ys.map((y) => [y.id, y.fiscal_year]));
   return ((data ?? []) as Raw[]).map((r) => ({ id: String(r.id), label: `${fy.get(String(r.program_year_id)) ?? ""} ${r.round_no ? `${r.round_no}회차 ` : ""}${r.title}` }));
+}
+
+// 결재함 탭 배지 — 메뉴 배지·첫 화면 확인할 일과 같은 숫자(lib/approvalCounts, 요청마다 한 번).
+export async function loadInboxCounts(me: ApprovalMe): Promise<ApprovalCounts> {
+  return loadApprovalCounts(me.driverId);
 }

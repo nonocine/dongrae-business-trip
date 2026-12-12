@@ -89,7 +89,7 @@ for (const i of MENU_ITEMS) {
 const EXPECT_DOORS: Record<string, string[]> = {
   mine: ["my-profile", "my-contracts", "my-certificates", "my-trainings", "my-password", "my-pin", "my-mail-settings"],
   tools: ["common-duty-board", "common-announcements", "common-credentials", "common-cards", "common-partners", "common-mutual"],
-  docs: ["common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-draft", "docs-inbound", "docs-outbound"],
+  docs: ["docs-approvals", "docs-draft", "docs-approval-admin", "common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-inbound", "docs-outbound"],
   business: [
     "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
   ],
@@ -372,12 +372,13 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
     const first = d.items.find((i) => i.key && d.firstHref === i.href);
     assert(!!d.firstHref && !!first && !first.pending && !first.legacy, `${d.door}: 타일이 갈 첫 메뉴가 준비 중·이전 기능이면 안 됩니다.`);
   }
-  assert(t.doors.find((d) => d.door === "docs")?.firstHref === "/seal-register", "결재·문서 타일은 첫 메뉴(직인사용대장)로 가야 합니다.");
+  assert(t.doors.find((d) => d.door === "docs")?.firstHref === "/approvals", "결재·문서 타일은 첫 메뉴(결재함)로 가야 합니다.");
   // 확인할 일 종류 → 문(사용자 지정 배정).
   const expectDoor: Record<string, string> = {
     seal: "docs", leavePromotionOverdue: "people", leavePromotionSoon: "people", leavePromotionPlanMissing: "people",
     institutionVisitCheck: "facility", instructorSeal: "business", lectureCertificate: "business", certificate: "people",
     employmentContractSign: "people", salaryContractSign: "people", appointment: "people",
+    approvalTurn: "docs", approvalCooperate: "docs", approvalViewer: "docs", approvalPostConfirm: "docs", approvalRejected: "docs",
   };
   assert(JSON.stringify(Object.keys(PENDING_TASK_DOOR).sort()) === JSON.stringify(Object.keys(expectDoor).sort()), "확인할 일 종류 목록이 예상과 다릅니다.");
   for (const [k, d] of Object.entries(expectDoor)) assert(PENDING_TASK_DOOR[k as keyof typeof PENDING_TASK_DOOR] === d, `확인할 일 ${k} 은(는) ${d} 문이어야 합니다.`);
@@ -391,6 +392,17 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   const badgeOf = (d: string) => tb.doors.find((x) => x.door === d)?.badge;
   assert(badgeOf("docs") === 2 && badgeOf("people") === 8, `문 배지가 두 번 셉니다: 결재·문서 ${badgeOf("docs")}, 사람 ${badgeOf("people")}`);
   assert(badgeOf("facility") === 5 && badgeOf("business") === 6 && badgeOf("comms") === 7, "시설·사업·소통 문 배지가 다릅니다.");
+  // 전자결재 — 결재함 배지(/approvals)와 확인할 일(결재 차례 등)을 두 번 세지 않음.
+  const at2 = [{ kind: "approvalTurn", count: 2 }, { kind: "approvalViewer", count: 1 }] as const;
+  const ta = buildMenuTree(boss, { "/approvals": 3 }, at2);
+  assert(ta.doors.find((x) => x.door === "docs")?.badge === 3, `결재함 배지가 두 번 셉니다: ${ta.doors.find((x) => x.door === "docs")?.badge}`);
+  const staffTree = buildMenuTree(ctx(false, []), { "/approvals": 4 });
+  const docsItems = staffTree.doors.find((x) => x.door === "docs")?.items ?? [];
+  assert(docsItems.some((i) => i.href === "/approvals") && docsItems.some((i) => i.href === "/approvals/new"), "일반 직원도 결재함·내부기안 작성을 봐야 합니다.");
+  assert(!docsItems.some((i) => i.href === "/approvals/admin"), "위임전결·부재 설정은 관리자만 봐야 합니다.");
+  assert(staffTree.doors.find((x) => x.door === "docs")?.badge === 4, "결재함 배지가 결재·문서 문 배지에 더해져야 합니다.");
+  assert(!docsItems.some((i) => i.pending && i.label.startsWith("내부기안")), "'내부기안' 준비 중 칸은 실제 메뉴로 바뀌어야 합니다.");
+  assert(["docs-expense", "docs-inbound", "docs-outbound"].every((k) => docsItems.some((i) => i.key === k && i.pending)), "지출결의서·수신·발신공문 준비 중 칸은 유지해야 합니다.");
 }
 
 // --- 8) 상단 검색 — 관리 동작 찾기·초성·권한 ----------------------------------------

@@ -35,6 +35,7 @@ import {
 } from "@/lib/sealRegisterServer";
 import { hasPersonnelAccess, resolvePersonnelViewer } from "@/lib/personnelAccess";
 import { pendingTasksFor, type PendingTask } from "@/lib/pendingTasks";
+import { approvalCountTotal, loadApprovalCounts } from "@/lib/approvalCounts";
 import { smsSendAllowed } from "@/lib/sms/access";
 import type { MenuContext } from "@/lib/menu";
 
@@ -76,7 +77,8 @@ export const getShellData = cache(async (): Promise<ShellData> => {
   const isSealApprover = !!rank && (SEAL_APPROVER_RANKS as readonly string[]).includes(rank);
   // 방과후아카데미 처리할 공결 — 문을 볼 수 있는 사람(M0 · bangka 직무)만 셉니다(가드와 같은 판정).
   const canBangka = isM0 || roles.includes("bangka");
-  const [mailTodo, trainingAdminSummary, pendingCertCount, pendingSealCount, pendingAbsenceCount] =
+  const myDriverId = my?.driver?.id ?? null;
+  const [mailTodo, trainingAdminSummary, pendingCertCount, pendingSealCount, pendingAbsenceCount, approvalCount] =
     await Promise.all([
       // 공용 메일 '할 일' — 내게 배정·미처리 + 담당자 미지정(둘 다 최근 30일). 전체 안 읽음이 아님(lib/mail).
       getMailTodoCounts(),
@@ -86,6 +88,8 @@ export const getShellData = cache(async (): Promise<ShellData> => {
         ? resolveSealRegisterAccess().then(countPendingSealRequests).catch(() => undefined)
         : Promise.resolve(0),
       canBangka ? countPendingAbsences().catch(() => undefined) : Promise.resolve(0),
+      // 전자결재 — 결재할·협조·안 읽은 공람·후결·최근 반려(직원 누구나).
+      myDriverId ? loadApprovalCounts(myDriverId).then(approvalCountTotal).catch(() => undefined) : Promise.resolve(0),
     ]);
 
   return {
@@ -105,6 +109,7 @@ export const getShellData = cache(async (): Promise<ShellData> => {
       "/hr/certificates": pendingCertCount,
       "/seal-register": pendingSealCount,
       "/bangka/absences": pendingAbsenceCount,
+      "/approvals": approvalCount,
     },
     rank,
     authLevel,
@@ -137,7 +142,7 @@ export const getMyPhotoForShell = cache(async (): Promise<string | null> => {
 // 확인할 일(lib/pendingTasks) — 지금 로그인한 사람 기준. 메인 카드·헤더 배지·관리자
 //   대시보드가 같은 요청 안에서 부르므로 cache() 로 한 번만 셉니다.
 //   M0 판정은 메뉴와 같은 값(getShellData), 직급·직무·인사 파일 열람은 resolvePersonnelViewer.
-//   대상자(M0 또는 hr 직무)가 아니면 빈 목록. 실패해도 화면은 그립니다(빈 목록).
+//   전자결재 항목은 직원 누구나, 그 밖의 항목은 대상자(M0·hr·facility 직무)만. 실패해도 화면은 그립니다(빈 목록).
 // =====================================================================
 export const getMyPendingTasks = cache(async (): Promise<PendingTask[]> => {
   try {

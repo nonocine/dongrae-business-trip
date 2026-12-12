@@ -139,7 +139,7 @@ export default async function EmployeeDashboard({
     listAnnouncements(3),
     getMyJudgeAssignments(),
     getMyLeavePlanNotice(),
-    // 확인할 일 — 대상자(M0·hr 직무)가 아니면 빈 목록(lib/pendingTasks).
+    // 확인할 일 — 전자결재(누구나) + 대상자(M0·hr·facility 직무) 항목(lib/pendingTasks).
     getMyPendingTasks(),
     // 내 즐겨찾기 — 사이드바와 같은 목록(요청당 1회).
     getMyMenuFavorites(),

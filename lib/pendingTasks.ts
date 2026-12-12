@@ -35,6 +35,7 @@ import { promotionAlerts } from "@/lib/leavePromotionServer";
 import { kstTodayYmd } from "@/lib/erp/duty";
 import { contractsPath } from "@/lib/contractCore";
 import { visitsNeedingCheck } from "@/lib/erp/institutionView";
+import { loadApprovalCounts, type ApprovalCounts } from "@/lib/approvalCounts";
 
 export type PendingTaskKind =
   | "appointment"
@@ -47,7 +48,12 @@ export type PendingTaskKind =
   | "leavePromotionOverdue"
   | "leavePromotionSoon"
   | "leavePromotionPlanMissing"
-  | "institutionVisitCheck";
+  | "institutionVisitCheck"
+  | "approvalTurn"
+  | "approvalCooperate"
+  | "approvalViewer"
+  | "approvalPostConfirm"
+  | "approvalRejected";
 
 export type PendingTask = {
   kind: PendingTaskKind;
@@ -80,6 +86,11 @@ export const PENDING_TASK_LABEL: Record<PendingTaskKind, string> = {
   leavePromotionSoon: "연차 사용촉진 기한 D-3 이내",
   leavePromotionPlanMissing: "연차 사용계획서 미제출",
   institutionVisitCheck: "기관방문 결과 확인",
+  approvalTurn: "결재할 문서",
+  approvalCooperate: "협조 요청",
+  approvalViewer: "공람 문서(안 읽음)",
+  approvalPostConfirm: "후결 대기(대결된 문서)",
+  approvalRejected: "반려된 내 문서",
 };
 
 // 대상자 판정 — M0 또는 hr 직무 또는 facility(시설관리) 직무.
@@ -278,9 +289,24 @@ export function instructorSealHref(list: { id: string }[]): string {
     : "/hr/saems/contracts?filter=seal_pending";
 }
 
+// 전자결재 확인할 일 — 대상자 판정과 무관하게 직원 누구나(내 결재 차례·협조·공람·후결·반려).
+export function approvalTasks(c: ApprovalCounts): PendingTask[] {
+  const rows: [PendingTaskKind, number, string][] = [
+    ["approvalTurn", c.turn, "/approvals?tab=turn"],
+    ["approvalPostConfirm", c.postConfirm, "/approvals?tab=postConfirm"],
+    ["approvalCooperate", c.cooperate, "/approvals?tab=cooperate"],
+    ["approvalRejected", c.rejectedMine, "/approvals?tab=mine&status=rejected"],
+    ["approvalViewer", c.viewer, "/approvals?tab=viewer"],
+  ];
+  return rows.filter(([, n]) => n > 0).map(([kind, count, href]) => ({ kind, label: PENDING_TASK_LABEL[kind], count, names: [], href }));
+}
+
 export async function pendingTasksFor(p: TaskPerson): Promise<PendingTask[]> {
-  if (!isPendingTaskTarget(p)) return [];
-  return tasksFromSource(p, await loadSourceCached());
+  const [base, approval] = await Promise.all([
+    isPendingTaskTarget(p) ? loadSourceCached().then((src) => tasksFromSource(p, src)) : Promise.resolve([] as PendingTask[]),
+    p.driverId ? loadApprovalCounts(p.driverId).then(approvalTasks).catch(() => [] as PendingTask[]) : Promise.resolve([] as PendingTask[]),
+  ]);
+  return [...approval, ...base];
 }
 
 export function pendingTaskTotal(tasks: PendingTask[]): number {

@@ -21,11 +21,17 @@ export const PENDING_TASK_DOOR: Record<PendingTaskKind, MenuDoor> = {
   employmentContractSign: "people", // 근로계약서 센터장 서명 → 사람
   salaryContractSign: "people", // 연봉계약서 센터장 서명 → 사람
   appointment: "people", // 인사발령 정정 요청 → 사람
+  approvalTurn: "docs", // 전자결재 — 결재 차례·협조·공람·후결·반려 → 결재·문서
+  approvalCooperate: "docs",
+  approvalViewer: "docs",
+  approvalPostConfirm: "docs",
+  approvalRejected: "docs",
 };
 
 // 확인할 일이 이미 세고 있는 메뉴 배지 — 문 합계에서 두 번 더하지 않습니다
 //   (증명서 승인 대기 = /hr/certificates 배지, 직인 결재 대기 = /seal-register 배지).
-export const TASK_COVERED_HREFS: ReadonlySet<string> = new Set(["/hr/certificates", "/seal-register"]);
+//   (전자결재 = /approvals 결재함 배지).
+export const TASK_COVERED_HREFS: ReadonlySet<string> = new Set(["/hr/certificates", "/seal-register", "/approvals"]);
 
 export type DoorTaskInput = readonly { kind: PendingTaskKind; count: number }[];
 

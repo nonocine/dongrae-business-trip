@@ -286,7 +286,37 @@ export const MENU_ITEMS: MenuItem[] = [
   },
 
   // ========== 📁 결재·문서 ==========
-  //   ※ '증빙서류 요청' 은 아직 화면이 없습니다(2026-12 확인) — 생기면 이 문 첫 칸에 둡니다.
+  //   ※ '증빙서류 요청' 은 아직 화면이 없습니다(2026-12 확인).
+  {
+    // 전자결재 결재함 — 첫 칸. 배지 = 결재할·협조·안 읽은 공람·후결 대기·최근 반려(lib/approvalCounts).
+    key: "docs-approvals",
+    door: "docs",
+    label: "결재함",
+    href: "/approvals",
+    icon: "🗂️",
+    desc: "결재할 문서·협조 요청·공람·내가 올린 문서·완료 보관함·후결 대기",
+    show: { kind: "everyone" },
+    badgeDesc: (n) => (n && n > 0 ? `확인할 결재 ${n}건 — 결재·협조·공람·후결·반려` : "결재할 문서·협조 요청·공람·내가 올린 문서·완료 보관함"),
+  },
+  {
+    key: "docs-draft",
+    door: "docs",
+    label: "내부기안 작성",
+    href: "/approvals/new",
+    icon: "📝",
+    desc: "내부기안 작성·임시저장·상신(서식 본문·첨부·결재선·협조·공람)",
+    show: { kind: "everyone" },
+  },
+  {
+    // 가드는 관장(직급) 또는 관리자 — 메뉴는 관리자 판정(isManagerAdmin)으로, 직급 관장은 결재함의 단추로도 들어갑니다.
+    key: "docs-approval-admin",
+    door: "docs",
+    label: "위임전결·부재 설정",
+    href: "/approvals/admin",
+    icon: "⚖️",
+    desc: "위임전결 표(전결 직급)·관장 부재(대결) 기간·결재선 틀",
+    show: { kind: "managerAdmin" },
+  },
   {
     // 신청은 전 직원, 결재·전체 대장은 관장·부장(화면이 drivers.rank 로 판정). 배지는 결재 대기.
     key: "common-seal-register",
@@ -320,7 +350,6 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "m0" },
   },
   { key: "docs-expense", door: "docs", label: "지출결의서", href: "", icon: "🧾", desc: "지출결의서 작성·결재", show: { kind: "everyone" }, pending: true },
-  { key: "docs-draft", door: "docs", label: "내부기안", href: "", icon: "📝", desc: "내부기안 작성·결재", show: { kind: "everyone" }, pending: true },
   { key: "docs-inbound", door: "docs", label: "수신공문", href: "", icon: "📥", desc: "수신공문 접수·배부", show: { kind: "everyone" }, pending: true },
   { key: "docs-outbound", door: "docs", label: "발신공문", href: "", icon: "📤", desc: "발신공문 작성·발송", show: { kind: "everyone" }, pending: true },
 
