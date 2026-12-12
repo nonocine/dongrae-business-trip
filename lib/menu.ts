@@ -39,6 +39,7 @@ export const MENU_DOORS = [
   "tools",
   "docs",
   "business",
+  "bangka",
   "accounting",
   "people",
   "facility",
@@ -52,7 +53,8 @@ export const MENU_DOOR_INFO: Record<MenuDoor, { label: string; icon: string; des
   mine: { label: "내 것", icon: "👤", desc: "내 인사기록카드·계약서·증명서·비밀번호" },
   tools: { label: "모두의 도구", icon: "🧰", desc: "복무 현황판·공지사항·공용 비밀번호·명함·거래처·상조회" },
   docs: { label: "결재·문서", icon: "📁", desc: "직인·기관 대장·직인 등록, 결재 문서" },
-  business: { label: "사업", icon: "🎯", desc: "연도별 사업·사업실적·동아리·강사·방과후아카데미" },
+  business: { label: "사업", icon: "🎯", desc: "연도별 사업·사업실적·동아리·강사" },
+  bangka: { label: "방과후아카데미", icon: "🎒", desc: "학생·보호자·신규 접수·공지·급식·연간일정·공결" },
   accounting: { label: "회계", icon: "💰", desc: "급여·강사비·예산·과목 맞춤 검사·연차수당" },
   people: { label: "사람", icon: "👥", desc: "인사기록·증명서·계약서·연차·의무교육·채용" },
   facility: { label: "시설·안전", icon: "🏛️", desc: "비품·안전점검·운행·대관·기관방문" },
@@ -60,6 +62,16 @@ export const MENU_DOOR_INFO: Record<MenuDoor, { label: string; icon: string; des
   audit: { label: "감사·평가", icon: "📋", desc: "행정사무감사·지도점검·종합평가 자료" },
   admin: { label: "관리", icon: "🛠", desc: "관리자 대시보드·권한·ERP·백업·민감정보 기록" },
 };
+
+// 이 사람에게 보일 문 순서 — 기본은 MENU_DOORS(방과후아카데미는 사업 바로 뒤).
+//   bangka 직무가 있으면 방과후아카데미 문을 업무 문 맨 앞(내 것·모두의 도구 바로 뒤)으로 당깁니다.
+export function doorOrderFor(ctx: { roles: ReadonlySet<string> | string[] }): MenuDoor[] {
+  const hasBangka = Array.isArray(ctx.roles) ? ctx.roles.includes("bangka") : ctx.roles.has("bangka");
+  if (!hasBangka) return [...MENU_DOORS];
+  const rest = MENU_DOORS.filter((d) => d !== "bangka");
+  const at = rest.findIndex((d) => d !== "mine" && d !== "tools");
+  return [...rest.slice(0, at), "bangka", ...rest.slice(at)];
+}
 
 // 사이드바 문 목록·첫 화면 큰 카드에 '업무 문' 으로 그리는 것(내 것·모두의 도구는 자리가 따로 있습니다).
 export const WORK_DOORS: readonly MenuDoor[] = MENU_DOORS.filter((d) => d !== "mine" && d !== "tools");
@@ -114,7 +126,7 @@ export type MenuItem = {
   show: MenuVisibility;
   // 데이터 조건 — 위 MenuDataCondition. 없으면 권한(show)만 봅니다.
   when?: MenuDataCondition;
-  // 문 안 소제목(예: 사업 문의 '방과후아카데미'). 같은 소제목 항목은 배열에서 붙어 있어야 합니다.
+  // 문 안 소제목. 같은 소제목 항목은 배열에서 붙어 있어야 합니다.
   section?: string;
   // 다른 문에 있는 원래 항목의 바로가기 — 원래 항목 key.
   shortcutOf?: string;
@@ -364,11 +376,11 @@ export const MENU_ITEMS: MenuItem[] = [
     desc: "외부 강사·프로그램·근무일지 (편성·정산은 담당자)",
     show: { kind: "any", of: [{ kind: "everyone" }, { kind: "m0" }] },
   },
-  // ··· 방과후아카데미 — 가드(lib/bangkaAccess)가 `isM0 || bangka` ···
+
+  // ========== 🎒 방과후아카데미 — 가드(lib/bangkaAccess)가 `isM0 || bangka`. 다른 직원에게는 문 자체가 안 보임 ==========
   {
     key: "bangka-members",
-    door: "business",
-    section: "방과후아카데미",
+    door: "bangka",
     label: "학생·보호자 관리",
     href: "/bangka/members",
     icon: "🎒",
@@ -377,8 +389,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     key: "bangka-enroll",
-    door: "business",
-    section: "방과후아카데미",
+    door: "bangka",
     label: "신규 접수",
     href: "/bangka/enroll",
     icon: "📝",
@@ -387,8 +398,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     key: "bangka-posts",
-    door: "business",
-    section: "방과후아카데미",
+    door: "bangka",
     label: "공지·알림장",
     href: "/bangka/posts",
     icon: "📣",
@@ -397,8 +407,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     key: "bangka-meals",
-    door: "business",
-    section: "방과후아카데미",
+    door: "bangka",
     label: "급식",
     href: "/bangka/meals",
     icon: "🍱",
@@ -407,13 +416,23 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   {
     key: "bangka-events",
-    door: "business",
-    section: "방과후아카데미",
+    door: "bangka",
     label: "연간일정",
     href: "/bangka/events",
     icon: "🗓️",
     desc: "방과후아카데미 연간 일정",
     show: BANGKA,
+  },
+  {
+    // 화면 안 '공결' 탭과 같은 곳 — 처리할 공결(신청·담임 확인 대기) 수를 배지로(문 배지에도 더해짐).
+    key: "bangka-absences",
+    door: "bangka",
+    label: "공결",
+    href: "/bangka/absences",
+    icon: "✅",
+    desc: "보호자 공결 신청 확인·승인, 공결 대장",
+    show: BANGKA,
+    badgeDesc: (n) => (n && n > 0 ? `처리할 공결 ${n}건(신청·담임 확인 대기)` : "보호자 공결 신청 확인·승인, 공결 대장"),
   },
 
   // ========== 💰 회계 ==========

@@ -26,6 +26,7 @@ import { getMailTodoCounts } from "@/lib/mailTodo";
 import { mailTodoTotal } from "@/lib/mail";
 import { getTrainingsAdminSummary } from "@/app/(app)/hr/trainings/actions";
 import { getPendingCertRequestCount } from "@/app/(app)/hr/certificates/actions";
+import { countPendingAbsences } from "@/app/(app)/bangka/absences/actions";
 import { isM0Grant } from "@/lib/authLevels";
 import {
   SEAL_APPROVER_RANKS,
@@ -73,7 +74,9 @@ export const getShellData = cache(async (): Promise<ShellData> => {
   // 증명서 승인 대기는 M0 배지라 M0 일 때만 셉니다(기존 대시보드와 동일).
   //   직인사용대장 결재 대기는 직급(관장·부장)으로만 — 화면 권한과 같은 판정.
   const isSealApprover = !!rank && (SEAL_APPROVER_RANKS as readonly string[]).includes(rank);
-  const [mailTodo, trainingAdminSummary, pendingCertCount, pendingSealCount] =
+  // 방과후아카데미 처리할 공결 — 문을 볼 수 있는 사람(M0 · bangka 직무)만 셉니다(가드와 같은 판정).
+  const canBangka = isM0 || roles.includes("bangka");
+  const [mailTodo, trainingAdminSummary, pendingCertCount, pendingSealCount, pendingAbsenceCount] =
     await Promise.all([
       // 공용 메일 '할 일' — 내게 배정·미처리 + 담당자 미지정(둘 다 최근 30일). 전체 안 읽음이 아님(lib/mail).
       getMailTodoCounts(),
@@ -82,6 +85,7 @@ export const getShellData = cache(async (): Promise<ShellData> => {
       isSealApprover
         ? resolveSealRegisterAccess().then(countPendingSealRequests).catch(() => undefined)
         : Promise.resolve(0),
+      canBangka ? countPendingAbsences().catch(() => undefined) : Promise.resolve(0),
     ]);
 
   return {
@@ -100,6 +104,7 @@ export const getShellData = cache(async (): Promise<ShellData> => {
       "/hr/trainings": trainingAdminSummary?.totalNotMet,
       "/hr/certificates": pendingCertCount,
       "/seal-register": pendingSealCount,
+      "/bangka/absences": pendingAbsenceCount,
     },
     rank,
     authLevel,

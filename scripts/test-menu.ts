@@ -92,8 +92,8 @@ const EXPECT_DOORS: Record<string, string[]> = {
   docs: ["common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-draft", "docs-inbound", "docs-outbound"],
   business: [
     "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
-    "bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events",
   ],
+  bangka: ["bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events", "bangka-absences"],
   accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "hr-leave-payout"],
   people: [
     "admin-records", "hr-certificates", "hr-discipline", "hr-evaluations", "hr-contracts", "hr-leave-promotion",
@@ -111,7 +111,10 @@ for (const d of MENU_DOORS) {
   const got = MENU_ITEMS.filter((i) => i.door === d).map((i) => i.key);
   assert(JSON.stringify(got) === JSON.stringify(EXPECT_DOORS[d]), `${d} 문 항목이 예상과 다릅니다:\n  ${got.join(",")}`);
 }
-assert(MENU_ITEMS.filter((i) => i.door === "business" && i.key.startsWith("bangka-")).every((i) => i.section === "방과후아카데미"), "방과후아카데미 소제목이 빠졌습니다.");
+// 방과후아카데미 — 별도 문. 사업 문에는 방카 항목·'방과후아카데미' 소제목이 남지 않음.
+assert(!MENU_ITEMS.some((i) => i.door === "business" && (i.key.startsWith("bangka-") || i.section === "방과후아카데미")), "사업 문에 방과후아카데미 항목·소제목이 남아 있습니다.");
+assert(MENU_ITEMS.filter((i) => i.href.startsWith("/bangka")).every((i) => i.door === "bangka"), "방카 주소는 모두 방과후아카데미 문에 있어야 합니다.");
+assert(MENU_ITEMS.filter((i) => i.door === "bangka").every((i) => !i.section && i.show.kind === "m0OrRole" && i.show.role === "bangka"), "방과후아카데미 문 항목은 모두 M0 또는 bangka 직무, 소제목 없음이어야 합니다.");
 // 만족도 양식 — 가드 canManageBusinessPrograms(M0·business_admin), 일반 직원에게는 안 보임.
 assert(hrefOf("business-survey-templates") === "/business-years/surveys", "만족도 양식 주소가 다릅니다.");
 assert(sees(ctx(true, []), "business-survey-templates") && sees(ctx(false, ["business_admin"]), "business-survey-templates"), "만족도 양식은 M0·business_admin 에게 보여야 합니다.");
@@ -244,7 +247,8 @@ assert(OLD.length === 57, `예전 목록 수가 다릅니다(57 — 폐지된 �
 for (const [key, role] of [
   ["facility-assets", "facility"], ["facility-safety", "facility"], ["facility-driving", "facility"],
   ["facility-rentals", "facility"], ["facility-institution-visits", "facility"], ["accounting-salary", "accounting"],
-  ["bangka-members", "bangka"], ["bangka-posts", "bangka"], ["bangka-meals", "bangka"], ["bangka-events", "bangka"],
+  ["bangka-members", "bangka"], ["bangka-enroll", "bangka"], ["bangka-posts", "bangka"], ["bangka-meals", "bangka"], ["bangka-events", "bangka"],
+  ["bangka-absences", "bangka"],
 ] as const) {
   assert(sees(ctx(true, []), key), `${key}: 직무 없는 M0 에게 보여야 합니다(가드가 isM0 || ${role}).`);
   assert(sees(ctx(false, [role]), key), `${key}: ${role} 직무 보유자에게 보여야 합니다.`);
@@ -303,6 +307,22 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   assert(aud.items.find((i) => i.key === "audit-business-years")?.homeDoor === "사업", "감사·평가 바로가기에 원래 문(사업)이 표시돼야 합니다.");
   const toolsPlain = buildMenuTree(ctx(false, []), {}).doors.find((d) => d.door === "tools")!;
   assert(toolsPlain.items.find((i) => i.key === "common-mutual")?.homeDoor === undefined, "상조회 관리를 못 보는 직원에게 '원래 문' 표시가 나오면 안 됩니다.");
+  // 방과후아카데미 문 — M0 또는 bangka 직무만, 다른 직원에게는 문 자체가 없음.
+  const doorsOf = (c: MenuContext) => buildMenuTree(c, {}).doors.map((d) => d.door);
+  for (const roles of [[], ["hr"], ["facility"], ["saem"], ["business_admin", "accounting"]])
+    assert(!doorsOf(ctx(false, roles, true)).includes("bangka"), `M0·bangka 아닌 직원(${roles.join("+") || "-"})에게 방과후아카데미 문이 보입니다.`);
+  // 순서 — bangka 직무: 업무 문 맨 앞(내 것·모두의 도구 다음). M0(직무 없음): 사업 바로 뒤.
+  const staffBangka = doorsOf(ctx(false, ["bangka"]));
+  assert(JSON.stringify(staffBangka) === JSON.stringify(["mine", "tools", "bangka", "docs", "business", "comms"]), `bangka 직무 직원의 문 순서가 다릅니다: ${staffBangka.join(",")}`);
+  const m0Doors = doorsOf(ctx(true, []));
+  assert(m0Doors.indexOf("bangka") === m0Doors.indexOf("business") + 1, `M0 의 방과후아카데미 문은 사업 바로 뒤여야 합니다: ${m0Doors.join(",")}`);
+  const m0Bangka = doorsOf(ctx(true, ["bangka"]));
+  assert(m0Bangka.indexOf("bangka") === 2, `bangka 직무가 있는 M0 는 방과후아카데미 문이 업무 문 맨 앞이어야 합니다: ${m0Bangka.join(",")}`);
+  // 공결 배지 → 방과후아카데미 문 배지(사업 문에는 더하지 않음).
+  const bk = buildMenuTree(ctx(false, ["bangka"]), { "/bangka/absences": 4 });
+  assert(bk.doors.find((d) => d.door === "bangka")?.badge === 4, "방과후아카데미 문 배지가 처리할 공결 수가 아닙니다.");
+  assert(bk.doors.find((d) => d.door === "bangka")?.items.find((i) => i.key === "bangka-absences")?.badge === 4, "공결 메뉴에 배지가 없습니다.");
+  assert((bk.doors.find((d) => d.door === "business")?.badge ?? 0) === 0, "공결 배지가 사업 문에 더해지면 안 됩니다.");
   // 배지 — 문 합계, 바로가기는 두 번 세지 않음.
   const b = buildMenuTree(ctx(true, [], true), { "/mail": 3, "/hr/certificates": 2, "/seal-register": 1 });
   assert(b.doors.find((d) => d.door === "comms")?.badge === 3, "소통·홍보 문 배지가 메일 미처리 수가 아닙니다.");

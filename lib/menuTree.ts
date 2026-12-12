@@ -11,10 +11,10 @@
 // =====================================================================
 
 import {
-  MENU_DOORS,
   MENU_DOOR_INFO,
   MENU_HOME,
   canSeeMenuItem,
+  doorOrderFor,
   doorHasContent,
   menuItemByKey,
   menuItemDesc,
@@ -57,7 +57,7 @@ export type MenuNavDoor = {
 };
 
 export type MenuTree = {
-  // MENU_DOORS 순서. 볼 메뉴가 있는 문만.
+  // 문 순서(doorOrderFor — bangka 직무면 방과후아카데미가 업무 문 맨 앞). 볼 메뉴가 있는 문만.
   doors: MenuNavDoor[];
 };
 
@@ -70,7 +70,7 @@ export function buildMenuTree(
 ): MenuTree {
   const doors: MenuNavDoor[] = [];
   const taskByDoor = tasks ? doorTaskCounts(tasks) : {};
-  for (const door of MENU_DOORS) {
+  for (const door of doorOrderFor(ctx)) {
     const visible = menuItemsForDoor(door, ctx);
     if (!doorHasContent(visible)) continue;
     const items: MenuNavItem[] = visible.map((i) => {

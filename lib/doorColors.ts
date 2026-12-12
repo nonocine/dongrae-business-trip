@@ -12,6 +12,7 @@ export const DOOR_COLORS: Record<MenuDoor | "home", DoorColor> = {
   mine: hex("#1e3a5f"),
   docs: hex("#b7791f"), // 결재·문서 — 노랑
   business: hex("#e5484d"), // 사업 — 빨강
+  bangka: hex("#4d7c0f"), // 방과후아카데미 — 황록(흰 아이콘 대비 4.99:1, 감사·평가 초록과 구별)
   accounting: hex("#dd6b20"), // 회계 — 주황
   people: hex("#8b5cf6"), // 사람 — 보라
   facility: hex("#5b7a99"), // 시설·안전 — 회색청색
