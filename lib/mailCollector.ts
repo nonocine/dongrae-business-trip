@@ -207,6 +207,40 @@ async function ensureBucket(): Promise<void> {
   }
 }
 
+// 첨부 업로드 — 10MB 이하만 shared-mail 버킷에. 실패해도 메일 자체는 남깁니다.
+//   키는 ASCII 안전 이름(storageSafeName)으로 만듭니다. 한글 파일명을
+//   그대로 키에 쓰면 Supabase Storage 가 거부해 업로드가 실패합니다.
+//   표시용 원본 이름은 meta.name 에 그대로 남습니다.
+//   네이버 POP·구글 공용 계정·개인 메일 넘기기가 같은 방식을 씁니다.
+export async function uploadMailAttachments(
+  id: string,
+  attachments: { filename: string; size: number; contentType: string; content: Buffer }[],
+): Promise<{ metas: MailAttachmentMeta[]; saved: number; skipped: number }> {
+  const metas: MailAttachmentMeta[] = [];
+  let saved = 0;
+  let skipped = 0;
+  for (const [attIndex, att] of attachments.entries()) {
+    if (att.size > ATTACHMENT_MAX_BYTES) {
+      metas.push({ name: att.filename, size: att.size, storage_path: null, skip_reason: "too_large" });
+      skipped++;
+      continue;
+    }
+    const path = `mail/${id}/${storageSafeName(att.filename, attIndex)}`;
+    const { error: uploadError } = await supabaseAdmin.storage
+      .from(MAIL_BUCKET)
+      .upload(path, att.content, { contentType: att.contentType, upsert: true });
+    if (uploadError) {
+      console.warn(`[mail] 첨부 업로드 실패(${att.filename}):`, uploadError.message);
+      metas.push({ name: att.filename, size: att.size, storage_path: null, skip_reason: "failed" });
+      skipped++;
+      continue;
+    }
+    metas.push({ name: att.filename, size: att.size, storage_path: path, skip_reason: null });
+    saved++;
+  }
+  return { metas, saved, skipped };
+}
+
 // ML-6. 관리자 채널 알림은 "수집할 때마다 건별" → "하루 1회 다이제스트" 로
 //   옮겼습니다(10분 주기라 알림이 너무 잦았음). lib/mailDigest.ts 참고.
 //   대신 수집 직후에는 AI 분류 → 담당자 본인에게만 DM 을 보냅니다.
@@ -303,6 +337,22 @@ export async function runMailFetch(): Promise<MailFetchSummary> {
             : await streamToBuffer(retr as unknown as NodeJS.ReadableStream);
         const mail = await parseRawMail(raw);
 
+        // 0) 구글(공용 계정·개인 메일 넘기기)로 이미 들어온 같은 메일(Message-ID)이면 새로 만들지 않고,
+        //    그 행의 pop_uid 를 이 UIDL 로 바꿔 둡니다 — 다음 주기에 다시 RETR 하지 않게(중복 방지).
+        if (mail.message_id) {
+          const { data: same } = await supabaseAdmin
+            .from("mail_messages")
+            .select("id")
+            .eq("message_id", mail.message_id)
+            .like("pop_uid", "gmail%")
+            .limit(1);
+          const row = (same as { id: string }[] | null)?.[0];
+          if (row) {
+            await supabaseAdmin.from("mail_messages").update({ pop_uid: pick.uid }).eq("id", row.id);
+            continue;
+          }
+        }
+
         // 1) 본문 먼저 저장 — 첨부 경로에 행 id 가 필요합니다.
         const { data: inserted, error: insertError } = await supabaseAdmin
           .from("mail_messages")
@@ -329,52 +379,14 @@ export async function runMailFetch(): Promise<MailFetchSummary> {
         }
         const id = String((inserted as { id: string }).id);
 
-        // 2) 첨부 업로드 — 10MB 이하만. 실패해도 메일 자체는 남깁니다.
-        //    키는 ASCII 안전 이름(storageSafeName)으로 만듭니다. 한글 파일명을
-        //    그대로 키에 쓰면 Supabase Storage 가 거부해 업로드가 실패합니다.
-        //    표시용 원본 이름은 meta.name 에 그대로 남습니다.
-        const metas: MailAttachmentMeta[] = [];
-        for (const [attIndex, att] of mail.attachments.entries()) {
-          if (att.size > ATTACHMENT_MAX_BYTES) {
-            metas.push({
-              name: att.filename,
-              size: att.size,
-              storage_path: null,
-              skip_reason: "too_large",
-            });
-            summary.attachmentsSkipped++;
-            continue;
-          }
-          const path = `mail/${id}/${storageSafeName(att.filename, attIndex)}`;
-          const { error: uploadError } = await supabaseAdmin.storage
-            .from(MAIL_BUCKET)
-            .upload(path, att.content, {
-              contentType: att.contentType,
-              upsert: true,
-            });
-          if (uploadError) {
-            console.warn(`[mail] 첨부 업로드 실패(${att.filename}):`, uploadError.message);
-            metas.push({
-              name: att.filename,
-              size: att.size,
-              storage_path: null,
-              skip_reason: "failed",
-            });
-            summary.attachmentsSkipped++;
-            continue;
-          }
-          metas.push({
-            name: att.filename,
-            size: att.size,
-            storage_path: path,
-            skip_reason: null,
-          });
-          summary.attachmentsSaved++;
-        }
-        if (metas.length > 0) {
+        // 2) 첨부 업로드 — 10MB 이하만. 실패해도 메일 자체는 남깁니다(uploadMailAttachments).
+        const att = await uploadMailAttachments(id, mail.attachments);
+        summary.attachmentsSaved += att.saved;
+        summary.attachmentsSkipped += att.skipped;
+        if (att.metas.length > 0) {
           await supabaseAdmin
             .from("mail_messages")
-            .update({ attachments: metas })
+            .update({ attachments: att.metas })
             .eq("id", id);
         }
 

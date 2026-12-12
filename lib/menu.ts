@@ -199,6 +199,16 @@ export const MENU_ITEMS: MenuItem[] = [
     desc: "이 기기에서 PIN 으로 간편 로그인",
     show: { kind: "everyone" },
   },
+  {
+    // 가드: 로그인만 — 구글 로그인 세션이 없으면 화면이 안내만 합니다(app/(app)/profile/mail). 본인 것만.
+    key: "my-mail-settings",
+    door: "mine",
+    label: "내 메일 설정",
+    href: "/profile/mail",
+    icon: "📮",
+    desc: "내 구글 메일 연결·해제 · 새 메일 슬랙 알림 · AI 요약",
+    show: { kind: "everyone" },
+  },
 
   // ========== 🧰 모두의 도구 — 첫 화면 맨 아래 줄 ==========
   {
@@ -605,6 +615,16 @@ export const MENU_ITEMS: MenuItem[] = [
     badgeDesc: mailDesc,
   },
   {
+    // 가드: 로그인만 — 본인 구글 받은편지함(읽기 전용). 연결 전이면 화면이 '메일 연결하기' 안내(app/(app)/mail/me).
+    key: "comms-my-mail",
+    door: "comms",
+    label: "내 메일",
+    href: "/mail/me",
+    icon: "📧",
+    desc: "내 구글 메일 받은편지함 보기·검색 (나만 보기) · 공용 업무로 넘기기",
+    show: { kind: "everyone" },
+  },
+  {
     key: "common-sms",
     door: "comms",
     label: "문자 발송",
@@ -751,6 +771,16 @@ export const MENU_ITEMS: MenuItem[] = [
     href: "/admin/sensitive",
     icon: "🕵️",
     desc: "주민번호·계좌 등 민감정보 열람 로그",
+    show: { kind: "m0" },
+  },
+  {
+    // 가드: M0(구글 로그인 세션 기준, lib/mailConnect). 공용 계정(mail@onnainna.kr) 구글 연결·상태·오류.
+    key: "admin-mail-accounts",
+    door: "admin",
+    label: "메일 계정 연결",
+    href: "/admin/mail-accounts",
+    icon: "🔗",
+    desc: "공용 메일(mail@onnainna.kr) 구글 연결 · 수집 상태·오류",
     show: { kind: "m0" },
   },
   // 이전 기능 — 활동일지 계열. 관장에게만, 접힌 상태가 기본. 주소·화면·데이터는 그대로입니다.

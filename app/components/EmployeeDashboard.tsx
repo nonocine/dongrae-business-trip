@@ -11,6 +11,7 @@ import PendingTasksCard from "@/app/components/PendingTasksCard";
 import { buildMenuTree, type MenuNavDoor } from "@/lib/menuTree";
 import { cardCls } from "@/lib/ui";
 import HomeDutyBoard, { HomeDutyBoardSkeleton } from "@/app/components/HomeDutyBoard";
+import HomeMyMail, { HomeMyMailSkeleton } from "@/app/components/HomeMyMail";
 
 // =====================================================================
 // 직원 첫 접속 대시보드 — 권한등급(M0)·직무(employee_roles)별 메뉴 분기.
@@ -289,6 +290,12 @@ export default async function EmployeeDashboard({
           보는 권한은 /duties 와 같습니다(못 보면 구역 자체가 빠짐). */}
       <Suspense fallback={<HomeDutyBoardSkeleton />}>
         <HomeDutyBoard />
+      </Suspense>
+
+      {/* 내 메일 — 본인 구글 받은편지함(나만 보기). 구글에서 따로 읽어 오므로 이 구역만 스트리밍합니다.
+          구글 로그인이 아니면 카드가 빠지고, 연결 전이면 '메일 연결하기' 안내만. */}
+      <Suspense fallback={<HomeMyMailSkeleton />}>
+        <HomeMyMail />
       </Suspense>
 
       {/* 공지사항 미리보기 — 최신 3건(고정 우선) */}

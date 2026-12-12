@@ -26,6 +26,9 @@ export type ParsedMail = {
   body_html: string | null;
   received_at: string | null; // ISO
   attachments: ParsedMailAttachment[];
+  // 받는사람 — To 첫 주소, 실제로 배달된 주소(Delivered-To). 구글 공용 계정 수집이 to_email 에 씁니다.
+  to_email: string | null;
+  delivered_to: string | null;
 };
 
 // RFC 1939 byte-stuffing 해제 — 본문 줄머리의 ".." 는 실제로는 "." 한 개입니다.
@@ -85,8 +88,9 @@ export function storageSafeName(name: string, index: number): string {
 }
 
 // raw MIME 바이트 → 정규화된 메일 한 통.
-export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
-  const parsed = await simpleParser(unstuffDots(raw));
+//   opts.popStuffed=false: Gmail API 원문(format=raw)은 POP3 byte-stuffing 이 없으므로 되돌리지 않습니다.
+export async function parseRawMail(raw: Buffer, opts?: { popStuffed?: boolean }): Promise<ParsedMail> {
+  const parsed = await simpleParser(opts?.popStuffed === false ? raw : unstuffDots(raw));
 
   // from 은 배열일 수 있으나(그룹 주소 등) 대표 1건만 사용합니다.
   const fromValue = Array.isArray(parsed.from)
@@ -112,7 +116,22 @@ export async function parseRawMail(raw: Buffer): Promise<ParsedMail> {
     body_html: html,
     received_at: parsed.date ? parsed.date.toISOString() : null,
     attachments,
+    to_email: firstAddress(parsed.to),
+    delivered_to: headerText(parsed.headers.get("delivered-to")),
   };
+}
+
+type AddrObj = { value?: { address?: string }[] };
+function firstAddress(v: AddrObj | AddrObj[] | undefined): string | null {
+  const o = Array.isArray(v) ? v[0] : v;
+  const a = String(o?.value?.[0]?.address ?? "").trim().toLowerCase();
+  return a || null;
+}
+function headerText(v: unknown): string | null {
+  const one = Array.isArray(v) ? v[0] : v;
+  if (typeof one === "string") return one.trim().toLowerCase() || null;
+  const t = (one as { text?: unknown } | undefined)?.text;
+  return typeof t === "string" ? t.trim().toLowerCase() || null : null;
 }
 
 // UIDL 목록에서 "아직 저장하지 않은 것"만 골라 최대 limit 통까지 선별합니다.

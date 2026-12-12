@@ -87,7 +87,7 @@ for (const i of MENU_ITEMS) {
 
 // --- 2) 문 배정 -------------------------------------------------------
 const EXPECT_DOORS: Record<string, string[]> = {
-  mine: ["my-profile", "my-contracts", "my-certificates", "my-trainings", "my-password", "my-pin"],
+  mine: ["my-profile", "my-contracts", "my-certificates", "my-trainings", "my-password", "my-pin", "my-mail-settings"],
   tools: ["common-duty-board", "common-announcements", "common-credentials", "common-cards", "common-partners", "common-mutual"],
   docs: ["common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-draft", "docs-inbound", "docs-outbound"],
   business: [
@@ -100,12 +100,12 @@ const EXPECT_DOORS: Record<string, string[]> = {
     "hr-duty-dashboard", "hr-trainings", "admin-external-judges", "mutual-manage", "recruitment-manage",
   ],
   facility: ["facility-assets", "facility-safety", "facility-driving", "facility-rentals", "facility-institution-visits"],
-  comms: ["common-mail", "common-sms", "common-press-news", "admin-press", "comms-press-homepage"],
+  comms: ["common-mail", "comms-my-mail", "common-sms", "common-press-news", "admin-press", "comms-press-homepage"],
   audit: [
     "audit-business-years", "audit-business-results", "audit-org-records", "audit-visit-stats", "audit-budget-match",
     "audit-inspection", "audit-supervision", "audit-evaluation",
   ],
-  admin: ["admin-console", "admin-roles", "admin-erp", "admin-backup", "admin-sensitive", "legacy-activities", "legacy-new"],
+  admin: ["admin-console", "admin-roles", "admin-erp", "admin-backup", "admin-sensitive", "admin-mail-accounts", "legacy-activities", "legacy-new"],
 };
 for (const d of MENU_DOORS) {
   const got = MENU_ITEMS.filter((i) => i.door === d).map((i) => i.key);
@@ -128,6 +128,11 @@ assert(hrefOf("common-announcements") === "/announcements", "공지사항 주소
 assert(hrefOf("comms-press-homepage") === "/press-news/homepage" && item("comms-press-homepage").show.kind === "m0", "보도자료 홈페이지 게시는 /press-news/homepage, M0 여야 합니다.");
 assert(hrefOf("admin-backup") === "/hr/backup" && item("admin-backup").show.kind === "m0", "데이터 백업은 /hr/backup, M0 여야 합니다.");
 assert(hrefOf("admin-sensitive") === "/admin/sensitive" && item("admin-sensitive").show.kind === "m0", "민감정보 열람 기록은 /admin/sensitive, M0 여야 합니다.");
+// 구글 메일 연결 — 공용 계정 연결은 M0, 내 메일 설정은 전원(본인 것만).
+assert(hrefOf("admin-mail-accounts") === "/admin/mail-accounts" && item("admin-mail-accounts").show.kind === "m0", "메일 계정 연결은 /admin/mail-accounts, M0 여야 합니다.");
+assert(hrefOf("comms-my-mail") === "/mail/me" && item("comms-my-mail").show.kind === "everyone", "내 메일은 /mail/me, 전원이어야 합니다.");
+assert(hrefOf("my-mail-settings") === "/profile/mail" && item("my-mail-settings").show.kind === "everyone", "내 메일 설정은 /profile/mail, 전원이어야 합니다.");
+assert(sees(ctx(true, []), "admin-mail-accounts") && !sees(ctx(false, []), "admin-mail-accounts"), "메일 계정 연결은 M0 에게만 보여야 합니다.");
 
 // --- 3) 합친 뒤에도 예전에 보이던 사람은 여전히 봄(채용 제외) -------------------
 //   예전(2026-12 개편 직전) lib/menu.ts 의 60개 항목 — [주소, 조건]. 주소가 같은 항목이 여럿이면
