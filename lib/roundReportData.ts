@@ -1,6 +1,7 @@
 // 회차 결과보고서 — 서버 전용(supabaseAdmin). 자료 모으기·초안 저장·결재 문서 만들기·보고 완료.
 //   이름·명단은 밖으로 내보내지 않습니다(명단은 성별·학교급 숫자 세기에만 씀).
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import { textToHtml } from "@/lib/approval";
 import type { BusinessProgramActor } from "@/lib/businessProgramAccess";
 import { writeYearAudit } from "@/lib/businessYearData";
 import { isUuid, loadParticipants, loadRound, loadRoundBriefs, loadRoundOwner, loadSessions } from "@/lib/businessRoundData";
@@ -133,14 +134,18 @@ export async function createReportApprovalDoc(actor: BusinessProgramActor, round
   if (ctx.resultDocId && ctx.approvals.some((d) => d.id === ctx.resultDocId))
     return { error: "이 회차의 결과보고 결재 문서가 이미 있습니다(돈·문서 탭에서 확인)." };
   const title = `${ctx.owner.program_name} ${roundLabel(ctx.round)} 결과보고`.slice(0, 200);
+  const plain = reportPlainText(ctx.text, ctx.figures);
   const { data, error } = await supabaseAdmin
     .from("approval_documents")
     .insert({
       fiscal_year: ctx.owner.fiscal_year,
       doc_type: "draft",
+      doc_subtype: "round_report", // 결재함에서 위임전결 표(회차 결과보고)를 따릅니다
+      org_unit: /방과후\s*아카데미|이음\s*Z\s*음/.test(ctx.owner.program_name) ? "G3" : "G1",
+      retention: "5y",
       title,
-      body: reportPlainText(ctx.text, ctx.figures),
-      body_fields: { kind: "round_report", text: ctx.text, figures: ctx.figures },
+      body: plain,
+      body_fields: { kind: "round_report", text: ctx.text, figures: ctx.figures, html: textToHtml(plain) },
       status: "draft",
       drafter_driver_id: actor.driverId,
       drafter_name: actor.name,

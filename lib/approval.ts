@@ -373,3 +373,12 @@ export function canViewDoc(
   if (me.isDirector) return true;
   return doc.visibility === "public" && doc.status === "approved";
 }
+
+// 글 → 본문 HTML(줄마다 문단). 회차 결과보고처럼 글로 만든 문서를 결재판에 보일 때.
+const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+export function textToHtml(text: string): string {
+  return text
+    .split(/\n/)
+    .map((l) => `<p>${escapeHtml(l) || "<br>"}</p>`)
+    .join("");
+}

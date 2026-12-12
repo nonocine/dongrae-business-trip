@@ -6,6 +6,7 @@
 //   개인정보: 명단·이름은 보고서에 넣지 않습니다(숫자만).
 import { useEffect, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import Link from "next/link";
 import Button from "@/app/components/Button";
 import { cardCls, inputCls, labelCls } from "@/lib/ui";
 import { won } from "@/lib/businessYearOptions";
@@ -139,7 +140,9 @@ export default function ReportTab({ round }: { round: Round }) {
           <ul className="mt-2 space-y-1 text-sm">
             {ctx.approvals.map((d) => (
               <li key={d.id} className="text-ink-body">
-                {d.title}
+                <Link href={`/approvals/${d.id}`} className="underline-offset-2 hover:underline">
+                  {d.title}
+                </Link>
                 <span className="ml-2 text-xs text-ink-muted">
                   {d.doc_no_label ?? "번호 없음"} · {DOC_STATUS[d.status] ?? d.status}
                   {d.id === ctx.resultDocId ? " · 결과보고 문서" : ""}
@@ -161,8 +164,8 @@ export default function ReportTab({ round }: { round: Round }) {
                 const r = await makeReportApproval(round.id);
                 if (!r.ok) setMsg({ ok: false, text: r.message });
                 else {
-                  load({ ok: true, text: "결재 문서(작성 중)를 만들고 이 회차에 연결했습니다." });
-                  router.refresh();
+                  load({ ok: true, text: "결재 문서(임시저장)를 만들었습니다 — 결재판에서 결재선을 확인하고 상신하세요." });
+                  router.push(`/approvals/new?id=${r.id}`);
                 }
               })
             }
@@ -378,8 +381,8 @@ export default function ReportTab({ round }: { round: Round }) {
 }
 
 const DOC_STATUS: Record<string, string> = {
-  draft: "작성 중",
+  draft: "임시저장",
   pending: "결재 중",
-  approved: "승인",
+  approved: "완료",
   rejected: "반려",
 };

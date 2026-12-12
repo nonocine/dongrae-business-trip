@@ -18,6 +18,7 @@ import {
   planAction,
   slotLabelFor,
   suggestApprovers,
+  textToHtml,
   type Absence,
   type ActionKind,
   type ApprovalDocState,
@@ -121,13 +122,6 @@ export function htmlToText(html: string): string {
     .replace(/&#39;/g, "'")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
-const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-export function textToHtml(text: string): string {
-  return text
-    .split(/\n/)
-    .map((l) => `<p>${escapeHtml(l) || "<br>"}</p>`)
-    .join("");
 }
 
 // ---------------------------------------------------------------------
@@ -768,7 +762,7 @@ export async function approvalCountsForDriver(driverId: string): Promise<InboxCo
 // 관리(관장) — 위임전결 표 · 부재(대결) · 결재선 틀
 // ---------------------------------------------------------------------
 export type DelegationRule = { id: string; org_unit: string; doc_type: string; doc_subtype: string; final_rank: string; note: string | null; is_active: boolean };
-export type AbsenceRow = { id: string; absent_driver_id: string; delegate_driver_id: string; start_at: string; end_at: string; reason: string | null; absent_name: string; delegate_name: string };
+export type AbsenceRow = { id: string; absent_driver_id: string; delegate_driver_id: string; start_at: string; end_at: string; reason: string | null; absent_name: string; delegate_name: string; active: boolean };
 export type LineTemplate = { id: string; name: string; org_unit: string | null; steps: { role: "approve" | "cooperate"; driver_id: string }[]; is_active: boolean };
 
 export async function loadAdminData() {
@@ -778,11 +772,17 @@ export async function loadAdminData() {
     supabaseAdmin.from("approval_line_templates").select("id, name, org_unit, steps, is_active").eq("target_kind", "document").order("sort_order").order("name"),
   ]);
   for (const q of [rules, abs, tpl]) if (q.error) throw new Error(q.error.message);
-  const absRows = (abs.data ?? []) as Omit<AbsenceRow, "absent_name" | "delegate_name">[];
+  const absRows = (abs.data ?? []) as Omit<AbsenceRow, "absent_name" | "delegate_name" | "active">[];
+  const now = Date.now();
   const names = await driverNames(absRows.flatMap((a) => [a.absent_driver_id, a.delegate_driver_id]));
   return {
     rules: (rules.data ?? []) as DelegationRule[],
-    absences: absRows.map((a) => ({ ...a, absent_name: names.get(a.absent_driver_id) ?? "?", delegate_name: names.get(a.delegate_driver_id) ?? "?" })),
+    absences: absRows.map((a) => ({
+      ...a,
+      absent_name: names.get(a.absent_driver_id) ?? "?",
+      delegate_name: names.get(a.delegate_driver_id) ?? "?",
+      active: Date.parse(a.start_at) <= now && now < Date.parse(a.end_at),
+    })),
     templates: ((tpl.data ?? []) as LineTemplate[]).map((t) => ({ ...t, steps: Array.isArray(t.steps) ? t.steps : [] })),
   };
 }
