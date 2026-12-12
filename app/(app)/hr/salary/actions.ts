@@ -14,6 +14,7 @@ import {
   type SalaryExtra,
 } from "@/lib/salary";
 import { kstTodayYmd } from "@/lib/trainings";
+import type { GradeCellRow, ProfileCell } from "@/lib/salaryMatrix";
 
 // =====================================================================
 // 급여 기준 관리 — /hr/salary (급여 1차)
@@ -207,6 +208,47 @@ export async function listGradeEffectiveDates(
     .sort()
     .reverse();
   return { dates, current: currentEffectiveFrom(rows, kstTodayYmd()) };
+}
+
+// 호봉표 '표 보기'(급수×호봉) 재료 — 그 해 모든 적용일 행 + 전년 행 + 직원 프로필(칸별 인원).
+//   * 인원 수는 급여 기준 관리 권한이면 보이고, 이름은 인사 파일 열람(isPersonnel)일 때만 내려보냅니다.
+//   * 계산은 lib/salaryMatrix(화면·인쇄·엑셀 공용).
+export async function getGradeMatrixData(year: number): Promise<{
+  rows: GradeCellRow[];
+  prevYearRows: GradeCellRow[];
+  profiles: ProfileCell[];
+  today: string;
+  canSeeNames: boolean;
+}> {
+  const access = await requireSalaryAccess();
+  const y = Number(year);
+  const [cur, prev, prof] = await Promise.all([
+    supabaseAdmin.from("salary_grade_table").select("id, grade, step, base_salary, effective_from").eq("year", y),
+    supabaseAdmin.from("salary_grade_table").select("id, grade, step, base_salary, effective_from").eq("year", y - 1),
+    supabaseAdmin.from("employee_salary_profiles").select("grade, step, start_month, end_month, drivers(name)").eq("year", y),
+  ]);
+  if (cur.error) throw new Error(cur.error.message);
+  const toCell = (r: Record<string, unknown>): GradeCellRow => ({
+    id: String(r.id),
+    grade: String(r.grade ?? ""),
+    step: Number(r.step ?? 0),
+    base_salary: Number(r.base_salary ?? 0),
+    effective_from: String(r.effective_from ?? ""),
+  });
+  const profiles: ProfileCell[] = ((prof.data ?? []) as Record<string, unknown>[]).map((r) => ({
+    grade: String(r.grade ?? ""),
+    step: Number(r.step ?? 0),
+    start_month: Number(r.start_month ?? 1),
+    end_month: r.end_month == null ? null : Number(r.end_month),
+    name: access.isPersonnel ? String((r.drivers as { name?: string } | null)?.name ?? "") || null : null,
+  }));
+  return {
+    rows: ((cur.data ?? []) as Record<string, unknown>[]).map(toCell),
+    prevYearRows: ((prev.data ?? []) as Record<string, unknown>[]).map(toCell),
+    profiles,
+    today: kstTodayYmd(),
+    canSeeNames: access.isPersonnel,
+  };
 }
 
 // 편집 대상은 화면에 보이는 발효분(=지금 유효한 최신 발효분)입니다.

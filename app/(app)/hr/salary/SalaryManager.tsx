@@ -1,5 +1,6 @@
 "use client";
 
+import GradeMatrix from "@/app/(app)/hr/salary/GradeMatrix";
 import { useMemo, useState, useTransition } from "react";
 import {
   createSalaryYear,
@@ -93,6 +94,9 @@ export default function SalaryManager({
   const [configs, setConfigs] = useState<SalaryConfigRow[]>(config);
   const [rows, setRows] = useState<EmployeeSalaryProfileRow[]>(salaryRows);
   const [loading, startLoad] = useTransition();
+  const [gradeView, setGradeView] = useState<"matrix" | "list">("matrix");
+  // 목록 보기에서 고친 뒤 표 보기로 돌아오면 새로 읽도록(표는 자기 데이터를 따로 불러옴).
+  const [matrixVersion, setMatrixVersion] = useState(0);
 
   function reload(targetYear: number) {
     startLoad(async () => {
@@ -167,11 +171,42 @@ export default function SalaryManager({
         <MonthlyPayrollSection year={year} isM0={isM0} />
       )}
       {section === "grade" && (
-        <GradeTableSection
-          year={year}
-          grades={grades}
-          onRefresh={() => reload(year)}
-        />
+        <div className="space-y-3">
+          {/* 호봉표 보기 방식 — 표 보기(급수×호봉, 기본) · 목록 보기(예전 한 줄 목록·행 추가/삭제). */}
+          <div role="tablist" aria-label="호봉표 보기 방식" className="inline-flex rounded-lg border border-line bg-surface p-0.5">
+            {(
+              [
+                ["matrix", "표 보기"],
+                ["list", "목록 보기"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                role="tab"
+                aria-selected={gradeView === k}
+                onClick={() => setGradeView(k)}
+                className={`rounded-md px-3 py-1 text-sm font-semibold transition ${
+                  gradeView === k ? "bg-card text-navy shadow-sm" : "text-ink-muted hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {gradeView === "matrix" ? (
+            <GradeMatrix key={`${year}-${matrixVersion}`} year={year} onSaved={() => reload(year)} />
+          ) : (
+            <GradeTableSection
+              year={year}
+              grades={grades}
+              onRefresh={() => {
+                reload(year);
+                setMatrixVersion((v) => v + 1);
+              }}
+            />
+          )}
+        </div>
       )}
       {section === "config" && (
         <ConfigSection
@@ -653,7 +688,9 @@ function ConfigSection({
       }));
   }, [configs]);
   // "지금 값" 기준 월 — 올해면 이번 달, 지난해는 12월, 다음 해는 1월.
-  const now = new Date(Date.now() + 9 * 3600 * 1000);
+  // 렌더마다 시계를 읽지 않도록 처음 한 번만 잡습니다(react-hooks/purity).
+  const [nowMs] = useState(() => Date.now());
+  const now = new Date(nowMs + 9 * 3600 * 1000);
   const nowYear = now.getUTCFullYear();
   const refMonth = year === nowYear ? now.getUTCMonth() + 1 : year < nowYear ? 12 : 1;
 
