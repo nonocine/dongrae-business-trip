@@ -6,6 +6,7 @@ import { parseRawMail } from "../lib/mailParse";
 import { splitAddress } from "../lib/gmailApi";
 import { MAIL_SOURCE_FILTERS, mailReplyRoute, mailSourceLabel, sharedGmailSendProblem, toMailSource } from "../lib/mail";
 import { safeMailNext } from "../lib/mailConnectPure";
+import { buildGoogleAuthUrl } from "../lib/googleAuthUrl";
 
 (async () => {
   const raw = Buffer.from(
@@ -71,6 +72,44 @@ import { safeMailNext } from "../lib/mailConnectPure";
   assert.equal(safeMailNext("//evil.com", "personal"), "/profile/mail", "다른 사이트로 돌려보내면 안 됩니다.");
   assert.equal(safeMailNext("https://evil.com", "shared"), "/admin/mail-accounts");
   assert.equal(safeMailNext("/mail/me", "personal"), "/mail/me");
+  // 구글 인가 주소 — 로그인·메일 연결이 같은 함수. 파라미터 중복·이중 인코딩이 없어야 합니다.
+  const redirect = "https://dongrae-business-trip-git-preview-nonocines-projects.vercel.app/api/mail-connect/callback";
+  const connectUrl = buildGoogleAuthUrl({
+    clientId: " client-123.apps.googleusercontent.com ",
+    redirectUri: redirect,
+    scopes: ["https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.send", "https://www.googleapis.com/auth/gmail.readonly"],
+    accessType: "offline",
+    includeGrantedScopes: true,
+    hd: "onnainna.kr",
+    loginHint: "mail@onnainna.kr",
+    prompt: "consent",
+    state: "n0nce_-x",
+  });
+  const cu = new URL(connectUrl);
+  assert.equal(cu.origin + cu.pathname, "https://accounts.google.com/o/oauth2/v2/auth");
+  const keys = [...cu.searchParams.keys()];
+  assert.equal(keys.length, new Set(keys).size, `파라미터가 중복됐습니다: ${keys.join(",")}`);
+  assert.equal(cu.searchParams.get("redirect_uri"), redirect, "redirect_uri 가 한 번만 인코딩돼야 합니다.");
+  assert.ok(!connectUrl.includes("%25"), "이중 인코딩(%25)이 있으면 안 됩니다.");
+  assert.equal(cu.searchParams.get("login_hint"), "mail@onnainna.kr");
+  assert.equal(cu.searchParams.get("hd"), "onnainna.kr");
+  assert.equal(cu.searchParams.get("prompt"), "consent");
+  assert.equal(cu.searchParams.get("access_type"), "offline");
+  assert.equal(cu.searchParams.get("include_granted_scopes"), "true");
+  assert.equal(cu.searchParams.get("client_id"), "client-123.apps.googleusercontent.com");
+  assert.equal(cu.searchParams.get("scope"), "https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send", "범위는 공백 하나로, 중복 없이");
+  assert.equal(cu.searchParams.get("state"), "n0nce_-x");
+
+  const loginUrl = new URL(
+    buildGoogleAuthUrl({ clientId: "c", redirectUri: "http://localhost:3000/api/auth/google/callback", scopes: ["openid", "email", "profile"], hd: "onnainna.kr", prompt: "select_account", state: "/hr?tab=1&x=가" }),
+  );
+  const lkeys = [...loginUrl.searchParams.keys()];
+  assert.equal(lkeys.length, new Set(lkeys).size);
+  assert.equal(loginUrl.searchParams.get("scope"), "openid email profile");
+  assert.equal(loginUrl.searchParams.get("state"), "/hr?tab=1&x=가", "state 는 그대로 돌아와야 합니다.");
+  assert.equal(loginUrl.searchParams.get("login_hint"), null, "로그인은 계정 지정 없음");
+  assert.equal(loginUrl.searchParams.get("access_type"), null, "로그인은 오프라인 권한 없음");
+
   console.log("구글 메일 연동 검사 통과");
 })().catch((e) => {
   console.error(e);

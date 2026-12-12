@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { GOOGLE_WORKSPACE_DOMAIN } from "@/lib/googleAuth";
 import { googleCallbackUri } from "@/lib/googleRedirect";
+import { buildGoogleAuthUrl } from "@/lib/googleAuthUrl";
 
 // Google Workspace 로그인 시작 — /api/auth/google/login?next=/hr 진입 시
 // Google 인가 페이지로 302 redirect. 로그인 후 이동 경로는 state 로 전달.
@@ -29,15 +30,15 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const next = safeNext(url.searchParams.get("next") ?? "/hr");
 
-  const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  auth.searchParams.set("response_type", "code");
-  auth.searchParams.set("client_id", clientId);
-  auth.searchParams.set("redirect_uri", callbackUri(request));
-  auth.searchParams.set("scope", "openid email profile");
-  // 도메인 힌트 — Workspace 계정 선택을 onnainna.kr 로 유도(서버에서 재검증함).
-  auth.searchParams.set("hd", GOOGLE_WORKSPACE_DOMAIN);
-  auth.searchParams.set("prompt", "select_account");
-  auth.searchParams.set("state", next);
+  // 도메인 힌트(hd) — Workspace 계정 선택을 onnainna.kr 로 유도(서버에서 재검증함).
+  const auth = buildGoogleAuthUrl({
+    clientId,
+    redirectUri: callbackUri(request),
+    scopes: ["openid", "email", "profile"],
+    hd: GOOGLE_WORKSPACE_DOMAIN,
+    prompt: "select_account",
+    state: next,
+  });
 
-  return NextResponse.redirect(auth.toString());
+  return NextResponse.redirect(auth);
 }

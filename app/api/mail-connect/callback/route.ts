@@ -25,8 +25,10 @@ export async function GET(request: Request) {
     return res;
   };
 
+  // 구글이 error 로 돌려보낸 경우 — 허용 거부(access_denied)와 그 밖의 오류를 나눠 안내합니다(둘 다 아무것도 저장하지 않음).
+  const gErr = url.searchParams.get("error");
+  if (gErr) return done(gErr === "access_denied" ? "denied" : "google_error");
   if (!state || state.exp < Date.now() || state.nonce !== url.searchParams.get("state")) return done("state");
-  if (url.searchParams.get("error")) return done("denied");
   const code = (url.searchParams.get("code") ?? "").trim();
   if (!code) return done("denied");
 

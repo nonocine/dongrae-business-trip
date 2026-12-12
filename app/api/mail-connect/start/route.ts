@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { googleMailCallbackUri } from "@/lib/googleRedirect";
+import { buildGoogleAuthUrl } from "@/lib/googleAuthUrl";
+import { GOOGLE_WORKSPACE_DOMAIN } from "@/lib/authConstants";
 import { GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE } from "@/lib/gmailApi";
 import { sharedMailAddress } from "@/lib/mailAccounts";
 import { MAIL_CONNECT_COOKIE, MAIL_CONNECT_MAX_AGE, mailConnectActor, safeMailNext, type MailConnectState } from "@/lib/mailConnect";
@@ -39,18 +41,22 @@ export async function GET(request: Request) {
   };
 
   const scopes = kind === "shared" ? [GMAIL_READ_SCOPE, GMAIL_SEND_SCOPE] : [GMAIL_READ_SCOPE];
-  const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  auth.searchParams.set("response_type", "code");
-  auth.searchParams.set("client_id", clientId);
-  auth.searchParams.set("redirect_uri", googleMailCallbackUri(request));
-  auth.searchParams.set("scope", scopes.join(" "));
-  auth.searchParams.set("access_type", "offline");
-  auth.searchParams.set("prompt", "consent");
-  auth.searchParams.set("include_granted_scopes", "true");
-  auth.searchParams.set("login_hint", kind === "shared" ? sharedMailAddress() : actor.email);
-  auth.searchParams.set("state", state.nonce);
+  // 계정 지정 — 크롬에 구글 계정이 여러 개면 계정 선택 단계에서 "400 malformed" 가 나는 일이 있어
+  //   어느 계정인지(login_hint: 개인=로그인한 본인, 공용=mail@onnainna.kr)와 도메인(hd)을 미리 알려 줍니다.
+  //   prompt=consent 는 refresh token 을 받으려고 유지합니다.
+  const auth = buildGoogleAuthUrl({
+    clientId,
+    redirectUri: googleMailCallbackUri(request),
+    scopes,
+    accessType: "offline",
+    includeGrantedScopes: true,
+    hd: GOOGLE_WORKSPACE_DOMAIN,
+    loginHint: kind === "shared" ? sharedMailAddress() : actor.email,
+    prompt: "consent",
+    state: state.nonce,
+  });
 
-  const res = NextResponse.redirect(auth.toString());
+  const res = NextResponse.redirect(auth);
   res.cookies.set(MAIL_CONNECT_COOKIE, signPayload(state), {
     httpOnly: true,
     secure: url.protocol === "https:",

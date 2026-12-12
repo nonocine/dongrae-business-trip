@@ -33,13 +33,17 @@ export async function mailConnectActor(): Promise<MailConnectActor | null> {
 export { safeMailNext } from "@/lib/mailConnectPure";
 
 // 결과 코드 → 화면 문구(?mail_connect=…).
+// 크롬에 구글 계정이 여러 개 로그인돼 있으면 계정 선택 단계에서 구글이 오류를 내는 일이 있습니다.
+export const MAIL_CONNECT_MULTI_ACCOUNT_HINT = "크롬에 구글 계정이 여러 개 로그인돼 있으면 시크릿 창에서 다시 해 보세요.";
+
 export const MAIL_CONNECT_MESSAGES: Record<string, string> = {
   ok: "메일을 연결했습니다.",
   login_required: "구글 계정으로 로그인한 뒤 연결해 주세요(비밀번호·PIN 로그인으로는 연결할 수 없습니다).",
   no_staff: "직원 정보와 연결된 구글 계정만 개인 메일을 연결할 수 있습니다.",
   forbidden: "공용 계정 연결은 관장·부장만 할 수 있습니다.",
   state: "연결 요청이 만료되었거나 맞지 않습니다. 다시 눌러 주세요.",
-  denied: "구글 화면에서 허용하지 않아 연결하지 않았습니다.",
+  denied: `구글 화면에서 허용하지 않아 연결하지 않았습니다. ${MAIL_CONNECT_MULTI_ACCOUNT_HINT}`,
+  google_error: `구글 연결 화면에서 오류가 나 연결하지 못했습니다. ${MAIL_CONNECT_MULTI_ACCOUNT_HINT}`,
   scope: "메일 읽기 권한에 체크하지 않아 연결하지 않았습니다. 다시 눌러 권한을 모두 허용해 주세요.",
   send_scope: "공용 계정은 메일 보내기 권한도 필요합니다. 다시 눌러 권한을 모두 허용해 주세요.",
   wrong_email: "로그인한 본인 계정이 아닌 다른 구글 계정을 골랐습니다. 본인 계정으로 다시 연결해 주세요.",
