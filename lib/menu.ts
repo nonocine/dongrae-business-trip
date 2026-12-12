@@ -105,6 +105,8 @@ export type MenuVisibility =
   | { kind: "roleOrPersonnel"; role: string }
   | { kind: "m0OrRoleOrPersonnel"; role: string }
   | { kind: "managerAdmin" }
+  // 직급 '관장'(drivers.rank) — 로그인 방식(구글·직원 로그인·PIN)과 무관. 전자결재 관리 등.
+  | { kind: "director" }
   | { kind: "smsSender" }
   | { kind: "any"; of: MenuVisibility[] }
   | { kind: "all"; of: MenuVisibility[] };
@@ -308,14 +310,14 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "everyone" },
   },
   {
-    // 가드는 관장(직급) 또는 관리자 — 메뉴는 관리자 판정(isManagerAdmin)으로, 직급 관장은 결재함의 단추로도 들어갑니다.
+    // 가드·서버 액션 모두 직급 '관장'(lib/approvalServer resolveApprovalMe.isDirector) — 로그인 방식과 무관.
     key: "docs-approval-admin",
     door: "docs",
     label: "위임전결·부재 설정",
     href: "/approvals/admin",
     icon: "⚖️",
     desc: "위임전결 표(전결 직급)·관장 부재(대결) 기간·결재선 틀",
-    show: { kind: "managerAdmin" },
+    show: { kind: "director" },
   },
   {
     // 신청은 전 직원, 결재·전체 대장은 관장·부장(화면이 drivers.rank 로 판정). 배지는 결재 대기.
@@ -831,6 +833,17 @@ export const MENU_ITEMS: MenuItem[] = [
     desc: "공용 메일(mail@onnainna.kr) 구글 연결 · 수집 상태·오류",
     show: { kind: "m0" },
   },
+  {
+    // 결재·문서 문의 '위임전결·부재 설정' 바로가기 — 관리 문에서도 찾게(같은 화면·같은 가드).
+    key: "admin-approval-settings",
+    door: "admin",
+    label: "위임전결·부재 설정",
+    href: "/approvals/admin",
+    icon: "⚖️",
+    desc: "전자결재 위임전결 표·관장 부재(대결) 기간·결재선 틀",
+    show: { kind: "director" },
+    shortcutOf: "docs-approval-admin",
+  },
   // 이전 기능 — 활동일지 계열. 관장에게만, 접힌 상태가 기본. 주소·화면·데이터는 그대로입니다.
   {
     key: "legacy-activities",
@@ -875,6 +888,8 @@ export type MenuContext = {
   hasMyTrainings?: boolean;
   // 문자 발송 가능(lib/smsAccess smsSendAllowed). 모르면 false(좁게).
   canSendSms?: boolean;
+  // 직급이 '관장'(drivers.rank) — 로그인 방식과 무관. 모르면 false(좁게).
+  isDirector?: boolean;
 };
 
 function hasRole(ctx: MenuContext, role: string): boolean {
@@ -920,6 +935,8 @@ export function meetsVisibility(show: MenuVisibility, ctx: MenuContext): boolean
       return ctx.isM0 || hasRole(ctx, show.role) || ctx.isPersonnel === true;
     case "managerAdmin":
       return ctx.isManagerAdmin === true;
+    case "director":
+      return ctx.isDirector === true;
     case "smsSender":
       return ctx.canSendSms === true;
     case "any":

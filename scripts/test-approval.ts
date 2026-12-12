@@ -8,6 +8,8 @@ import {
   planAction,
   suggestApprovers,
   canViewDoc,
+  isDirectorRank,
+  teamKey,
   type Actor,
   type ApprovalDocState,
   type ApprovalLine,
@@ -254,12 +256,20 @@ const status = (d: ApprovalDocState, id: string) => d.lines.find((l) => l.id ===
     { id: "d", name: "팀장B", rank: "팀장", department: "방과후아카데미팀" },
     { id: "e", name: "팀원", rank: "팀원", department: "청소년 사업팀" },
     { id: "f", name: "팀원2", rank: "팀원", department: "청소년방과후아카데미" },
+    { id: "g", name: "팀원3", rank: "팀원", department: "기획홍보팀" },
   ];
   const ids = (x: ReturnType<typeof suggestApprovers>) => x.approvers.map((s) => s?.id ?? null);
   assert.deepEqual(ids(suggestApprovers(staff[4], staff)), ["c", "b", "a"], "팀원: 소속 팀장(공백 무시)→부장→관장");
-  const miss = suggestApprovers(staff[5], staff);
+  assert.deepEqual(ids(suggestApprovers(staff[5], staff)), ["d", "b", "a"], "'청소년방과후아카데미' 팀원 → '방과후아카데미팀' 팀장(부서명 묶음)");
+  assert.equal(suggestApprovers(staff[5], staff).missingTeamLead, false);
+  const miss = suggestApprovers(staff[6], staff);
   assert.deepEqual(ids(miss), [null, "b", "a"]);
   assert.equal(miss.missingTeamLead, true, "소속 팀장을 못 찾으면 직접 고르게");
+  assert.equal(teamKey(" 청소년 방과후 아카데미 "), teamKey("방과후아카데미팀"), "공백 무시 + 묶음");
+  assert.notEqual(teamKey("청소년사업팀"), teamKey("방과후아카데미팀"), "다른 팀은 다른 열쇠");
+  assert.equal(teamKey("교육문화사업팀"), "교육문화사업팀", "묶음에 없는 이름은 그대로");
+  assert.equal(isDirectorRank("관장"), true);
+  assert.equal(isDirectorRank("부장"), false);
   assert.deepEqual(ids(suggestApprovers(staff[2], staff)), ["b", "a"], "팀장: 부장→관장");
   assert.deepEqual(ids(suggestApprovers(staff[1], staff)), ["a"], "부장: 관장");
 }

@@ -154,13 +154,13 @@ export async function getRoundOptions(programId: string): Promise<Result<{ round
   }
 }
 
-// ---------------- 관리(관장·관리자) ----------------
+// ---------------- 관리(직급 관장 — 메뉴·화면 가드와 같은 판정) ----------------
 async function requireDirector() {
   const me = await resolveApprovalMe();
   if (!me || !me.isDirector) return null;
   return me;
 }
-const NO_DIRECTOR: Fail = { ok: false, message: "관장(관리자)만 할 수 있습니다." };
+const NO_DIRECTOR: Fail = { ok: false, message: "관장(직급)만 할 수 있습니다." };
 
 export async function updateDelegationRule(id: string, finalRank: string, isActive: boolean): Promise<Result> {
   try {

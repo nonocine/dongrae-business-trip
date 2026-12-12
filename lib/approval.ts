@@ -321,15 +321,33 @@ export function lineMark(line: ApprovalLine): string {
   return "대기";
 }
 
+// 전자결재 관리 권한 — 직급 '관장'(drivers.rank). 메뉴(show: director)·화면·서버 액션이 같은 판정.
+export const isDirectorRank = (rank: string | null | undefined) => rank === "관장";
+
 // ---------------------------------------------------------------------
 // 결재선 자동 제안 — 기안자 직급 기준.
 //   팀원: 소속 팀장 → 부장 → 관장 / 팀장: 부장 → 관장 / 부장: 관장 / 관장: (비움 — 직접 고름).
-//   소속 팀은 인사발령의 부서로 찾고(공백 무시), 못 찾으면 팀장 칸을 비워 직접 고르게.
+//   소속 팀은 인사발령(employee_profiles.appointments 의 지금 유효한 확정 발령 department)으로 찾고,
+//   이름이 다르게 저장된 같은 팀은 아래 묶음 표로 맞춥니다. 못 찾으면 팀장 칸을 비워 직접 고르게.
 // ---------------------------------------------------------------------
 export type StaffRef = { id: string; name: string; rank: string | null; department: string | null };
 export type SuggestedLine = { approvers: (StaffRef | null)[]; missingTeamLead: boolean };
 
-const normDept = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "");
+// 같은 팀으로 볼 부서명 묶음 — 첫 이름이 대표. 공백은 무시하고 비교합니다.
+//   (2026-12 실제 부서명: 교육문화사업팀 · 청소년사업팀 · 방과후아카데미팀 · 청소년방과후아카데미)
+//   직원 데이터는 그대로 두고 비교할 때만 맞춥니다. 새 표기가 생기면 여기에 더하세요.
+export const DEPARTMENT_GROUPS: readonly (readonly string[])[] = [
+  ["방과후아카데미팀", "청소년방과후아카데미", "방과후아카데미"],
+];
+
+const squash = (s: string | null | undefined) => (s ?? "").replace(/\s+/g, "");
+const DEPT_KEY = new Map(DEPARTMENT_GROUPS.flatMap((g) => g.map((name) => [squash(name), squash(g[0])] as const)));
+// 비교용 팀 열쇠 — 묶음에 있으면 대표 이름, 없으면 공백 뺀 원래 이름.
+export function teamKey(dept: string | null | undefined): string {
+  const s = squash(dept);
+  return DEPT_KEY.get(s) ?? s;
+}
+const normDept = teamKey;
 
 export function suggestApprovers(drafter: StaffRef, staff: StaffRef[]): SuggestedLine {
   const one = (rank: string) => staff.find((s) => s.rank === rank && s.id !== drafter.id) ?? null;

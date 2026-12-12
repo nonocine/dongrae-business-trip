@@ -1,11 +1,11 @@
 // =====================================================================
 // 전자결재(내부기안) — 서버 전용(supabaseAdmin). 판단은 lib/approval(순수), 반영은 DB 함수 approval_apply.
-//   * 사람 확인: 로그인한 재직 직원(drivers.id). 관장(관리) = 직급 관장 또는 isManagerAdmin.
+//   * 사람 확인: 로그인한 재직 직원(drivers.id). 관장(관리) = 직급 '관장'(drivers.rank) — 로그인 방식과 무관.
 //   * 결재 동작은 runApprovalAction 한 곳 — 최신 상태를 다시 읽고 → 판단 → 한 묶음 반영 → 슬랙 알림.
 //   * 본문은 서식 있는 HTML(body_fields.html, sanitize-html 로 정리) + 검색용 글(body).
 // =====================================================================
 import sanitizeHtml from "sanitize-html";
-import { getGoogleSession, getSession, isManagerAdmin } from "@/app/actions";
+import { getGoogleSession, getSession } from "@/app/actions";
 import { resolveAuthContext } from "@/lib/authContext";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { currentAssignment } from "@/lib/appointments";
@@ -19,6 +19,7 @@ import {
   planAction,
   slotLabelFor,
   suggestApprovers,
+  isDirectorRank,
   textToHtml,
   type Absence,
   type ActionKind,
@@ -53,17 +54,16 @@ export type ApprovalMe = {
   rank: string | null;
   stampPath: string | null;
   department: string | null;
-  isDirector: boolean; // 관장(직급) 또는 관리자(isManagerAdmin) — 관리 화면·보안 문서 열람
+  isDirector: boolean; // 직급 '관장'(drivers.rank) — 로그인 방식과 무관. 관리 화면·서버 액션·보안 문서 열람
 };
 
 export async function resolveApprovalMe(): Promise<ApprovalMe | null> {
   const [g, s] = await Promise.all([getGoogleSession(), getSession()]);
   const ctx = await resolveAuthContext(g, s && s.kind === "employee" ? { name: s.name } : null);
   if (!ctx?.driverId) return null;
-  const [{ data: drv }, { data: prof }, admin] = await Promise.all([
+  const [{ data: drv }, { data: prof }] = await Promise.all([
     supabaseAdmin.from("drivers").select("id, name, rank, is_active").eq("id", ctx.driverId).maybeSingle(),
     supabaseAdmin.from("employee_profiles").select("stamp_path, appointments").eq("driver_id", ctx.driverId).maybeSingle(),
-    isManagerAdmin().catch(() => false),
   ]);
   const d = drv as { id: string; name: string; rank: string | null; is_active: boolean | null } | null;
   if (!d || d.is_active !== true) return null;
@@ -74,7 +74,7 @@ export async function resolveApprovalMe(): Promise<ApprovalMe | null> {
     rank: d.rank,
     stampPath: p?.stamp_path ?? null,
     department: currentAssignment(p?.appointments ?? [], kstTodayYmd()).current?.department ?? null,
-    isDirector: d.rank === "관장" || admin,
+    isDirector: isDirectorRank(d.rank),
   };
 }
 

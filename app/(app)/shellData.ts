@@ -102,6 +102,8 @@ export const getShellData = cache(async (): Promise<ShellData> => {
       hasMyTrainings: (myTrainingSummary?.total ?? 0) > 0,
       // 문자 발송 — /sms 가드(resolveSmsAccess)와 같은 판정.
       canSendSms: smsSendAllowed({ email: g?.email }),
+      // 직급 관장 — 로그인 방식(구글·직원·PIN)과 무관(전자결재 관리 메뉴).
+      isDirector: rank === "관장",
     },
     badges: {
       "/mail": mailTodoTotal(mailTodo),

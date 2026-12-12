@@ -5,7 +5,7 @@ import { listStaff, loadAdminData, resolveApprovalMe } from "@/lib/approvalServe
 import { noticeError } from "@/lib/ui";
 import AdminClient from "./AdminClient";
 
-// 결재·문서 > 결재 관리(관장·관리자) — 위임전결 표 · 부재(대결) 기간 · 결재선 틀.
+// 결재·문서 > 결재 관리(직급 관장 — 로그인 방식과 무관) — 위임전결 표 · 부재(대결) 기간 · 결재선 틀.
 export const dynamic = "force-dynamic";
 
 export default async function ApprovalAdminPage() {
@@ -22,7 +22,7 @@ export default async function ApprovalAdminPage() {
       {body}
     </div>
   );
-  if (!me?.isDirector) return shell(<p className={noticeError}>관장(관리자)만 볼 수 있습니다.</p>);
+  if (!me?.isDirector) return shell(<p className={noticeError}>관장(직급)만 볼 수 있습니다.</p>);
   const data = await Promise.all([loadAdminData(), listStaff()]).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
   if (typeof data === "string") return shell(<p className={noticeError}>불러오지 못했습니다: {data}</p>);
   const [admin, staff] = data;

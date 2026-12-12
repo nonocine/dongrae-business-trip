@@ -105,7 +105,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
     "audit-business-years", "audit-business-results", "audit-org-records", "audit-visit-stats", "audit-budget-match",
     "audit-inspection", "audit-supervision", "audit-evaluation",
   ],
-  admin: ["admin-console", "admin-roles", "admin-erp", "admin-backup", "admin-sensitive", "admin-mail-accounts", "legacy-activities", "legacy-new"],
+  admin: ["admin-console", "admin-roles", "admin-erp", "admin-backup", "admin-sensitive", "admin-mail-accounts", "admin-approval-settings", "legacy-activities", "legacy-new"],
 };
 for (const d of MENU_DOORS) {
   const got = MENU_ITEMS.filter((i) => i.door === d).map((i) => i.key);
@@ -399,7 +399,17 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   const staffTree = buildMenuTree(ctx(false, []), { "/approvals": 4 });
   const docsItems = staffTree.doors.find((x) => x.door === "docs")?.items ?? [];
   assert(docsItems.some((i) => i.href === "/approvals") && docsItems.some((i) => i.href === "/approvals/new"), "일반 직원도 결재함·내부기안 작성을 봐야 합니다.");
-  assert(!docsItems.some((i) => i.href === "/approvals/admin"), "위임전결·부재 설정은 관리자만 봐야 합니다.");
+  assert(!docsItems.some((i) => i.href === "/approvals/admin"), "위임전결·부재 설정은 관장만 봐야 합니다.");
+  // 직급 관장이면 로그인 방식(구글 관리자 여부)과 무관하게 결재·문서 문과 관리 문 둘 다에 보임.
+  for (const isManagerAdmin of [false, true]) {
+    const dt = buildMenuTree({ ...ctx(true, []), isManagerAdmin, isDirector: true }, {});
+    const hrefsOf = (door: string) => (dt.doors.find((x) => x.door === door)?.items ?? []).map((i) => i.href);
+    assert(hrefsOf("docs").includes("/approvals/admin"), `관장(관리자=${isManagerAdmin})은 결재·문서 문에서 위임전결·부재 설정을 봐야 합니다.`);
+    assert(hrefsOf("admin").includes("/approvals/admin"), `관장(관리자=${isManagerAdmin})은 관리 문에서도 위임전결·부재 설정을 봐야 합니다.`);
+  }
+  // 직급이 관장이 아니면 구글 관리자(master)·M0 라도 안 보임(가드와 같은 판정).
+  const notDir = buildMenuTree({ ...ctx(true, ["hr"], true), isManagerAdmin: true, isDirector: false }, {});
+  assert(!notDir.doors.some((x) => x.items.some((i) => i.href === "/approvals/admin")), "관장 직급이 아니면 위임전결·부재 설정이 안 보여야 합니다.");
   assert(staffTree.doors.find((x) => x.door === "docs")?.badge === 4, "결재함 배지가 결재·문서 문 배지에 더해져야 합니다.");
   assert(!docsItems.some((i) => i.pending && i.label.startsWith("내부기안")), "'내부기안' 준비 중 칸은 실제 메뉴로 바뀌어야 합니다.");
   assert(["docs-expense", "docs-inbound", "docs-outbound"].every((k) => docsItems.some((i) => i.key === k && i.pending)), "지출결의서·수신·발신공문 준비 중 칸은 유지해야 합니다.");
