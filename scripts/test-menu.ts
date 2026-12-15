@@ -100,7 +100,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
     "hr-duty-dashboard", "hr-trainings", "admin-external-judges", "mutual-manage", "recruitment-manage",
   ],
   facility: ["facility-assets", "facility-safety", "facility-driving", "facility-rentals", "facility-institution-visits"],
-  comms: ["common-mail", "comms-my-mail", "common-sms", "common-press-news", "admin-press", "comms-press-homepage"],
+  comms: ["common-mail", "comms-my-mail", "common-sms", "common-press-news", "admin-press", "comms-press-releases", "comms-press-homepage"],
   audit: [
     "audit-business-years", "audit-business-results", "audit-org-records", "audit-visit-stats", "audit-budget-match",
     "audit-inspection", "audit-supervision", "audit-evaluation",

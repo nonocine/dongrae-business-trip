@@ -714,6 +714,16 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "managerAdmin" },
   },
   {
+    // 보도자료 작성·AI 초안·기자 골라 mail@onnainna.kr 로 발송(2026-12). 가드 isManagerAdmin.
+    key: "comms-press-releases",
+    door: "comms",
+    label: "보도자료 쓰고 보내기",
+    href: "/press/releases",
+    icon: "✉️",
+    desc: "보도자료 작성(메모로 AI 초안)·받는 기자 고르기·시험 발송·한 통씩 발송",
+    show: { kind: "managerAdmin" },
+  },
+  {
     // 가드: isPressHomepageM0(아니면 /press-news 로).
     key: "comms-press-homepage",
     door: "comms",

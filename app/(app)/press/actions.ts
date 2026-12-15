@@ -9,6 +9,7 @@ import {
   isValidEmail,
   isYmd,
   PRESS_LIMITS,
+  parseTags,
   type PressArticle,
   type PressIngestReporter,
   type PressReporter,
@@ -71,6 +72,11 @@ export type ManualFieldsInput = {
   memo?: string;
   receive_press_release?: boolean;
   last_thanks_sent_at?: string;
+  tags?: string;
+  // 직접 추가·주소록 기자만 — 이름·언론사·이메일 고치기(수집 기자는 기사에서 채워짐)
+  name?: string;
+  outlet?: string;
+  email?: string;
 };
 
 // 수동 칸 정리·검증. 통과하면 DB 에 그대로 쓸 값을 돌려줍니다.
@@ -93,6 +99,7 @@ function manualPatch(
       memo,
       receive_press_release: input.receive_press_release !== false,
       last_thanks_sent_at: thanks,
+      ...(input.tags !== undefined ? { tags: parseTags(input.tags) } : {}),
     },
   };
 }
@@ -133,11 +140,24 @@ export async function updateReporterManual(
   await requirePressAdmin();
   const m = manualPatch(input);
   if (!m.ok) return m;
+  const identity: Record<string, unknown> = {};
+  if (input.name !== undefined || input.outlet !== undefined || input.email !== undefined) {
+    const { data: cur } = await supabaseAdmin.from("press_reporters").select("source").eq("id", id).maybeSingle();
+    if ((cur as { source?: string } | null)?.source !== "hermes") {
+      const name = cleanText(input.name);
+      const outlet = cleanText(input.outlet);
+      const email = cleanText(input.email)?.toLowerCase() ?? null;
+      if (!name || !outlet) return { ok: false, error: "이름과 언론사는 비울 수 없습니다." };
+      if (name.length > PRESS_LIMITS.name || outlet.length > PRESS_LIMITS.outlet) return { ok: false, error: "이름·언론사가 너무 깁니다." };
+      if (email && !isValidEmail(email)) return { ok: false, error: "이메일 형식이 올바르지 않습니다." };
+      Object.assign(identity, { name, outlet, email });
+    }
+  }
   const { error } = await supabaseAdmin
     .from("press_reporters")
-    .update({ ...m.patch, updated_at: new Date().toISOString() })
+    .update({ ...m.patch, ...identity, updated_at: new Date().toISOString() })
     .eq("id", id);
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: uniqueMessage(error.code, error.message) };
   revalidatePress();
   return { ok: true };
 }

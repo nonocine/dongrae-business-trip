@@ -22,10 +22,14 @@ import {
 } from "@/lib/ui";
 import {
   articleCountsForYear,
+  pressRelation,
   pressReleaseEmails,
+  PRESS_RELATION_LABEL,
+  PRESS_SOURCE_LABEL,
   type PressArticle,
   type PressReporter,
 } from "@/lib/press";
+import Link from "next/link";
 import {
   applyPendingEmail,
   approveArticle,
@@ -74,12 +78,29 @@ function NoticeLine({ notice }: { notice: Notice }) {
 }
 
 function SourceBadge({ source }: { source: PressReporter["source"] }) {
-  return source === "manual" ? (
-    <span className={badgeNavy}>수동</span>
-  ) : (
-    <span className={badgeNeutral}>자동</span>
+  return <span className={source === "hermes" ? badgeNeutral : badgeNavy}>{PRESS_SOURCE_LABEL[source] ?? source}</span>;
+}
+
+// 우리 기사를 실어 준 정도 — 단골(3건↑) / 기사 있음(1~2건) / 보내기만(0건, 주소록 등)
+function RelationBadge({ r }: { r: Pick<PressReporter, "article_count"> }) {
+  const rel = pressRelation(r);
+  if (rel === "send_only") return null;
+  return (
+    <span className={rel === "regular" ? "ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800" : `ml-1 ${badgeNeutral}`}>
+      {rel === "regular" ? "⭐ " : ""}
+      {PRESS_RELATION_LABEL[rel]} {r.article_count}건
+    </span>
   );
 }
+
+type ListFilter = "all" | "wrote" | "regular" | "send_only" | "receive";
+const LIST_FILTERS: { key: ListFilter; label: string }[] = [
+  { key: "all", label: "전체" },
+  { key: "wrote", label: "우리 기사 실어 준 기자" },
+  { key: "regular", label: "⭐ 단골(3건↑)" },
+  { key: "send_only", label: "보내기만(기사 없음)" },
+  { key: "receive", label: "보도자료 받기" },
+];
 
 export default function PressManager({
   reporters,
@@ -297,6 +318,8 @@ function ReportersTab({
 }) {
   const year = Number(today.slice(0, 4));
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<ListFilter>("all");
+  const [tag, setTag] = useState<string>("");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
@@ -313,18 +336,40 @@ function ReportersTab({
           !s ||
           r.name.toLowerCase().includes(s) ||
           r.outlet.toLowerCase().includes(s) ||
-          (r.email ?? "").toLowerCase().includes(s),
+          (r.email ?? "").toLowerCase().includes(s) ||
+          (r.tags ?? []).some((t) => t.toLowerCase().includes(s)),
       )
+      .filter((r) => {
+        const rel = pressRelation(r);
+        if (filter === "wrote") return rel !== "send_only";
+        if (filter === "regular") return rel === "regular";
+        if (filter === "send_only") return rel === "send_only";
+        if (filter === "receive") return r.receive_press_release;
+        return true;
+      })
+      .filter((r) => !tag || (r.tags ?? []).includes(tag))
       .sort(
         (a, b) =>
           (yearCounts.get(b.id) ?? 0) - (yearCounts.get(a.id) ?? 0) ||
+          b.article_count - a.article_count ||
           (b.last_article_at ?? "").localeCompare(a.last_article_at ?? "") ||
           a.name.localeCompare(b.name, "ko"),
       );
-  }, [reporters, search, yearCounts]);
+  }, [reporters, search, yearCounts, filter, tag]);
+  const allTags = useMemo(() => [...new Set(reporters.flatMap((r) => r.tags ?? []))].sort((a, b) => a.localeCompare(b, "ko")), [reporters]);
+  const counts = useMemo(
+    () => ({
+      all: reporters.length,
+      wrote: reporters.filter((r) => r.article_count >= 1).length,
+      regular: reporters.filter((r) => r.article_count >= 3).length,
+      send_only: reporters.filter((r) => r.article_count === 0).length,
+      receive: reporters.filter((r) => r.receive_press_release).length,
+    }),
+    [reporters],
+  );
   // 기자 목록 페이지 넘김(2026-12) — 정렬에 기사 수 집계를 써서 화면에서 ?page 로 나눔. 검색을 바꾸면 1페이지.
   const pg = useUrlPageSlice(rows);
-  useResetPageOn(search);
+  useResetPageOn(`${search}|${filter}|${tag}`);
 
   const selected = reporters.find((r) => r.id === selectedId) ?? null;
   const pendingCount = reporters.filter((r) => r.pending_email).length;
@@ -347,24 +392,30 @@ function ReportersTab({
     try {
       const XLSX = await import("xlsx");
       const aoa = [
-        ["이름", "언론사", "이메일", "전화", "담당 분야", `${year}년 기사`, "최근 기사일", "보도자료 받기", "메모"],
+        ["이름", "언론사", "이메일", "전화", "담당 분야", "태그", "구분", `${year}년 기사`, "전체 기사", "최근 기사일", "최근 기사 제목", "보도자료 받기", "출처", "메모"],
         ...rows.map((r) => [
           r.name,
           r.outlet,
           r.email ?? "",
           r.phone ?? "",
           r.beat ?? "",
+          (r.tags ?? []).join(", "),
+          PRESS_RELATION_LABEL[pressRelation(r)],
           yearCounts.get(r.id) ?? 0,
+          r.article_count,
           r.last_article_at ?? "",
+          r.last_article_title ?? "",
           r.receive_press_release ? "O" : "",
+          PRESS_SOURCE_LABEL[r.source] ?? r.source,
           r.memo ?? "",
         ]),
       ];
       const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 15 }, { wch: 12 }, { wch: 9 }, { wch: 12 }, { wch: 10 }, { wch: 30 }];
+      ws["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 15 }, { wch: 12 }, { wch: 14 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 12 }, { wch: 40 }, { wch: 10 }, { wch: 8 }, { wch: 30 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, "기자 명단");
-      XLSX.writeFile(wb, `보도자료_기자명단_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      const label = filter === "all" ? "전체" : (LIST_FILTERS.find((x) => x.key === filter)?.label ?? "").replace(/[^가-힣0-9A-Za-z]+/g, "");
+      XLSX.writeFile(wb, `기자명단_${label}${tag ? `_${tag}` : ""}_${today}.xlsx`);
       setNotice({ kind: "ok", text: `기자 ${rows.length}명을 엑셀로 받았습니다.` });
     } catch {
       setNotice({ kind: "error", text: "엑셀을 만들지 못했습니다." });
@@ -406,6 +457,32 @@ function ReportersTab({
           </div>
         </div>
 
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          {LIST_FILTERS.map((f) => (
+            <button
+              key={f.key}
+              type="button"
+              onClick={() => setFilter(f.key)}
+              aria-pressed={filter === f.key}
+              className={`rounded-full border px-3 py-1 text-xs ${filter === f.key ? "border-navy bg-navy text-white" : "border-line bg-card text-ink-body hover:bg-surface"}`}
+            >
+              {f.label} {counts[f.key]}
+            </button>
+          ))}
+          {allTags.length > 0 && (
+            <select className={`${inputCls} mt-0 h-8 w-auto py-0 text-xs`} value={tag} onChange={(e) => setTag(e.target.value)} aria-label="태그로 거르기">
+              <option value="">태그 전체</option>
+              {allTags.map((t) => (
+                <option key={t} value={t}>
+                  #{t}
+                </option>
+              ))}
+            </select>
+          )}
+          <Link href="/press/releases" className={`${btnPrimary} ml-auto`}>
+            ✉ 보도자료 쓰고 보내기
+          </Link>
+        </div>
         <input
           type="text"
           value={search}
@@ -437,6 +514,7 @@ function ReportersTab({
                   <th className="py-2 pr-2">언론사</th>
                   <th className="py-2 pr-2">이메일</th>
                   <th className="py-2 pr-2 text-right">올해 기사</th>
+                  <th className="py-2 pr-2 text-right">전체</th>
                   <th className="py-2 pr-2">최근 기사일</th>
                   <th className="py-2 text-center">보도자료 받기</th>
                 </tr>
@@ -458,11 +536,16 @@ function ReportersTab({
                     <td className="py-2 pr-2">
                       <span className="font-medium text-ink">{r.name}</span>{" "}
                       <SourceBadge source={r.source} />
+                      <RelationBadge r={r} />
                       {r.pending_email && <span className={`ml-1 ${badgeWarning}`}>이메일 변경 확인</span>}
+                      {(r.tags ?? []).length > 0 && (
+                        <span className="ml-1 text-[11px] text-ink-muted">{r.tags.map((t) => `#${t}`).join(" ")}</span>
+                      )}
                     </td>
                     <td className="py-2 pr-2 text-ink-body">{r.outlet}</td>
                     <td className="py-2 pr-2 text-ink-body">{r.email ?? <span className="text-ink-hint">없음</span>}</td>
                     <td className="py-2 pr-2 text-right font-semibold text-ink">{yearCounts.get(r.id) ?? 0}</td>
+                    <td className="py-2 pr-2 text-right text-ink-body">{r.article_count}</td>
                     <td className="py-2 pr-2 text-ink-body">{r.last_article_at ?? "-"}</td>
                     <td className="py-2 text-center">{r.receive_press_release ? "✓" : "—"}</td>
                   </tr>
@@ -517,6 +600,10 @@ function ManualFields({
           className="h-4 w-4 rounded border-line"
         />
         보도자료 받기
+      </label>
+      <label className={`${labelCls} sm:col-span-2`}>
+        태그(쉼표로 나눔 — 예: 청소년, 교육, 부산)
+        <input className={inputCls} value={value.tags ?? ""} onChange={(e) => set("tags", e.target.value)} placeholder="청소년, 교육" />
       </label>
       <label className={`${labelCls} sm:col-span-2`}>
         메모
@@ -596,6 +683,8 @@ function ReporterDetail({
     memo: r.memo ?? "",
     receive_press_release: r.receive_press_release,
     last_thanks_sent_at: r.last_thanks_sent_at ?? "",
+    tags: (r.tags ?? []).join(", "),
+    ...(r.source !== "hermes" ? { name: r.name, outlet: r.outlet, email: r.email ?? "" } : {}),
   });
   const { pending, run } = useAction(setNotice);
 
@@ -662,6 +751,22 @@ function ReporterDetail({
 
       <div className="mt-4">
         <h4 className="mb-2 text-sm font-semibold text-ink">직접 관리하는 칸</h4>
+        {r.source !== "hermes" && (
+          <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <label className={labelCls}>
+              이름
+              <input className={inputCls} value={manual.name ?? ""} onChange={(e) => setManual({ ...manual, name: e.target.value })} />
+            </label>
+            <label className={labelCls}>
+              언론사{r.outlet === "(언론사 미상)" ? " — 확인해 주세요" : ""}
+              <input className={inputCls} value={manual.outlet ?? ""} onChange={(e) => setManual({ ...manual, outlet: e.target.value })} />
+            </label>
+            <label className={labelCls}>
+              이메일
+              <input type="email" className={inputCls} value={manual.email ?? ""} onChange={(e) => setManual({ ...manual, email: e.target.value })} />
+            </label>
+          </div>
+        )}
         <ManualFields value={manual} onChange={setManual} />
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button

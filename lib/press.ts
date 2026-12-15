@@ -24,7 +24,8 @@ export type PressReporter = {
   memo: string | null;
   receive_press_release: boolean;
   last_thanks_sent_at: string | null;
-  source: "hermes" | "manual";
+  source: "hermes" | "manual" | "naver_import";
+  tags: string[];
   pending_email: string | null;
   pending_email_url: string | null;
   pending_email_at: string | null;
@@ -273,3 +274,102 @@ export function pressReleaseEmails(
   }
   return [...seen];
 }
+
+
+// ---------------------------------------------------------------------
+// 보도자료 배포(2026-12) — 기자 구분·태그·받는 사람 고르기
+// ---------------------------------------------------------------------
+export const PRESS_SOURCE_LABEL: Record<PressReporter["source"], string> = {
+  hermes: "수집",
+  manual: "직접",
+  naver_import: "주소록",
+};
+
+// 우리 기사를 실어 준 정도 — 3건 이상 '단골', 1~2건 '기사 있음', 0건 '보내기만'.
+export type PressRelation = "regular" | "wrote" | "send_only";
+export function pressRelation(r: Pick<PressReporter, "article_count">): PressRelation {
+  return r.article_count >= 3 ? "regular" : r.article_count >= 1 ? "wrote" : "send_only";
+}
+export const PRESS_RELATION_LABEL: Record<PressRelation, string> = {
+  regular: "단골",
+  wrote: "기사 있음",
+  send_only: "보내기만",
+};
+
+// 태그 입력 "청소년, 교육 부산" → ["청소년","교육","부산"] (중복·빈 값 제거, 각 20자·최대 10개).
+export function parseTags(raw: string | string[] | null | undefined): string[] {
+  const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(/[,\s#]+/);
+  const out: string[] = [];
+  for (const p of parts) {
+    const t = p.trim().slice(0, 20);
+    if (t && !out.includes(t)) out.push(t);
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+export type PressRecipientFilter = {
+  base: "receive" | "wrote" | "regular" | "none"; // 보도자료 받기 전체 / 기사 실어 준 기자 / 단골만 / 직접 고르기만
+  tags: string[]; // 하나라도 맞으면 포함(비우면 태그 조건 없음)
+  add: string[]; // 조건 밖에서 직접 더한 기자 id
+  remove: string[]; // 조건 안에서 직접 뺀 기자 id
+};
+export const DEFAULT_RECIPIENT_FILTER: PressRecipientFilter = { base: "receive", tags: [], add: [], remove: [] };
+
+// 받는 사람 — 이메일 있는 기자만, 같은 이메일은 한 번. 조건(base·tags) + 직접 더하기 − 직접 빼기.
+export function pickRecipients<R extends Pick<PressReporter, "id" | "email" | "receive_press_release" | "article_count" | "tags">>(
+  reporters: R[],
+  f: PressRecipientFilter,
+): R[] {
+  const add = new Set(f.add);
+  const remove = new Set(f.remove);
+  const seen = new Set<string>();
+  const out: R[] = [];
+  for (const r of reporters) {
+    const email = r.email?.trim().toLowerCase();
+    if (!email) continue;
+    const baseOk =
+      f.base === "receive"
+        ? r.receive_press_release
+        : f.base === "wrote"
+          ? r.article_count >= 1
+          : f.base === "regular"
+            ? r.article_count >= 3
+            : false;
+    const tagOk = f.tags.length === 0 || f.tags.some((t) => (r.tags ?? []).includes(t));
+    const inSet = (baseOk && tagOk) || add.has(r.id);
+    if (!inSet || remove.has(r.id) || seen.has(email)) continue;
+    seen.add(email);
+    out.push(r);
+  }
+  return out;
+}
+
+export type PressRelease = {
+  id: string;
+  title: string;
+  subject: string;
+  body_html: string | null;
+  body_text: string | null;
+  attachments: PressReleaseAttachment[];
+  status: "draft" | "sending" | "sent" | "partial" | "failed";
+  recipient_filter: PressRecipientFilter;
+  greeting: boolean;
+  sent_count: number;
+  fail_count: number;
+  created_by: string | null;
+  sent_by: string | null;
+  sent_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+export type PressReleaseAttachment = { path: string; name: string; size: number; mime: string | null };
+export const PRESS_RELEASE_STATUS_LABEL: Record<PressRelease["status"], string> = {
+  draft: "작성 중",
+  sending: "보내는 중",
+  sent: "보냄",
+  partial: "일부 실패",
+  failed: "실패",
+};
+// 첨부 한도 — Gmail 한 통 25MB(인코딩 포함). 원본 합계 18MB 로 막습니다.
+export const PRESS_ATTACH_MAX_TOTAL = 18 * 1024 * 1024;
