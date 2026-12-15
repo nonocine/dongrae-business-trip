@@ -55,6 +55,40 @@ type ReporterRow = {
 const REPORTER_COLS =
   "id, email, first_seen_at, last_article_at, article_count, pending_email";
 
+// 주소 정리 — 값이 빈 쿼리(…&kid=)·끝의 ?·&·#을 떼어 같은 기사가 두 주소로 들어오지 않게(2026-12 국제신문 중복).
+export function normalizeArticleUrl(raw: string): string {
+  try {
+    const u = new URL(raw.trim());
+    u.hash = "";
+    for (const k of [...u.searchParams.keys()]) if (u.searchParams.get(k) === "") u.searchParams.delete(k);
+    return u.toString().replace(/[?&]$/, "");
+  } catch {
+    return raw.trim();
+  }
+}
+
+// 같은 기사(언론사·제목·날짜 같음, 제외 안 됨)가 이미 있으면 그 기사.
+async function findSameArticle(a: { outlet: string; title: string; published_at: string }) {
+  const { data, error } = await supabaseAdmin
+    .from("press_articles")
+    .select("id, url, url_status, promotion_id")
+    .eq("outlet", a.outlet)
+    .eq("title", a.title)
+    .eq("published_at", a.published_at)
+    .neq("review_status", "rejected")
+    .order("created_at", { ascending: true })
+    .limit(1);
+  if (error) fail("같은 기사 조회", error.message);
+  return ((data ?? [])[0] as { id: string; url: string; url_status: string; promotion_id: string | null } | undefined) ?? null;
+}
+
+// 구글 경유 주소로 먼저 들어온 기사에 진짜 주소를 붙임(연결된 홍보 실적 주소도).
+async function upgradeArticleUrl(id: string, promotionId: string | null, url: string) {
+  const { error } = await supabaseAdmin.from("press_articles").update({ url, url_status: "ok" }).eq("id", id);
+  if (error) fail("주소 고치기", error.message);
+  if (promotionId) await supabaseAdmin.from("business_promotions").update({ url }).eq("id", promotionId);
+}
+
 function isUniqueViolation(err: { code?: string } | null): boolean {
   return err?.code === "23505";
 }
@@ -313,10 +347,21 @@ export async function ingestPressItem(
   item: PressIngestItem,
   opts: PressIngestOptions = {},
 ): Promise<PressIngestResult> {
-  const a = item.article;
+  const a = { ...item.article, url: normalizeArticleUrl(item.article.url) };
+  item = { ...item, article: a };
   const reporterStatus = reporterStatusOf(item.reporter);
   const source = opts.source ?? "hermes";
   const reviewStatus = opts.reviewStatus ?? "auto";
+
+  // 같은 기사가 다른 주소로 이미 있으면 새로 만들지 않음 — 먼저 들어온 쪽이 구글 경유 주소이고
+  //   지금 것이 진짜 주소면 그 주소로 바꿔 줌(홍보 실적이 두 번 잡히지 않게).
+  const same = await findSameArticle(a);
+  if (same && same.url !== a.url) {
+    if (same.url_status === "needs_check" && (opts.urlStatus ?? "ok") === "ok") {
+      await upgradeArticleUrl(same.id, same.promotion_id, a.url).catch(() => undefined);
+    }
+    return { url: a.url, article: "exists", reporter: "skipped", reporter_status: reporterStatus, promotion: "skipped" };
+  }
 
   const { data: inserted, error: insErr } = await supabaseAdmin
     .from("press_articles")
@@ -432,9 +477,10 @@ export async function approvePressArticle(
 //   * 확정 기사(auto·approved)이고 기자가 비어 있으면, 부르는 쪽이 새 주소에서 읽은 기자를 붙입니다.
 export async function fixPressArticleUrl(
   articleId: string,
-  url: string,
+  rawUrl: string,
   reporter: PressIngestReporter,
-): Promise<void> {
+): Promise<"fixed" | "merged"> {
+  const url = normalizeArticleUrl(rawUrl);
   const { data, error } = await supabaseAdmin
     .from("press_articles")
     .select("published_at,outlet,title,url,event_group,is_roundup,review_status,reporter_id,promotion_id")
@@ -453,7 +499,10 @@ export async function fixPressArticleUrl(
     .update({ url, url_status: "ok" })
     .eq("id", articleId);
   if (upErr) {
-    if (isUniqueViolation(upErr)) fail("주소 고치기", "같은 주소의 기사가 이미 있습니다.");
+    if (isUniqueViolation(upErr)) {
+      await mergeIntoExisting(articleId, row.promotion_id);
+      return "merged";
+    }
     fail("주소 고치기", upErr.message);
   }
   if (row.promotion_id) {
@@ -473,4 +522,30 @@ export async function fixPressArticleUrl(
       .update({ reporter_id: r.id, reporter_status: reporterStatusOf(reporter) })
       .eq("id", articleId);
   }
+  return "fixed";
+}
+
+// 고친 주소의 기사가 이미 있음 = 같은 기사가 두 번 들어온 것 → 이 기사(구글 경유 사본)를 지우고,
+//   이 기사만 쓰던 자동 홍보 실적도 지움(실적 중복 방지). 이미 있는 기사·실적은 그대로.
+async function mergeIntoExisting(articleId: string, promotionId: string | null): Promise<void> {
+  const { error } = await supabaseAdmin.from("press_articles").delete().eq("id", articleId);
+  if (error) fail("중복 기사 정리", error.message);
+  if (!promotionId) return;
+  const { count } = await supabaseAdmin
+    .from("press_articles")
+    .select("id", { count: "exact", head: true })
+    .eq("promotion_id", promotionId);
+  if ((count ?? 0) === 0) {
+    await supabaseAdmin.from("business_promotions").delete().eq("id", promotionId).eq("source", "auto");
+  }
+}
+
+// [구글 주소 그대로 두기] — 언론사 주소를 못 찾을 때 넘어가기(실적·기자는 그대로).
+export async function keepPressArticleUrl(articleId: string): Promise<void> {
+  const { error } = await supabaseAdmin
+    .from("press_articles")
+    .update({ url_status: "ok" })
+    .eq("id", articleId)
+    .eq("url_status", "needs_check");
+  if (error) fail("넘어가기", error.message);
 }

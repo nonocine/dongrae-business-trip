@@ -34,6 +34,7 @@ import {
   deleteReporter,
   dismissPendingEmail,
   fixArticleUrl,
+  keepArticleUrl,
   rejectArticle,
   updateReporterManual,
   type ManualFieldsInput,
@@ -47,12 +48,12 @@ type Notice = { kind: "ok" | "error"; text: string } | null;
 function useAction(setNotice: (n: Notice) => void) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const run = (fn: () => Promise<PressActionResult>, okText: string, after?: () => void) =>
+  const run = (fn: () => Promise<PressActionResult>, okText: string | ((r: PressActionResult & { ok: true }) => string), after?: () => void) =>
     start(async () => {
       try {
         const r = await fn();
         if (r.ok) {
-          setNotice({ kind: "ok", text: okText });
+          setNotice({ kind: "ok", text: typeof okText === "function" ? okText(r) : okText });
           after?.();
           router.refresh();
         } else {
@@ -185,7 +186,7 @@ function ReviewQueue({ articles }: { articles: PressArticle[] }) {
       </h3>
       <p className="mt-1 text-xs text-ink-muted">
         자동 수집이 판단하지 못한 기사입니다. <b>승인</b>하면 홍보 실적·기자에 반영되고(묶음기사는 실적에 ‘[묶음기사]’로 표시, 기자 없음),{" "}
-        <b>제외</b>하면 목록에서 숨깁니다(다시 수집되지 않음). 확인 필요 기사는 슬랙에 공유되지 않습니다.
+        <b>제외</b>하면 목록에서 숨깁니다(다시 수집되지 않음). 주소 확인 필요 기사는 언론사 주소로 고치거나, 못 찾으면 <b>넘어가기</b>(구글 주소 그대로)를 누르세요. 확인 필요 기사는 슬랙에 공유되지 않습니다.
       </p>
       <div className="mt-2">
         <NoticeLine notice={notice} />
@@ -229,10 +230,26 @@ function ReviewRow({ article: a, setNotice }: { article: PressArticle; setNotice
             type="button"
             className={btnSecondary}
             disabled={pending || !url.trim()}
-            onClick={() => run(() => fixArticleUrl(a.id, url), "주소를 고쳤습니다.", () => setUrl(""))}
+            onClick={() =>
+              run(
+                () => fixArticleUrl(a.id, url),
+                (r) => (r.merged ? "같은 주소의 기사가 이미 있어 이 사본을 지우고 합쳤습니다(홍보 실적 중복도 정리)." : "주소를 고쳤습니다."),
+                () => setUrl(""),
+              )
+            }
           >
             주소 고치기
           </button>
+          <button
+            type="button"
+            className={btnSecondary}
+            disabled={pending}
+            title="언론사 주소를 못 찾을 때 — 구글 주소 그대로 두고 목록에서 뺍니다(실적·기자는 그대로)"
+            onClick={() => run(() => keepArticleUrl(a.id), "구글 주소 그대로 두고 넘어갔습니다.")}
+          >
+            넘어가기
+          </button>
+
         </div>
       )}
 
@@ -325,6 +342,35 @@ function ReportersTab({
     }
   };
 
+  // 명단 엑셀 — 지금 검색·정렬된 그대로(이름·언론사·이메일·전화·분야·올해 기사·최근 기사일·보도자료 받기·메모).
+  const downloadXlsx = async () => {
+    try {
+      const XLSX = await import("xlsx");
+      const aoa = [
+        ["이름", "언론사", "이메일", "전화", "담당 분야", `${year}년 기사`, "최근 기사일", "보도자료 받기", "메모"],
+        ...rows.map((r) => [
+          r.name,
+          r.outlet,
+          r.email ?? "",
+          r.phone ?? "",
+          r.beat ?? "",
+          yearCounts.get(r.id) ?? 0,
+          r.last_article_at ?? "",
+          r.receive_press_release ? "O" : "",
+          r.memo ?? "",
+        ]),
+      ];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = [{ wch: 10 }, { wch: 16 }, { wch: 28 }, { wch: 15 }, { wch: 12 }, { wch: 9 }, { wch: 12 }, { wch: 10 }, { wch: 30 }];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "기자 명단");
+      XLSX.writeFile(wb, `보도자료_기자명단_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      setNotice({ kind: "ok", text: `기자 ${rows.length}명을 엑셀로 받았습니다.` });
+    } catch {
+      setNotice({ kind: "error", text: "엑셀을 만들지 못했습니다." });
+    }
+  };
+
   return (
     <div className="space-y-4">
       <section className={cardCls}>
@@ -341,6 +387,9 @@ function ReportersTab({
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btnSecondary} onClick={copyEmails}>
               📋 보도자료 받기 이메일 복사 ({emails.length})
+            </button>
+            <button type="button" className={btnSecondary} onClick={downloadXlsx} title="지금 검색된 기자 명단을 엑셀로 받습니다">
+              ⬇ 명단 엑셀
             </button>
             {!adding && (
               <button

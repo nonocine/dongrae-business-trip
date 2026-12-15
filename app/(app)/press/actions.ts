@@ -13,7 +13,7 @@ import {
   type PressIngestReporter,
   type PressReporter,
 } from "@/lib/press";
-import { approvePressArticle, fixPressArticleUrl } from "@/lib/pressIngest";
+import { approvePressArticle, fixPressArticleUrl, keepPressArticleUrl } from "@/lib/pressIngest";
 import { readArticlePage } from "@/lib/pressCollect/article";
 import { runPressCollectAndRecord } from "@/lib/pressCollect/run";
 import { PRESS_COLLECT_DAYS } from "@/lib/pressCollect/config";
@@ -30,7 +30,7 @@ import { PRESS_COLLECT_DAYS } from "@/lib/pressCollect/config";
 //     헤르메스 입구(lib/pressIngest)만 씁니다.
 // =====================================================================
 
-export type PressActionResult = { ok: true } | { ok: false; error: string };
+export type PressActionResult = { ok: true; merged?: boolean } | { ok: false; error: string };
 
 const DENIED = "보도자료 기자 명단은 관장만 사용할 수 있습니다.";
 
@@ -295,11 +295,24 @@ export async function fixArticleUrl(id: string, rawUrl: string): Promise<PressAc
   if (/(^|\.)google\.com$/i.test(new URL(url).hostname)) {
     return { ok: false, error: "구글 주소가 아니라 언론사 기사 주소를 넣어 주세요." };
   }
+  let outcome: "fixed" | "merged";
   try {
     const a = await articleUrlOutlet(id);
-    await fixPressArticleUrl(id, url, await reporterFromPage(url, a.outlet));
+    outcome = await fixPressArticleUrl(id, url, await reporterFromPage(url, a.outlet));
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "주소를 고치지 못했습니다." };
+  }
+  revalidatePress();
+  return { ok: true, merged: outcome === "merged" };
+}
+
+// "주소 확인 필요" → 넘어가기(구글 주소 그대로 둠). 실적·기자는 그대로.
+export async function keepArticleUrl(id: string): Promise<PressActionResult> {
+  await requirePressAdmin();
+  try {
+    await keepPressArticleUrl(id);
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "처리하지 못했습니다." };
   }
   revalidatePress();
   return { ok: true };
