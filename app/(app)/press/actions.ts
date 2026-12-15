@@ -14,7 +14,7 @@ import {
   type PressIngestReporter,
   type PressReporter,
 } from "@/lib/press";
-import { approvePressArticle, fixPressArticleUrl, keepPressArticleUrl } from "@/lib/pressIngest";
+import { approvePressArticle, fixPressArticleUrl, keepPressArticleUrl, linkReporterToArticle } from "@/lib/pressIngest";
 import { readArticlePage } from "@/lib/pressCollect/article";
 import { runPressCollectAndRecord } from "@/lib/pressCollect/run";
 import { PRESS_COLLECT_DAYS } from "@/lib/pressCollect/config";
@@ -359,4 +359,53 @@ export async function collectPressNow(): Promise<PressActionResult & { summary?:
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : "수집하지 못했습니다." };
   }
+}
+
+// 기자 못 찾은 기사 — 기사 페이지를 다시 읽어 기자 찾기(한 번에 최대 12건, 남으면 다시 누름).
+//   구글 경유 주소는 언론사 페이지가 아니라 건너뜁니다(주소부터 고치기).
+export async function refindReporters(): Promise<
+  { ok: true; tried: number; linked: number; left: number } | { ok: false; error: string }
+> {
+  await requirePressAdmin();
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("press_articles")
+      .select("id, url, outlet")
+      .is("reporter_id", null)
+      .in("review_status", ["auto", "approved"])
+      .eq("url_status", "ok")
+      .not("url", "ilike", "%news.google.com%")
+      .order("published_at", { ascending: false })
+      .limit(200);
+    if (error) throw new Error(error.message);
+    const rows = (data ?? []) as { id: string; url: string; outlet: string }[];
+    const batch = rows.slice(0, 12);
+    let linked = 0;
+    for (const a of batch) {
+      const rep = await reporterFromPage(a.url, a.outlet);
+      if (rep?.name && (await linkReporterToArticle(a.id, { name: rep.name, email: rep.email ?? null, outlet: a.outlet })) === "linked") linked++;
+    }
+    revalidatePress();
+    return { ok: true, tried: batch.length, linked, left: Math.max(0, rows.length - batch.length) };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : "다시 찾지 못했습니다." };
+  }
+}
+
+// 기자 직접 연결 — 페이지에서 못 찾을 때 기사에 보이는 이름(·메일)을 적어 붙임.
+export async function setArticleReporter(id: string, name: string, email: string): Promise<PressActionResult> {
+  await requirePressAdmin();
+  const n = cleanText(name);
+  const e = cleanText(email)?.toLowerCase() ?? null;
+  if (!n || !/^[가-힣A-Za-z ]{2,20}$/.test(n)) return { ok: false, error: "기자 이름을 확인해 주세요." };
+  if (e && !isValidEmail(e)) return { ok: false, error: "이메일 형식이 올바르지 않습니다." };
+  try {
+    const a = await articleUrlOutlet(id);
+    const r = await linkReporterToArticle(id, { name: n, email: e, outlet: a.outlet });
+    if (r !== "linked") return { ok: false, error: "이미 기자가 연결된 기사입니다." };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "연결하지 못했습니다." };
+  }
+  revalidatePress();
+  return { ok: true };
 }

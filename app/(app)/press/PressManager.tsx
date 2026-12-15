@@ -39,7 +39,9 @@ import {
   dismissPendingEmail,
   fixArticleUrl,
   keepArticleUrl,
+  refindReporters,
   rejectArticle,
+  setArticleReporter,
   updateReporterManual,
   type ManualFieldsInput,
   type PressActionResult,
@@ -119,6 +121,7 @@ export default function PressManager({
     <div className="space-y-4">
       <CollectBar lastRun={lastRun} />
       <ReviewQueue articles={articles} />
+      <MissingReporters articles={articles} />
       <ReportersTab reporters={reporters} articles={articles} today={today} />
     </div>
   );
@@ -195,6 +198,83 @@ function CollectBar({ lastRun }: { lastRun: PressCollectRun | null }) {
 // ---------------------------------------------------------------------
 // 확인할 기사 — 확인 필요(승인/제외) · 주소 확인 필요(주소 고치기)
 // ---------------------------------------------------------------------
+
+// 기자 못 찾은 기사(확정·주소 정상) — 페이지에서 다시 찾기 + 이름·메일 직접 연결.
+function MissingReporters({ articles }: { articles: PressArticle[] }) {
+  const router = useRouter();
+  const list = articles.filter(
+    (a) => !a.reporter_id && (a.review_status === "auto" || a.review_status === "approved") && a.url_status === "ok",
+  );
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState<Notice>(null);
+  const [pending, start] = useTransition();
+  if (list.length === 0) return null;
+  const refind = () =>
+    start(async () => {
+      setNotice(null);
+      const r = await refindReporters();
+      if (!r.ok) return setNotice({ kind: "error", text: r.error });
+      setNotice({
+        kind: "ok",
+        text: `${r.tried}건을 다시 읽어 ${r.linked}건에 기자를 붙였습니다.${r.left ? ` 남은 ${r.left}건은 한 번 더 누르세요.` : ""} 못 찾은 기사는 아래에서 이름을 직접 적어 주세요.`,
+      });
+      router.refresh();
+    });
+  return (
+    <section className={cardCls}>
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold text-ink">
+          기자 못 찾은 기사 <span className={`ml-1 ${badgeNeutral}`}>{list.length}</span>
+        </h3>
+        <button type="button" className={btnSecondary} disabled={pending} onClick={refind}>
+          {pending ? "기사 페이지 읽는 중…" : "페이지에서 기자 다시 찾기"}
+        </button>
+        <button type="button" className="text-xs text-ink-muted underline" onClick={() => setOpen(!open)}>
+          {open ? "목록 접기" : "목록 펼쳐 직접 연결"}
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-ink-muted">
+        기사에는 기자 이름이 있는데 자동으로 못 읽은 경우입니다(사이트마다 표시 방식이 달라서). 묶음기사도 쓴 기자를 붙입니다 — 우리 소식을 다루는 기자라 배포 명단에 쓰입니다.
+      </p>
+      <div className="mt-2">
+        <NoticeLine notice={notice} />
+      </div>
+      {open && (
+        <ul className="mt-2 divide-y divide-line">
+          {list.map((a) => (
+            <MissingRow key={a.id} a={a} setNotice={setNotice} />
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function MissingRow({ a, setNotice }: { a: PressArticle; setNotice: (n: Notice) => void }) {
+  const { pending, run } = useAction(setNotice);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  return (
+    <li className="flex flex-wrap items-center gap-2 py-2 text-sm">
+      <span className="shrink-0 text-ink-muted">{a.published_at}</span>
+      <span className="shrink-0 text-ink-body">{a.outlet}</span>
+      <a href={a.url} target="_blank" rel="noreferrer" className={`${linkCls} min-w-0 flex-1 truncate`}>
+        {a.title}
+      </a>
+      {a.is_roundup && <span className={badgeWarning}>묶음기사</span>}
+      <input className={`${inputCls} mt-0 h-8 w-24`} value={name} onChange={(e) => setName(e.target.value)} placeholder="기자 이름" aria-label="기자 이름" />
+      <input className={`${inputCls} mt-0 h-8 w-48`} value={email} onChange={(e) => setEmail(e.target.value)} placeholder="메일(있으면)" aria-label="기자 메일" />
+      <button
+        type="button"
+        className={btnSecondary}
+        disabled={pending || !name.trim()}
+        onClick={() => run(() => setArticleReporter(a.id, name, email), `${name} 기자를 붙였습니다.`)}
+      >
+        연결
+      </button>
+    </li>
+  );
+}
 
 function ReviewQueue({ articles }: { articles: PressArticle[] }) {
   const list = articles.filter((a) => a.review_status === "needs_review" || a.url_status === "needs_check");

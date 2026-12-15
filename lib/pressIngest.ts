@@ -549,3 +549,30 @@ export async function keepPressArticleUrl(articleId: string): Promise<void> {
     .eq("url_status", "needs_check");
   if (error) fail("넘어가기", error.message);
 }
+
+// ---------------------------------------------------------------------
+// 기자 못 찾은 기사에 기자 붙이기(2026-12) — 페이지에서 다시 찾기·직접 입력 공용.
+//   묶음기사도 붙입니다(쓴 기자는 우리 소식을 다루는 기자라 배포 명단에 필요). 이미 기자가 있으면 그대로.
+// ---------------------------------------------------------------------
+export async function linkReporterToArticle(
+  articleId: string,
+  reporter: { name: string; email: string | null; outlet: string },
+): Promise<"linked" | "skipped"> {
+  const { data, error } = await supabaseAdmin
+    .from("press_articles")
+    .select("id, published_at, outlet, title, url, event_group, is_roundup, reporter_id")
+    .eq("id", articleId)
+    .maybeSingle();
+  if (error) fail("기사 조회", error.message);
+  const row = data as (PressIngestItem["article"] & { id: string; reporter_id: string | null }) | null;
+  if (!row || row.reporter_id || !reporter.name) return "skipped";
+  const r = await upsertReporter({ article: row, reporter });
+  if (!r.id) return "skipped";
+  const { error: upErr } = await supabaseAdmin
+    .from("press_articles")
+    .update({ reporter_id: r.id, reporter_status: reporterStatusOf(reporter) })
+    .eq("id", articleId)
+    .is("reporter_id", null);
+  if (upErr) fail("기자 연결", upErr.message);
+  return "linked";
+}
