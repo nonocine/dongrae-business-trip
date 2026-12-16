@@ -5,6 +5,7 @@ import { resolveApprovalMe } from "@/lib/approvalServer";
 import { amountKorean, canViewExpense, isAccountingUser, loadExpense, payOrderLabel, resolutionLabel } from "@/lib/financeExpense";
 import { loadFinanceSettings, orgName } from "@/lib/financeSettings";
 import PrintButton from "@/app/qr-sheet/[sessionId]/PrintButton";
+import A4Page, { A4_PRINT_CSS } from "@/app/components/A4Page";
 import { ExpenseSheet } from "../../FinanceSheets";
 import { accountPath, sheetLines } from "../../load";
 
@@ -12,10 +13,11 @@ import { accountPath, sheetLines } from "../../load";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: { absolute: "지출결의서 인쇄" }, robots: { index: false, follow: false } };
 
-export default async function ExpensePrintPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ExpensePrintPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ embed?: string }> }) {
   const session = await getSession();
   if (!session) redirect("/");
   const { id } = await params;
+  const embed = (await searchParams).embed === "1";
   const me = await resolveApprovalMe();
   const e = me ? await loadExpense(id) : null;
   if (!me || !e || !canViewExpense(me, e, await isAccountingUser(me)))
@@ -27,12 +29,13 @@ export default async function ExpensePrintPage({ params }: { params: Promise<{ i
     return (data ?? {}) as { action_actors?: Record<string, string>; source_kind?: string };
   })());
   return (
-    <main className="mx-auto max-w-[800px] bg-white p-6 text-ink print:p-0">
-      <style>{`@page { size: A4; margin: 12mm 14mm; } @media print { body { background: #fff; } }`}</style>
-      <div className="mb-4 flex items-center justify-end gap-3 print:hidden">
+    <main className="py-6 text-ink print:py-0">
+      <style>{A4_PRINT_CSS}</style>
+      <div className="no-print mx-auto mb-4 flex w-[210mm] items-center justify-end gap-3">
         {e.status !== "approved" && e.status !== "paid" && <span className="text-xs text-stamp">지급명령까지 끝나지 않은 지출결의입니다.</span>}
-        <PrintButton />
+        {!embed && <PrintButton />}
       </div>
+      <A4Page>
       <ExpenseSheet
         d={{
           no: resolutionLabel(e.fiscal_year, e.resolution_no, settings.exp_resolution_format),
@@ -59,6 +62,7 @@ export default async function ExpensePrintPage({ params }: { params: Promise<{ i
           sample: actors.source_kind === "erp_sample",
         }}
       />
+      </A4Page>
     </main>
   );
 }

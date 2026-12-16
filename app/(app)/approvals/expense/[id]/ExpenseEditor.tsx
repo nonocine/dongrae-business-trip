@@ -4,6 +4,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import PrintPreviewButton from "@/app/components/PrintPreviewButton";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { AccountOption, BankAccount, BudgetCellOption, BudgetLineOption, DraftDocOption, Expense, ExpenseItem, FundingSource } from "@/lib/financeExpense";
 import { EXPENSE_STATUS_LABEL, amountKorean, payOrderLabel, resolutionLabel } from "@/lib/financeExpense.shared";
@@ -197,9 +198,7 @@ export default function ExpenseEditor(p: Props) {
         </div>
         <div className="flex flex-wrap gap-2">
           {e && (
-            <a href={`/finance-print/expense/${e.id}`} target="_blank" rel="noreferrer" className={btnSecondary}>
-              🖨 인쇄
-            </a>
+            <PrintPreviewButton href={`/finance-print/expense/${e.id}`} className={btnSecondary} />
           )}
           {e?.cause_document_id && (
             <Link href={`/approvals/${e.cause_document_id}`} className={btnSecondary}>

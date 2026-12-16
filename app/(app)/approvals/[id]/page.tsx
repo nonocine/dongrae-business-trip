@@ -1,4 +1,5 @@
 import Link from "next/link";
+import PrintPreviewButton from "@/app/components/PrintPreviewButton";
 import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import Tabs from "@/app/components/Tabs";
@@ -58,12 +59,8 @@ export default async function ApprovalBoardPage({
         {doc.visibility === "secret" && <span className={badgeWarning}>보안</span>}
         {doc.doc_no_label && <span className="text-sm font-semibold text-ink">{doc.doc_no_label}</span>}
         <span className="ml-auto flex gap-3 text-sm">
-          <a href={`/approval-print/${doc.id}`} target="_blank" rel="noopener" className="text-navy hover:underline">
-            인쇄·PDF(도장)
-          </a>
-          <a href={`/approval-print/${doc.id}?stamp=0`} target="_blank" rel="noopener" className="text-navy hover:underline">
-            도장 없이
-          </a>
+          <PrintPreviewButton href={`/approval-print/${doc.id}`} label="미리보기·인쇄(도장)" className="text-navy hover:underline" />
+          <PrintPreviewButton href={`/approval-print/${doc.id}?stamp=0`} label="도장 없이" className="text-navy hover:underline" />
         </span>
       </div>
       <h1 className="text-xl font-bold text-ink">{doc.title}</h1>

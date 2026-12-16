@@ -4,6 +4,7 @@
 import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import PrintPreviewButton from "@/app/components/PrintPreviewButton";
 import { REVENUE_STATUS_LABEL, parsePastedRows, revResolutionLabel, type RevenueLineInput, type RevenueRow } from "@/lib/financeRevenue.shared";
 import { amountKorean } from "@/lib/financeExpense.shared";
 import type { OrgCode } from "@/lib/financeSettings.shared";
@@ -116,9 +117,7 @@ export default function RevenueEditor(p: Props) {
         </div>
         <div className="flex flex-wrap gap-2">
           {p.batchId && (
-            <a href={`/finance-print/revenue/${p.batchId}`} target="_blank" rel="noreferrer" className={btnSecondary}>
-              🖨 인쇄
-            </a>
+            <PrintPreviewButton href={`/finance-print/revenue/${p.batchId}`} className={btnSecondary} />
           )}
           {docId && (
             <Link href={`/approvals/${docId}`} className={btnSecondary}>

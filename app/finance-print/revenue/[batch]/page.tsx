@@ -7,6 +7,7 @@ import { canViewBatch, loadBatch, revResolutionLabel } from "@/lib/financeRevenu
 import { loadFinanceSettings, orgName } from "@/lib/financeSettings";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import PrintButton from "@/app/qr-sheet/[sessionId]/PrintButton";
+import A4Page, { A4_PRINT_CSS } from "@/app/components/A4Page";
 import { RevenueSheet } from "../../FinanceSheets";
 import { accountPath, sheetLines } from "../../load";
 
@@ -14,10 +15,11 @@ import { accountPath, sheetLines } from "../../load";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: { absolute: "수입결의서 인쇄" }, robots: { index: false, follow: false } };
 
-export default async function RevenuePrintPage({ params }: { params: Promise<{ batch: string }> }) {
+export default async function RevenuePrintPage({ params, searchParams }: { params: Promise<{ batch: string }>; searchParams: Promise<{ embed?: string }> }) {
   const session = await getSession();
   if (!session) redirect("/");
   const { batch } = await params;
+  const embed = (await searchParams).embed === "1";
   const me = await resolveApprovalMe();
   const rows = me ? await loadBatch(batch) : [];
   if (!me || !rows.length || !canViewBatch(me, rows, await isAccountingUser(me)))
@@ -34,16 +36,16 @@ export default async function RevenuePrintPage({ params }: { params: Promise<{ b
   const bankLabel = bank ? `${(bank as Record<string, string>).alias}${(bank as Record<string, string>).account_last4 ? ` (${(bank as Record<string, string>).account_last4})` : ""}` : null;
   const sample = (src.data as { source_kind?: string } | null)?.source_kind === "erp_sample";
   return (
-    <main className="mx-auto max-w-[800px] bg-white p-6 text-ink print:p-0">
-      <style>{`@page { size: A4; margin: 12mm 14mm; } @media print { body { background: #fff; } .finance-a4 + .finance-a4 { break-before: page; } }`}</style>
-      <div className="mb-4 flex items-center justify-end gap-3 print:hidden">
-        <span className="text-xs text-ink-muted">{rows.length}건 — 건마다 한 장씩 인쇄됩니다.</span>
-        <PrintButton />
+    <main className="py-6 text-ink print:py-0">
+      <style>{A4_PRINT_CSS}</style>
+      <div className="no-print mx-auto mb-4 flex w-[210mm] items-center justify-end gap-3">
+        <span className="text-xs text-ink-muted">{rows.length}건 — 건마다 A4 한 장씩</span>
+        {!embed && <PrintButton />}
       </div>
-      <div className="space-y-10 print:space-y-0">
+      <div>
         {rows.map((r) => (
+          <A4Page key={r.id}>
           <RevenueSheet
-            key={r.id}
             d={{
               no: revResolutionLabel(r.fiscal_year, r.resolution_no, settings.rev_resolution_format),
               account,
@@ -62,6 +64,7 @@ export default async function RevenuePrintPage({ params }: { params: Promise<{ b
               sample,
             }}
           />
+          </A4Page>
         ))}
       </div>
     </main>
