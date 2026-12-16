@@ -4,6 +4,7 @@ import { enforcePasswordChange } from "@/app/actions";
 import { composeDefaults, isUuid, resolveApprovalMe } from "@/lib/approvalServer";
 import { canViewExpense, isAccountingUser, loadExpense, loadExpenseFormData, thisFiscalYear } from "@/lib/financeExpense";
 import { noticeError } from "@/lib/ui";
+import { activeOrgUnits, defaultOrgFor, headId, loadFinanceSettings, noFormatsOf, roleHolders } from "@/lib/financeSettings";
 import ExpenseEditor from "./ExpenseEditor";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,7 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
   const expense = isNew ? null : await loadExpense(id);
   if (!isNew && (!expense || !canViewExpense(me, expense, accounting))) notFound();
   const year = expense?.fiscal_year ?? (Number(sp.year) || Math.max(2027, thisFiscalYear()));
-  const [form, defaults] = await Promise.all([loadExpenseFormData(me, year), composeDefaults(me, null)]);
+  const [form, defaults, units, settings, officers, head] = await Promise.all([loadExpenseFormData(me, year), composeDefaults(me, null), activeOrgUnits(), loadFinanceSettings(), roleHolders("expense_officer"), headId()]);
   const staffName = new Map(defaults.staff.map((s) => [s.id, `${s.rank ?? ""} ${s.name}`.trim()]));
   const approverLine = defaults.approvers.filter(Boolean).map((a) => ({ id: a, label: staffName.get(a) ?? "" }));
   return (
@@ -34,7 +35,11 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
         meId={me.driverId}
         meName={me.name}
         accounting={accounting}
-        defaultOrg={/방과후/.test(me.department ?? "") ? "G3" : "G1"}
+        defaultOrg={defaultOrgFor(me.department, units)}
+        units={units.map((u) => ({ code: u.code, name: u.name }))}
+        paymentMethods={settings.payment_methods}
+        formats={noFormatsOf(settings)}
+        payLine={`회계 → 지출원(${officers[0]?.name ?? "미지정"}) → ${staffName.get(head ?? "") ?? settings.head_rank}`}
         approverLine={approverLine}
         programs={form.programs}
         budgetLines={form.budgetLines}

@@ -6,7 +6,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { AccountOption, BankAccount, BudgetCellOption, BudgetLineOption, DraftDocOption, Expense, ExpenseItem, FundingSource } from "@/lib/financeExpense";
-import { EXPENSE_STATUS_LABEL, PAYMENT_METHODS, amountKorean, payOrderLabel, resolutionLabel } from "@/lib/financeExpense.shared";
+import { EXPENSE_STATUS_LABEL, amountKorean, payOrderLabel, resolutionLabel } from "@/lib/financeExpense.shared";
+import type { NoFormats, OrgCode } from "@/lib/financeSettings.shared";
 import {
   confirmExpenseAttachmentAction,
   deleteExpenseAction,
@@ -31,7 +32,11 @@ type Props = {
   meId: string;
   meName: string;
   accounting: boolean;
-  defaultOrg: "G1" | "G3";
+  defaultOrg: OrgCode;
+  units: { code: OrgCode; name: string }[];
+  paymentMethods: string[];
+  formats: NoFormats;
+  payLine: string;
   approverLine: { id: string; label: string }[];
   programs: { id: string; program_id: string; name: string }[];
   budgetLines: BudgetLineOption[];
@@ -46,7 +51,7 @@ export default function ExpenseEditor(p: Props) {
   const router = useRouter();
   const e = p.expense;
   const editable = !e || (e.drafter_driver_id === p.meId && (e.status === "draft" || e.status === "rejected"));
-  const [org, setOrg] = useState<"G1" | "G3">(e?.org_unit ?? p.defaultOrg);
+  const [org, setOrg] = useState<OrgCode>(e?.org_unit ?? p.defaultOrg);
   const [kind, setKind] = useState<"expenditure" | "refund">(e?.kind ?? "expenditure");
   const [programYear, setProgramYear] = useState<string>(e?.program_year_id ?? "");
   const [lineId, setLineId] = useState<string>(e?.budget_line_id ?? "");
@@ -59,7 +64,7 @@ export default function ExpenseEditor(p: Props) {
   const [payeeName, setPayeeName] = useState(e?.payee_name ?? "");
   const [payeeBank, setPayeeBank] = useState(e?.payee_bank ?? "");
   const [payeeAccount, setPayeeAccount] = useState("");
-  const [method, setMethod] = useState(e?.payment_method ?? "계좌이체");
+  const [method, setMethod] = useState(e?.payment_method ?? p.paymentMethods[0] ?? "");
   const [needsContract, setNeedsContract] = useState(e?.needs_contract ?? false);
   const [needsInspection, setNeedsInspection] = useState(e?.needs_inspection ?? false);
   const [draftDoc, setDraftDoc] = useState(e?.draft_document_id ?? "");
@@ -184,8 +189,8 @@ export default function ExpenseEditor(p: Props) {
           {e && (
             <p className="mt-1 text-sm text-ink-muted">
               {EXPENSE_STATUS_LABEL[e.status]}
-              {e.resolution_no ? ` · 결의 ${resolutionLabel(e.fiscal_year, e.resolution_no)}` : ""}
-              {e.payment_order_no ? ` · 지급명령 ${payOrderLabel(e.fiscal_year, e.payment_order_no)}` : ""}
+              {e.resolution_no ? ` · 결의 ${resolutionLabel(e.fiscal_year, e.resolution_no, p.formats.exp_resolution)}` : ""}
+              {e.payment_order_no ? ` · 지급명령 ${payOrderLabel(e.fiscal_year, e.payment_order_no, p.formats.exp_payorder)}` : ""}
               {` · 작성 ${e.drafter_name ?? ""}`}
             </p>
           )}
@@ -210,9 +215,12 @@ export default function ExpenseEditor(p: Props) {
       <section className={`${cardCls} grid gap-3 md:grid-cols-4`}>
         <label className="space-y-1">
           <span className={labelCls}>회계</span>
-          <select className={inputCls} value={org} disabled={ro} onChange={(ev) => { setOrg(ev.target.value as "G1" | "G3"); setAccountId(""); }}>
-            <option value="G1">G1 일반회계</option>
-            <option value="G3">G3 방과후아카데미</option>
+          <select className={inputCls} value={org} disabled={ro} onChange={(ev) => { setOrg(ev.target.value as OrgCode); setAccountId(""); setFundingId(""); setBankId(""); }}>
+            {p.units.map((u) => (
+              <option key={u.code} value={u.code}>
+                {u.name}
+              </option>
+            ))}
           </select>
         </label>
         <label className="space-y-1">
@@ -377,7 +385,7 @@ export default function ExpenseEditor(p: Props) {
         <label className="space-y-1">
           <span className={labelCls}>결제방법</span>
           <select className={inputCls} value={method} disabled={ro} onChange={(ev) => setMethod(ev.target.value)}>
-            {PAYMENT_METHODS.map((m) => (
+            {(p.paymentMethods.includes(method) || !method ? p.paymentMethods : [method, ...p.paymentMethods]).map((m) => (
               <option key={m}>{m}</option>
             ))}
           </select>
@@ -491,7 +499,7 @@ export default function ExpenseEditor(p: Props) {
       {e && e.status === "cause_approved" && p.accounting && (
         <section className={`${cardCls} space-y-2`}>
           <p className="text-sm text-ink-body">
-            원인행위 결재가 끝났습니다({resolutionLabel(e.fiscal_year, e.resolution_no)}). 회계 담당이 지출 결재를 올립니다: 회계 → 지출원(부장) → 관장.
+            원인행위 결재가 끝났습니다({resolutionLabel(e.fiscal_year, e.resolution_no, p.formats.exp_resolution)}). 회계 담당이 지출 결재를 올립니다: {p.payLine}.
           </p>
           <button type="button" className={btnPrimary} disabled={pending} onClick={() => confirm("지출 결재를 올릴까요?") && act(() => requestPaymentAction(e.id), "지출 결재에 올렸습니다.")}>
             지출 결재 올리기

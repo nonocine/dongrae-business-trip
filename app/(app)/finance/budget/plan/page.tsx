@@ -15,13 +15,13 @@ export default async function PlanListPage({ searchParams }: { searchParams: Pro
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me || !(await canViewBudget(me))) return <p className={`${noticeError} m-6`}>예산은 관장·부장·회계 담당만 볼 수 있습니다.</p>;
-  const { year, org } = budgetParams(await searchParams);
+  const { year, org, units } = await budgetParams(await searchParams);
   const versions = await listVersions(year, org);
   const hasOriginal = versions.some((v) => v.kind === "original" && v.status === "confirmed");
   const open = versions.some((v) => v.status !== "confirmed" && v.status !== "rejected");
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6">
-      <BudgetNav active="plan" year={year} org={org} />
+      <BudgetNav active="plan" year={year} org={org} units={units} />
       <section className={`${cardCls} space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-sm text-ink-body">

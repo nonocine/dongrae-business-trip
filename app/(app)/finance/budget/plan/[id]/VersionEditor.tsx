@@ -5,7 +5,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { BudgetVersion, VersionLine } from "@/lib/financeBudget";
-import { VERSION_STATUS_LABEL, orgLabel, sum, zeros12, type AccountRef } from "@/lib/financeBudget.shared";
+import { VERSION_STATUS_LABEL, sum, zeros12, type AccountRef } from "@/lib/financeBudget.shared";
 import { btnDanger, btnPrimary, btnSecondary, cardCls, inputCls, labelCls, noticeError, noticeSuccess, noticeWarning } from "@/lib/ui";
 import { confirmVersionAction, deleteVersionAction, saveVersionLinesAction, setBoardDateAction, submitVersionAction } from "../../actions";
 
@@ -18,6 +18,7 @@ type Props = {
   current: VersionLine[];
   compare: Cmp[];
   canEdit: boolean;
+  orgName: string;
 };
 type Line = VersionLine & { _k: string; open?: boolean };
 let seq = 0;
@@ -105,7 +106,7 @@ export default function VersionEditor(p: Props) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-2">
         <div>
-          <p className="text-xs font-semibold tracking-wide text-navy">회계 · 예산 · {orgLabel(v.org_unit)}</p>
+          <p className="text-xs font-semibold tracking-wide text-navy">회계 · 예산 · {p.orgName}</p>
           <h2 className="mt-0.5 text-2xl font-bold text-ink">{v.name}</h2>
           <p className="mt-1 text-sm text-ink-muted">
             {VERSION_STATUS_LABEL[v.status] ?? v.status}
@@ -133,7 +134,7 @@ export default function VersionEditor(p: Props) {
           <p className={labelCls}>세입 − 세출</p>
           <p className={`text-lg font-bold ${totRev - totExp === 0 ? "text-success" : "text-stamp"}`}>{won(totRev - totExp)}원</p>
         </div>
-        <div className="text-xs text-ink-muted">세입과 세출은 같아야 합니다(운영규정 제9조: 모든 수입은 세입, 모든 지출은 세출).</div>
+        <div className="text-xs text-ink-muted">세입 합계와 세출 합계는 같아야 합니다(모든 수입은 세입, 모든 지출은 세출).</div>
         {bySource.length > 0 && (
           <div className="md:col-span-4">
             <p className={labelCls}>예산출처별 세입 · 세출 (보조금은 받는 만큼만 씁니다)</p>

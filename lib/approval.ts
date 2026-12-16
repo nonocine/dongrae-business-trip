@@ -21,7 +21,7 @@ export type DocStatus = "draft" | "pending" | "approved" | "rejected" | "withdra
 export type ActedAs = "normal" | "final" | "proxy";
 export type DocSubtype = "general" | "round_report" | "expense_cause" | "expense_pay" | "budget_change" | "budget_version" | "revenue" | `seal_${string}`; // seal_<직인 증서 종류> = 직인사용대장 발급 결재
 export type Retention = "permanent" | "10y" | "5y" | "1y";
-export type OrgUnit = "G1" | "G3";
+export type OrgUnit = "G1" | "G2" | "G3"; // 회계 단위 — 이름·사용 여부는 회계 설정(finance_org_units)
 
 export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
   draft: "임시저장",
@@ -63,6 +63,7 @@ export const RETENTIONS: { value: Retention; label: string }[] = [
 export const ORG_UNITS: { value: OrgUnit; label: string }[] = [
   { value: "G1", label: "동래구청소년센터" },
   { value: "G3", label: "방과후아카데미" },
+  { value: "G2", label: "공모사업" },
 ];
 export const APPROVER_RANKS = ["팀장", "부장", "관장"] as const;
 

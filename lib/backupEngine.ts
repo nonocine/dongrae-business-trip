@@ -228,6 +228,9 @@ export const BACKUP_TABLES: readonly string[] = [
   "finance_accounts", // ⑨ 예산 과목
   "finance_subsidies", // ⑨ 재원·보조사업
   "finance_funding_sources", // ⑨ 예산출처(재원 이름·통장 연결)
+  "finance_org_units", // ⑨ 회계 단위(회계 설정)
+  "finance_settings", // ⑨ 회계 설정(결제방법·번호 모양·전용 규칙)
+  "finance_settings_log", // ⑨ 회계 설정 바꾼 기록
   "finance_budgets", // ⑨ 과목별 예산
   "finance_budget_changes", // ⑨ 예산 변경 이력
   "finance_revenues", // ⑨ 수입

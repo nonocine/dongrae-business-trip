@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { REVENUE_STATUS_LABEL, parsePastedRows, revResolutionLabel, type RevenueLineInput, type RevenueRow } from "@/lib/financeRevenue.shared";
 import { amountKorean } from "@/lib/financeExpense.shared";
+import type { OrgCode } from "@/lib/financeSettings.shared";
 import { btnDanger, btnPrimary, btnSecondary, cardCls, inputCls, labelCls, noticeError, noticeSuccess, noticeWarning } from "@/lib/ui";
 import { deleteBatchAction, saveBatchAction, submitBatchAction, withdrawBatchAction } from "../actions";
 
@@ -15,7 +16,9 @@ type Props = {
   rows: RevenueRow[];
   year: number;
   meId: string;
-  defaultOrg: "G1" | "G3";
+  defaultOrg: OrgCode;
+  units: { code: OrgCode; name: string }[];
+  resFormat: string;
   approverLine: { id: string; label: string }[];
   accounts: Opt[];
   programs: { id: string; name: string }[];
@@ -30,7 +33,7 @@ export default function RevenueEditor(p: Props) {
   const router = useRouter();
   const f = p.rows[0];
   const editable = !f || (p.rows.every((r) => r.drafter_driver_id === p.meId) && p.rows.every((r) => r.status === "draft" || r.status === "rejected"));
-  const [org, setOrg] = useState<"G1" | "G3">(f?.org_unit ?? p.defaultOrg);
+  const [org, setOrg] = useState<OrgCode>(f?.org_unit ?? p.defaultOrg);
   const [accountId, setAccountId] = useState(f?.account_id ?? "");
   const [fundingId, setFundingId] = useState(f?.funding_source_id ?? "");
   const [bankId, setBankId] = useState(f?.bank_account_id ?? "");
@@ -123,9 +126,12 @@ export default function RevenueEditor(p: Props) {
       <section className={`${cardCls} grid gap-3 md:grid-cols-4`}>
         <label className="space-y-1">
           <span className={labelCls}>회계</span>
-          <select className={inputCls} value={org} disabled={ro} onChange={(e) => (setOrg(e.target.value as "G1" | "G3"), setAccountId(""), setFundingId(""), setBankId(""))}>
-            <option value="G1">G1 일반회계</option>
-            <option value="G3">G3 방과후아카데미</option>
+          <select className={inputCls} value={org} disabled={ro} onChange={(e) => (setOrg(e.target.value as OrgCode), setAccountId(""), setFundingId(""), setBankId(""))}>
+            {p.units.map((u) => (
+              <option key={u.code} value={u.code}>
+                {u.name}
+              </option>
+            ))}
           </select>
         </label>
         <label className="space-y-1 md:col-span-3">
@@ -245,7 +251,7 @@ export default function RevenueEditor(p: Props) {
                     </td>
                     {f && (
                       <td className="py-1 pr-1 text-xs whitespace-nowrap">
-                        {row ? (revResolutionLabel(row.fiscal_year, row.resolution_no) ?? REVENUE_STATUS_LABEL[row.status]) : "새 줄"}
+                        {row ? (revResolutionLabel(row.fiscal_year, row.resolution_no, p.resFormat) ?? REVENUE_STATUS_LABEL[row.status]) : "새 줄"}
                         {row?.deposited_on && <div className="text-success">예치 {row.deposited_on}</div>}
                       </td>
                     )}
@@ -281,7 +287,7 @@ export default function RevenueEditor(p: Props) {
       {editable && (
         <section className={`${cardCls} space-y-2`}>
           <p className="text-sm text-ink-body">
-            결재선: <strong>{p.approverLine.map((a) => a.label).join(" → ") || "기본 결재선"}</strong> · 승인되면 줄마다 결의 번호(증{p.year}-수결N호)가 붙습니다.
+            결재선: <strong>{p.approverLine.map((a) => a.label).join(" → ") || "기본 결재선"}</strong> · 승인되면 줄마다 결의 번호({p.resFormat.replaceAll("{year}", String(p.year)).replaceAll("{n}", "N")})가 붙습니다.
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btnSecondary} disabled={pending} onClick={() => save()}>

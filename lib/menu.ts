@@ -546,6 +546,15 @@ export const MENU_ITEMS: MenuItem[] = [
     show: { kind: "m0OrRole", role: "accounting" },
   },
   {
+    key: "accounting-finance-settings",
+    door: "accounting",
+    label: "회계 설정",
+    href: "/finance/settings",
+    icon: "⚙️",
+    desc: "회계 단위·지출원·수입원·결제방법·번호 모양·전용 규칙",
+    show: { kind: "m0OrRole", role: "accounting" },
+  },
+  {
     // 연차수당 산정 — 가드(lib/leavePayoutServer)와 같은 M0·hr·erp_finance.
     key: "hr-leave-payout",
     door: "accounting",

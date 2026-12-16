@@ -178,7 +178,7 @@ function toDoc(r: Raw, lines: ApprovalLine[], viewers: ApprovalDoc["viewers"]): 
   const body = String(r.body ?? "");
   return {
     id: String(r.id),
-    org_unit: (r.org_unit === "G3" ? "G3" : "G1") as OrgUnit,
+    org_unit: (r.org_unit === "G3" || r.org_unit === "G2" ? r.org_unit : "G1") as OrgUnit,
     fiscal_year: Number(r.fiscal_year),
     doc_type: String(r.doc_type),
     doc_subtype: normalizeSubtype(r.doc_subtype),

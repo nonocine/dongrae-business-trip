@@ -13,11 +13,11 @@ export default async function SourcesPage({ searchParams }: { searchParams: Prom
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me || !(await canViewBudget(me))) return <p className={`${noticeError} m-6`}>예산은 관장·부장·회계 담당만 볼 수 있습니다.</p>;
-  const { year, org } = budgetParams(await searchParams);
+  const { year, org, units } = await budgetParams(await searchParams);
   const [sources, banks, prev] = await Promise.all([listFundingSources(year, org), listBankAccounts(), listFundingSources(year - 1, org)]);
   return (
     <div className="mx-auto w-full max-w-6xl space-y-4 px-4 py-6">
-      <BudgetNav active="sources" year={year} org={org} />
+      <BudgetNav active="sources" year={year} org={org} units={units} />
       <SourcesClient year={year} org={org} sources={sources} banks={banks.filter((b) => b.org_unit === org)} prevCount={prev.length} canEdit={await canEditBudget(me)} />
     </div>
   );

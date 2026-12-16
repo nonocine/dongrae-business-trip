@@ -94,7 +94,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
     "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
   ],
   bangka: ["bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events", "bangka-absences"],
-  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "accounting-budget-plan", "accounting-budget-changes", "accounting-funding-sources", "hr-leave-payout"],
+  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "accounting-budget-plan", "accounting-budget-changes", "accounting-funding-sources", "accounting-finance-settings", "hr-leave-payout"],
   people: [
     "admin-records", "hr-certificates", "hr-discipline", "hr-evaluations", "hr-contracts", "hr-leave-promotion",
     "hr-duty-dashboard", "hr-trainings", "admin-external-judges", "mutual-manage", "recruitment-manage",

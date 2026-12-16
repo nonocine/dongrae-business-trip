@@ -3,10 +3,10 @@
 // 예산집행내역 표 — 세목 × 예산출처 줄, 항 소계, 합계. 월별 칸은 펼쳐 보기. 엑셀 내려받기.
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { execBalance, execUnpaid, orgLabel, sum, type ExecRow } from "@/lib/financeBudget.shared";
+import { execBalance, execUnpaid, sum, type ExecRow } from "@/lib/financeBudget.shared";
 import { btnSecondary, cardCls } from "@/lib/ui";
 
-type Props = { year: number; org: string; side: "expenditure" | "revenue"; rows: ExecRow[]; sources: { id: string; name: string }[] };
+type Props = { year: number; org: string; orgName: string; side: "expenditure" | "revenue"; rows: ExecRow[]; sources: { id: string; name: string }[] };
 const won = (n: number) => n.toLocaleString();
 
 type Group = { hang: string; rows: ExecRow[] };
@@ -141,7 +141,7 @@ export default function ExecTable(p: Props) {
         </button>
       </div>
       <p className="text-xs text-ink-muted">
-        {orgLabel(p.org)} · 현액 = 본예산 + 추경 + 수시 변경 · {L.committed} = {rev ? "결재 끝난 수입결의" : "원인행위 결재 끝난 지출결의"} · {L.balance} = 현액 − {L.committed} ·{" "}
+        {p.orgName} · 현액 = 본예산 + 추경 + 수시 변경 · {L.committed} = {rev ? "결재 끝난 수입결의" : "원인행위 결재 끝난 지출결의"} · {L.balance} = 현액 − {L.committed} ·{" "}
         {L.unpaid} = {L.committed} − {L.spent}
       </p>
       {rows.length === 0 ? (

@@ -9,6 +9,7 @@ import {
   resolutionLabel,
   thisFiscalYear,
 } from "@/lib/financeExpense";
+import { loadFinanceSettings } from "@/lib/financeSettings";
 import { btnPrimary, cardCls, linkCls, noticeError, tableHeadCls, tableRowCls } from "@/lib/ui";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,7 @@ export default async function ExpenseListPage({ searchParams }: { searchParams: 
   const sp = await searchParams;
   if (!me) return <p className={`${noticeError} m-6`}>재직 중인 직원만 쓸 수 있습니다.</p>;
   const accounting = await isAccountingUser(me);
+  const settings = await loadFinanceSettings();
   const year = Number(sp.year) || Math.max(2027, thisFiscalYear());
   const tab: Tab = accounting && (sp.tab === "all" || sp.tab === "pay" || sp.tab === "ledger") ? sp.tab : "mine";
   const list = await listExpenses(me, {
@@ -95,8 +97,8 @@ export default async function ExpenseListPage({ searchParams }: { searchParams: 
               <tbody>
                 {rows.map((e) => (
                   <tr key={e.id} className={tableRowCls}>
-                    <td className="py-2 pr-2 whitespace-nowrap">{resolutionLabel(e.fiscal_year, e.resolution_no) ?? "-"}</td>
-                    <td className="py-2 pr-2 whitespace-nowrap">{payOrderLabel(e.fiscal_year, e.payment_order_no) ?? "-"}</td>
+                    <td className="py-2 pr-2 whitespace-nowrap">{resolutionLabel(e.fiscal_year, e.resolution_no, settings.exp_resolution_format) ?? "-"}</td>
+                    <td className="py-2 pr-2 whitespace-nowrap">{payOrderLabel(e.fiscal_year, e.payment_order_no, settings.exp_payorder_format) ?? "-"}</td>
                     <td className="py-2 pr-2">
                       <Link href={`/approvals/expense/${e.id}`} className={linkCls}>
                         {e.summary}

@@ -6,13 +6,12 @@
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { hasRole } from "@/lib/employeeRolesServer";
 import { createAndSubmitLinkedDoc, type ApprovalMe } from "@/lib/approvalServer";
+import { assertActiveOrg, loadFinanceSettings, orgName } from "@/lib/financeSettings";
 import {
   CHANGE_KIND_LABEL,
   TRANSFER_LEVEL_ORDER,
-  TRANSFER_LEVEL_RULE,
   accountPath,
   isFundingKind,
-  orgLabel,
   sum,
   transferLevel,
   zeros12,
@@ -31,7 +30,8 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replac
 
 // 보기: 관장·부장·회계 직무 / 고치기: 관장·회계 직무
 export async function canViewBudget(me: ApprovalMe) {
-  return me.isDirector || me.rank === "부장" || (await hasRole(me.driverId, "accounting"));
+  const s = await loadFinanceSettings();
+  return me.isDirector || (!!me.rank && s.budget_viewer_ranks.includes(me.rank)) || (await hasRole(me.driverId, "accounting"));
 }
 export async function canEditBudget(me: ApprovalMe) {
   return me.isDirector || (await hasRole(me.driverId, "accounting"));
@@ -104,10 +104,10 @@ export async function saveFundingSource(input: {
   const name = input.name.trim().slice(0, 80);
   if (!name) throw new Error("예산출처 이름을 적어 주세요.");
   if (!isFundingKind(input.kind)) throw new Error("재원 종류를 골라 주세요.");
-  if (input.org_unit !== "G1" && input.org_unit !== "G3") throw new Error("회계를 골라 주세요.");
+  const org = await assertActiveOrg(input.org_unit);
   const row = {
     fiscal_year: input.fiscal_year,
-    org_unit: input.org_unit,
+    org_unit: org,
     name,
     kind: input.kind,
     bank_account_id: isUuid(input.bank_account_id) ? input.bank_account_id : null,
@@ -139,7 +139,7 @@ export async function saveBankAccount(input: { id: string | null; org_unit: stri
   const alias = input.alias.trim().slice(0, 60);
   if (!alias) throw new Error("통장 별명을 적어 주세요.");
   const last4 = input.last4.replace(/\D/g, "").slice(-4) || null;
-  const row = { org_unit: input.org_unit, alias, bank_name: input.bank_name.trim().slice(0, 40) || null, account_last4: last4, is_active: input.is_active, updated_at: new Date().toISOString() };
+  const row = { org_unit: await assertActiveOrg(input.org_unit), alias, bank_name: input.bank_name.trim().slice(0, 40) || null, account_last4: last4, is_active: input.is_active, updated_at: new Date().toISOString() };
   const res = input.id ? await supabaseAdmin.from("finance_bank_accounts").update(row).eq("id", input.id) : await supabaseAdmin.from("finance_bank_accounts").insert(row);
   if (res.error) throw new Error(/duplicate|unique/i.test(res.error.message) ? "같은 별명의 통장이 이미 있습니다." : res.error.message);
 }
@@ -371,6 +371,7 @@ export async function currentBudgetLines(year: number, org: string): Promise<Ver
 }
 
 export async function createVersion(me: ApprovalMe, year: number, org: OrgUnit, kind: "original" | "supplementary"): Promise<string> {
+  await assertActiveOrg(org);
   const versions = await listVersions(year, org);
   if (versions.some((v) => v.status !== "confirmed" && v.status !== "rejected")) throw new Error("끝나지 않은 예산안이 있습니다. 그 예산안을 먼저 확정하거나 지워 주세요.");
   const hasOriginal = versions.some((v) => v.kind === "original" && v.status === "confirmed");
@@ -455,7 +456,7 @@ export async function compareVersion(v: BudgetVersion): Promise<CompareRow[]> {
   return [...m.values()].filter((r) => r.before || r.after).sort((a, b) => order.get(a.account.id)! - order.get(b.account.id)!);
 }
 
-function compareHtml(v: BudgetVersion, rows: CompareRow[]): string {
+function compareHtml(v: BudgetVersion, rows: CompareRow[], orgTitle: string, suppNote: string): string {
   const block = (side: "revenue" | "expenditure", title: string) => {
     const rs = rows.filter((r) => r.account.side === side);
     if (!rs.length) return "";
@@ -472,11 +473,11 @@ function compareHtml(v: BudgetVersion, rows: CompareRow[]): string {
     return `<p>${title}</p><table><tbody><tr>${head}</tr>${body}${foot}</tbody></table>`;
   };
   return [
-    `<p>1. ${esc(orgLabel(v.org_unit))} ${esc(v.name)}을(를) 아래와 같이 편성하고자 합니다.</p>`,
+    `<p>1. ${esc(orgTitle)} ${esc(v.name)}을(를) 아래와 같이 편성하고자 합니다.</p>`,
     v.memo ? `<p>2. 편성 사유: ${esc(v.memo).replace(/\n/g, "<br>")}</p>` : "",
     block("revenue", "가. 세입"),
     block("expenditure", "나. 세출"),
-    v.kind === "supplementary" ? "<p>※ 결재 후 이사회 승인일을 입력하고 확정하면 예산에 반영됩니다(운영규정 제14조).</p>" : "<p>※ 결재 후 확정하면 예산에 반영됩니다.</p>",
+    v.kind === "supplementary" ? `<p>※ ${esc(suppNote)}</p>` : "<p>※ 결재 후 확정하면 예산에 반영됩니다.</p>",
     "<p>끝.</p>",
   ].join("");
 }
@@ -488,8 +489,8 @@ export async function submitVersion(me: ApprovalMe, versionId: string, approvers
   const rows = await compareVersion(v);
   if (!rows.some((r) => r.after)) throw new Error("예산 금액을 먼저 입력해 주세요.");
   const made = await createAndSubmitLinkedDoc(me, {
-    title: `[예산] ${orgLabel(v.org_unit)} ${v.name}`.slice(0, 200),
-    html: compareHtml(v, rows),
+    title: `[예산] ${await orgName(v.org_unit)} ${v.name}`.slice(0, 200),
+    html: compareHtml(v, rows, await orgName(v.org_unit), (await loadFinanceSettings()).supplementary_note),
     subtype: "budget_version",
     org_unit: v.org_unit as OrgUnit,
     retention: "permanent",
@@ -579,6 +580,8 @@ export async function submitChange(
 ): Promise<string> {
   const reason = input.reason.trim();
   if (!reason) throw new Error("변경 사유를 적어 주세요.");
+  const settings = await loadFinanceSettings();
+  await assertActiveOrg(input.org);
   const accs = new Map((await listAccounts(input.year, input.org)).map((a) => [a.id, a]));
   const srcs = new Map((await listFundingSources(input.year, input.org)).map((s) => [s.id, s.name]));
   const rows = input.rows
@@ -596,7 +599,7 @@ export async function submitChange(
         const lv = transferLevel(u, d);
         if (!level || TRANSFER_LEVEL_ORDER.indexOf(lv) > TRANSFER_LEVEL_ORDER.indexOf(level)) level = lv;
       }
-    if (level && level !== "semok" && !input.basis.trim()) throw new Error(`${TRANSFER_LEVEL_RULE[level]}. 승인 근거(이사회 의결일·승인 문서 번호 등)를 적어 주세요.`);
+    if (level && settings.transfer_basis_required.includes(level) && !input.basis.trim()) throw new Error(`${settings.transfer_rules[level]}. 승인 근거(이사회 의결일·승인 문서 번호 등)를 적어 주세요.`);
   }
   // 감액이 현재 예산을 넘지 않는지 미리 확인(반영 때도 DB가 다시 확인)
   const before = new Map<string, number>();
@@ -609,10 +612,10 @@ export async function submitChange(
   const groupId = crypto.randomUUID();
   const fullReason = input.basis.trim() ? `${reason} (근거: ${input.basis.trim()})` : reason;
   const html = [
-    `<p>1. ${esc(orgLabel(input.org))} ${input.year}년 예산을 아래와 같이 변경(${esc(CHANGE_KIND_LABEL[input.kind])})하고자 합니다.</p>`,
+    `<p>1. ${esc(await orgName(input.org))} ${input.year}년 예산을 아래와 같이 변경(${esc(CHANGE_KIND_LABEL[input.kind])})하고자 합니다.</p>`,
     `<p>2. 사유: ${esc(reason).replace(/\n/g, "<br>")}</p>`,
     input.basis.trim() ? `<p>3. 근거: ${esc(input.basis.trim())}</p>` : "",
-    level ? `<p>※ ${esc(TRANSFER_LEVEL_RULE[level])}</p>` : "",
+    level ? `<p>※ ${esc(settings.transfer_rules[level])}</p>` : "",
     "<table><tbody><tr><th>과목</th><th>예산출처</th><th>변경 전</th><th>증감</th><th>변경 후</th></tr>",
     rows
       .map((r) => {

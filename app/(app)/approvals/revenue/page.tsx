@@ -4,6 +4,7 @@ import { resolveApprovalMe } from "@/lib/approvalServer";
 import { isAccountingUser, thisFiscalYear } from "@/lib/financeExpense";
 import { listRevenues, type RevenueStatus } from "@/lib/financeRevenue";
 import { btnPrimary, noticeError } from "@/lib/ui";
+import { loadFinanceSettings } from "@/lib/financeSettings";
 import RevenueList from "./RevenueList";
 
 export const dynamic = "force-dynamic";
@@ -65,7 +66,7 @@ export default async function RevenueListPage({ searchParams }: { searchParams: 
           </Link>
         ))}
       </div>
-      <RevenueList rows={rows} tab={tab} canDeposit={accounting} />
+      <RevenueList rows={rows} tab={tab} canDeposit={accounting} resFormat={(await loadFinanceSettings()).rev_resolution_format} />
     </div>
   );
 }

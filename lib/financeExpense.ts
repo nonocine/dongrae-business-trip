@@ -13,6 +13,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { encryptSecret, isCredentialKeyConfigured } from "@/lib/credentialCrypto";
 import { hasRole } from "@/lib/employeeRolesServer";
 import { availableFor, listBankAccounts, listFundingSources, loadExecution, type BankAccount, type FundingSource } from "@/lib/financeBudget";
+import { activeOrgUnits, assertActiveOrg, headId, loadFinanceSettings, roleHolders, type OrgCode } from "@/lib/financeSettings";
 import { createAndSubmitLinkedDoc, isUuid, runApprovalAction, type ApprovalMe } from "@/lib/approvalServer";
 import { kstTodayYmd } from "@/lib/trainings";
 
@@ -52,7 +53,7 @@ async function hydrate(rows: Raw[]): Promise<Expense[]> {
     const d = docMap.get(String(r.draft_document_id));
     return {
       id: String(r.id),
-      org_unit: (r.org_unit === "G3" ? "G3" : "G1") as "G1" | "G3",
+      org_unit: String(r.org_unit) as OrgCode,
       fiscal_year: num(r.fiscal_year),
       kind: (r.kind === "refund" ? "refund" : "expenditure") as Expense["kind"],
       status: String(r.status) as ExpenseStatus,
@@ -96,7 +97,8 @@ async function hydrate(rows: Raw[]): Promise<Expense[]> {
 }
 
 export async function isAccountingUser(me: ApprovalMe): Promise<boolean> {
-  return me.isDirector || me.rank === "부장" || (await hasRole(me.driverId, "accounting"));
+  const s = await loadFinanceSettings();
+  return me.isDirector || (!!me.rank && s.budget_viewer_ranks.includes(me.rank)) || (await hasRole(me.driverId, "accounting"));
 }
 
 export async function loadExpense(id: string): Promise<Expense | null> {
@@ -178,13 +180,14 @@ export async function loadExpenseFormData(me: ApprovalMe, year: number) {
       available: availMap.get(String(l.id)) ?? num(l.current_amount),
     }));
   // 과목 목록 + 예산 칸(세목 × 예산출처)별 잔액
-  const [execG1, execG3, fundingSources, bankAccounts] = await Promise.all([
-    loadExecution(year, "G1", "expenditure"),
-    loadExecution(year, "G3", "expenditure"),
+  const units = await activeOrgUnits();
+  const [execs, fundingSources, bankAccounts] = await Promise.all([
+    Promise.all(units.map((u) => loadExecution(year, u.code, "expenditure"))),
     listFundingSources(year),
     listBankAccounts(),
   ]);
-  const cells: BudgetCellOption[] = [...execG1.rows, ...execG3.rows]
+  const cells: BudgetCellOption[] = execs
+    .flatMap((x) => x.rows)
     .filter((r) => r.budget !== 0 || r.committed !== 0)
     .map((r) => ({ account_id: r.account.id, funding_source_id: r.funding_source_id, budget: r.budget, available: r.budget - r.committed - r.pending }));
   const accounts: AccountOption[] = ((accs.data ?? []) as Raw[]).map((a) => ({
@@ -204,7 +207,7 @@ export async function loadExpenseFormData(me: ApprovalMe, year: number) {
 // --- 저장 ----------------------------------------------------------------
 export type ExpenseInput = {
   id: string | null;
-  org_unit: "G1" | "G3";
+  org_unit: OrgCode;
   fiscal_year: number;
   kind: "expenditure" | "refund";
   program_year_id: string | null;
@@ -277,7 +280,7 @@ export async function saveExpense(me: ApprovalMe, input: ExpenseInput): Promise<
   }
 
   const row = {
-    org_unit: input.org_unit === "G3" ? "G3" : "G1",
+    org_unit: await assertActiveOrg(input.org_unit),
     fiscal_year: input.fiscal_year,
     kind: input.kind,
     business_program_id: programId,
@@ -291,7 +294,7 @@ export async function saveExpense(me: ApprovalMe, input: ExpenseInput): Promise<
     details: items,
     payee_name: input.payee_name.trim().slice(0, 100) || null,
     payee_bank: input.payee_bank.trim().slice(0, 50) || null,
-    payment_method: input.payment_method || null,
+    payment_method: input.payment_method ? ((await loadFinanceSettings()).payment_methods.includes(input.payment_method) ? input.payment_method : null) : null,
     needs_contract: input.needs_contract,
     needs_inspection: input.needs_inspection,
     draft_document_id: isUuid(input.draft_document_id) ? input.draft_document_id : null,
@@ -391,13 +394,13 @@ export async function dropExpenseAttachment(me: ApprovalMe, id: string, path: st
 
 // --- 결재 문서 본문(ERP 지출결의서 모양) ------------------------------------
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-export function expenseHtml(e: Expense, stage: "cause" | "pay"): string {
+export function expenseHtml(e: Expense, stage: "cause" | "pay", resFmt?: string): string {
   const row = (k: string, v: string) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`;
   const items = e.details
     .map((i, n) => `<tr><td>${n + 1}</td><td>${esc(i.item)}</td><td>${i.qty}</td><td>${i.unit_price.toLocaleString()}</td><td>${i.amount.toLocaleString()}</td><td>${esc(i.note)}</td></tr>`)
     .join("");
   return [
-    `<p>${stage === "cause" ? "1. 아래와 같이 지출(원인행위)하고자 합니다." : `1. 아래 지출결의(${resolutionLabel(e.fiscal_year, e.resolution_no) ?? ""})에 대하여 지출하고자 합니다.`}</p>`,
+    `<p>${stage === "cause" ? "1. 아래와 같이 지출(원인행위)하고자 합니다." : `1. 아래 지출결의(${resolutionLabel(e.fiscal_year, e.resolution_no, resFmt) ?? ""})에 대하여 지출하고자 합니다.`}</p>`,
     "<table><tbody>",
     row("세출과목", esc(e.account_label ?? "")),
     e.funding_name ? row("예산출처", esc(e.funding_name)) : "",
@@ -446,14 +449,17 @@ export async function requestPayment(me: ApprovalMe, id: string): Promise<{ docI
   const e = await loadExpense(id);
   if (!e) throw new Error("지출결의를 찾을 수 없습니다.");
   if (e.status !== "cause_approved") throw new Error("원인행위 결재가 끝난 지출결의만 지출 결재에 올릴 수 있습니다.");
-  // 지출원(부장) → 관장. 올리는 사람이 부장이면 관장만.
-  const { data: heads } = await supabaseAdmin.from("drivers").select("id, rank").in("rank", ["부장", "관장"]).eq("is_active", true);
-  const byRank = (r: string) => ((heads ?? []) as Raw[]).find((h) => h.rank === r)?.id as string | undefined;
-  const approvers = [byRank("부장"), byRank("관장")].filter((x): x is string => !!x && x !== me.driverId);
-  if (!approvers.length) throw new Error("지출원(부장)·관장을 찾지 못했습니다.");
+  // 지출원(직무 '지출원', 회계 설정) → 기관장. 올리는 사람이 지출원이면 기관장만.
+  const settings = await loadFinanceSettings();
+  const officers = await roleHolders("expense_officer");
+  if (!officers.length) throw new Error("지출원이 지정되지 않았습니다. 권한·직무 지정에서 '지출원' 직무를 먼저 지정해 주세요.");
+  const head = await headId();
+  if (!head) throw new Error(`기관장(${settings.head_rank})을 찾지 못했습니다. 회계 설정의 기관장 직급을 확인해 주세요.`);
+  const approvers = [officers[0].id, head].filter((x, i, a) => x !== me.driverId && a.indexOf(x) === i);
+  if (!approvers.length) throw new Error("지출 결재선을 만들지 못했습니다.");
   const made = await createAndSubmitLinkedDoc(me, {
-    title: `[지출] ${resolutionLabel(e.fiscal_year, e.resolution_no) ?? ""} ${e.summary} — ${e.amount.toLocaleString()}원`.slice(0, 200),
-    html: expenseHtml(e, "pay"),
+    title: `[지출] ${resolutionLabel(e.fiscal_year, e.resolution_no, settings.exp_resolution_format) ?? ""} ${e.summary} — ${e.amount.toLocaleString()}원`.slice(0, 200),
+    html: expenseHtml(e, "pay", settings.exp_resolution_format),
     subtype: "expense_pay",
     org_unit: e.org_unit,
     retention: "5y",

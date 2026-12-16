@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { ORG_UNITS } from "@/lib/financeBudget.shared";
 
 // 예산 화면 공통 머리 — 화면 탭 · 회계 · 연도
 const TABS = [
@@ -7,9 +6,10 @@ const TABS = [
   { key: "plan", label: "본예산·추경", href: "/finance/budget/plan" },
   { key: "changes", label: "예산 변경(수시)", href: "/finance/budget/changes" },
   { key: "sources", label: "예산출처·통장", href: "/finance/budget/sources" },
+  { key: "settings", label: "회계 설정", href: "/finance/settings" },
 ] as const;
 
-export default function BudgetNav({ active, year, org, extra }: { active: (typeof TABS)[number]["key"]; year: number; org: string; extra?: string }) {
+export default function BudgetNav({ active, year, org, units, extra }: { active: (typeof TABS)[number]["key"]; year: number; org: string; units: { code: string; name: string }[]; extra?: string }) {
   const q = (y: number, o: string) => `?year=${y}&org=${o}${extra ?? ""}`;
   const base = TABS.find((t) => t.key === active)!.href;
   return (
@@ -31,15 +31,16 @@ export default function BudgetNav({ active, year, org, extra }: { active: (typeo
           </Link>
         ))}
         <span className="mx-2 h-5 w-px bg-line" />
-        {ORG_UNITS.map((o) => (
-          <Link
-            key={o.value}
-            href={`${base}${q(year, o.value)}`}
-            className={`rounded-full border px-3 py-1 text-sm ${org === o.value ? "border-ink bg-ink text-white" : "border-line bg-card text-ink-body hover:bg-surface"}`}
-          >
-            {o.label}
-          </Link>
-        ))}
+        {active !== "settings" &&
+          units.map((o) => (
+            <Link
+              key={o.code}
+              href={`${base}${q(year, o.code)}`}
+              className={`rounded-full border px-3 py-1 text-sm ${org === o.code ? "border-ink bg-ink text-white" : "border-line bg-card text-ink-body hover:bg-surface"}`}
+            >
+              {o.name}
+            </Link>
+          ))}
         <span className="mx-2 h-5 w-px bg-line" />
         <Link href={`${base}${q(year - 1, org)}`} className="text-sm text-ink-muted hover:underline">
           ← {year - 1}

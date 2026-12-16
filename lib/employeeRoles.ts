@@ -48,6 +48,20 @@ export const EMPLOYEE_ROLES: EmployeeRole[] = [
     description: "사업실적 프로그램 등록·수정·미등록 이름 정리·분야/대관 연결 설정",
   },
   {
+    // 지출결의 ② 지출 결재의 지출원(회계 설정 화면이 이 직무를 읽음). 관장만 지정.
+    key: "expense_officer",
+    label: "지출원",
+    description: "지출결의 지출 결재에서 지출원으로 결재",
+    chiefOnly: true,
+  },
+  {
+    // 수입결의 결재선에서 관장 앞에 들어가는 수입원. 비워 두면 기본 결재선 그대로. 관장만 지정.
+    key: "revenue_officer",
+    label: "수입원",
+    description: "수입결의 결재에서 수입원으로 결재",
+    chiefOnly: true,
+  },
+  {
     // 다른 직원의 인사 파일(인사기록·계약·급여·연가·증명서·의무교육 개인별) 열람.
     //   관장·부장은 이 행 없이도 자동 포함(lib/personnel.ts). hr·회계 직무와 별개.
     key: "personnel",

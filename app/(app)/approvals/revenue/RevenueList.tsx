@@ -8,7 +8,7 @@ import { REVENUE_STATUS_LABEL, revResolutionLabel, type RevenueRow } from "@/lib
 import { btnPrimary, btnSecondary, cardCls, linkCls, noticeError, noticeSuccess, tableHeadCls, tableRowCls } from "@/lib/ui";
 import { markDepositedAction } from "./actions";
 
-export default function RevenueList({ rows, tab, canDeposit }: { rows: RevenueRow[]; tab: string; canDeposit: boolean }) {
+export default function RevenueList({ rows, tab, canDeposit, resFormat }: { rows: RevenueRow[]; tab: string; canDeposit: boolean; resFormat: string }) {
   const router = useRouter();
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [day, setDay] = useState("");
@@ -76,7 +76,7 @@ export default function RevenueList({ rows, tab, canDeposit }: { rows: RevenueRo
                     <input type="checkbox" checked={sel.has(r.id)} onChange={() => toggle(r.id)} />
                   </td>
                 )}
-                <td className="py-2 pr-2 whitespace-nowrap">{revResolutionLabel(r.fiscal_year, r.resolution_no) ?? "-"}</td>
+                <td className="py-2 pr-2 whitespace-nowrap">{revResolutionLabel(r.fiscal_year, r.resolution_no, resFormat) ?? "-"}</td>
                 <td className="py-2 pr-2">
                   {r.batch_id ? (
                     <Link href={`/approvals/revenue/${r.batch_id}`} className={linkCls}>

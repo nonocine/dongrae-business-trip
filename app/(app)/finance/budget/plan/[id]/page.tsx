@@ -4,6 +4,7 @@ import { enforcePasswordChange } from "@/app/actions";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import { canEditBudget, canViewBudget, compareVersion, currentBudgetLines, listAccounts, listFundingSources, loadVersion, loadVersionLines } from "@/lib/financeBudget";
 import { noticeError } from "@/lib/ui";
+import { orgName } from "@/lib/financeSettings";
 import VersionEditor from "./VersionEditor";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +36,7 @@ export default async function VersionPage({ params }: { params: Promise<{ id: st
         current={current}
         compare={compare.map((c) => ({ label: `${c.account.side === "revenue" ? "[세입] " : ""}${[c.account.hang_name, c.account.mok_name, c.account.semok_name && !/미지정/.test(c.account.semok_name) ? c.account.semok_name : null].filter(Boolean).join(" > ")}`, funding: c.funding_name, before: c.before, after: c.after, side: c.account.side }))}
         canEdit={await canEditBudget(me)}
+        orgName={await orgName(v.org_unit)}
       />
     </div>
   );

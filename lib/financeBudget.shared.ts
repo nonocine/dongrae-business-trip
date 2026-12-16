@@ -17,12 +17,8 @@ export type FundingKind = (typeof FUNDING_KINDS)[number]["value"];
 export const fundingKindLabel = (v: string) => FUNDING_KINDS.find((k) => k.value === v)?.label ?? v;
 export const isFundingKind = (v: unknown): v is FundingKind => FUNDING_KINDS.some((k) => k.value === v);
 
-export const ORG_UNITS = [
-  { value: "G1", label: "센터(일반회계)" },
-  { value: "G3", label: "방과후아카데미(방카)" },
-] as const;
-export type OrgUnit = "G1" | "G3";
-export const orgLabel = (v: string) => ORG_UNITS.find((o) => o.value === v)?.label ?? v;
+// 회계 단위 이름·사용 여부는 회계 설정(finance_org_units). 여기서는 코드 타입만.
+export type { OrgCode as OrgUnit } from "@/lib/financeSettings.shared";
 
 export const CHANGE_KIND_LABEL: Record<string, string> = {
   original: "본예산",
@@ -57,9 +53,7 @@ export type AccountRef = {
 export const accountPath = (a: Pick<AccountRef, "gwan_name" | "hang_name" | "mok_name" | "semok_name">) =>
   [a.gwan_name, a.hang_name, a.mok_name, a.semok_name && !/미지정/.test(a.semok_name) ? a.semok_name : null].filter(Boolean).join(" > ");
 
-// 운영규정 제20조 전용 — 두 과목이 어디서 갈리는지로 승인 단계를 정합니다.
-//   관 사이: 이사회 의결 + 구청장 승인 / 같은 관 안 항 사이: 이사회 의결(구청장 즉시 보고) / 같은 항 안 목 사이: 법인 사무총장 승인
-//   같은 목 안 세목 사이: 관장
+// 전용 단계 — 두 과목이 어디서 갈리는지(관·항·목·세목). 단계마다 필요한 승인은 기관 규정이라 회계 설정에서 정합니다.
 export type TransferLevel = "gwan" | "hang" | "mok" | "semok";
 export function transferLevel(a: AccountRef, b: AccountRef): TransferLevel {
   if ((a.gwan_name ?? "") !== (b.gwan_name ?? "")) return "gwan";
@@ -67,12 +61,7 @@ export function transferLevel(a: AccountRef, b: AccountRef): TransferLevel {
   if ((a.mok_name ?? "") !== (b.mok_name ?? "")) return "mok";
   return "semok";
 }
-export const TRANSFER_LEVEL_RULE: Record<TransferLevel, string> = {
-  gwan: "관 사이 전용 — 이사회 의결 + 구청장 승인 필요(운영규정 제20조)",
-  hang: "항 사이 전용 — 이사회 의결 필요, 구청장에게 즉시 보고(운영규정 제20조)",
-  mok: "목 사이 전용 — 법인 사무총장 승인 필요(운영규정 제20조)",
-  semok: "같은 목 안 세목 사이 — 관장 결재",
-};
+// 단계별 안내 문구·근거 필수 여부는 회계 설정(finance_settings.transfer_rules · transfer_basis_required).
 export const TRANSFER_LEVEL_ORDER: TransferLevel[] = ["semok", "mok", "hang", "gwan"];
 
 export const zeros12 = () => Array.from({ length: 12 }, () => 0);

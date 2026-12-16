@@ -5,9 +5,16 @@ import { composeDefaults, resolveApprovalMe } from "@/lib/approvalServer";
 import { isAccountingUser, thisFiscalYear } from "@/lib/financeExpense";
 import { canViewBatch, loadBatch, loadRevenueFormData } from "@/lib/financeRevenue";
 import { noticeError } from "@/lib/ui";
+import { activeOrgUnits, defaultOrgFor, loadFinanceSettings, roleHolders } from "@/lib/financeSettings";
 import RevenueEditor from "./RevenueEditor";
 
 export const dynamic = "force-dynamic";
+
+// 서버(submitBatch)와 같은 규칙으로 화면에 보여 줄 결재선 — 수입원은 마지막 결재자 앞.
+function withOfficer(line: string[], officer: string | null, meId: string) {
+  if (!officer || officer === meId || line.includes(officer)) return line;
+  return line.length ? [...line.slice(0, -1), officer, line[line.length - 1]] : [officer];
+}
 
 export default async function RevenueBatchPage({ params, searchParams }: { params: Promise<{ batch: string }>; searchParams: Promise<{ year?: string }> }) {
   await enforcePasswordChange();
@@ -20,7 +27,7 @@ export default async function RevenueBatchPage({ params, searchParams }: { param
   const accounting = await isAccountingUser(me);
   if (!isNew && (!rows.length || !canViewBatch(me, rows, accounting))) notFound();
   const year = rows[0]?.fiscal_year ?? (Number(sp.year) || Math.max(2027, thisFiscalYear()));
-  const [form, defaults] = await Promise.all([loadRevenueFormData(year), composeDefaults(me, null)]);
+  const [form, defaults, units, settings, officers] = await Promise.all([loadRevenueFormData(year), composeDefaults(me, null), activeOrgUnits(), loadFinanceSettings(), roleHolders("revenue_officer")]);
   const staffName = new Map(defaults.staff.map((s) => [s.id, `${s.rank ?? ""} ${s.name}`.trim()]));
   return (
     <div className="mx-auto w-full max-w-6xl space-y-3 px-4 py-6">
@@ -32,8 +39,10 @@ export default async function RevenueBatchPage({ params, searchParams }: { param
         rows={rows}
         year={year}
         meId={me.driverId}
-        defaultOrg={/방과후/.test(me.department ?? "") ? "G3" : "G1"}
-        approverLine={defaults.approvers.filter(Boolean).map((id) => ({ id, label: staffName.get(id) ?? "" }))}
+        defaultOrg={defaultOrgFor(me.department, units)}
+        units={units.map((u) => ({ code: u.code, name: u.name }))}
+        resFormat={settings.rev_resolution_format}
+        approverLine={withOfficer(defaults.approvers.filter(Boolean), officers[0]?.id ?? null, me.driverId).map((id) => ({ id, label: staffName.get(id) ?? "" }))}
         accounts={form.accounts}
         programs={form.programs}
         fundingSources={form.fundingSources}

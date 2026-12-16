@@ -10,14 +10,16 @@ export const EXPENSE_STATUS_LABEL: Record<ExpenseStatus, string> = {
   rejected: "반려",
   canceled: "취소",
 };
-export const PAYMENT_METHODS = ["계좌이체", "법인카드", "현금", "자동이체", "기타"] as const;
+import { DEFAULT_FINANCE_SETTINGS, formatDocNo, type OrgCode } from "@/lib/financeSettings.shared";
+// 결제방법·번호 모양은 회계 설정(finance_settings)에서 — 아래는 화면에 설정이 안 넘어왔을 때의 기본값.
+export const PAYMENT_METHODS = DEFAULT_FINANCE_SETTINGS.payment_methods;
 
 export type ExpenseItem = { item: string; qty: number; unit_price: number; amount: number; note: string };
 export type ExpenseAttachment = { path: string; name: string; size: number; mime: string | null };
 
 export type Expense = {
   id: string;
-  org_unit: "G1" | "G3";
+  org_unit: OrgCode;
   fiscal_year: number;
   kind: "expenditure" | "refund";
   status: ExpenseStatus;
@@ -58,8 +60,8 @@ export type Expense = {
   updated_at: string;
 };
 
-export const resolutionLabel = (year: number, no: number | null) => (no ? `증${year}-결${no}호` : null);
-export const payOrderLabel = (year: number, no: number | null) => (no ? `제${year}-${no}호` : null);
+export const resolutionLabel = (year: number, no: number | null, fmt = DEFAULT_FINANCE_SETTINGS.exp_resolution_format) => formatDocNo(fmt, year, no);
+export const payOrderLabel = (year: number, no: number | null, fmt = DEFAULT_FINANCE_SETTINGS.exp_payorder_format) => formatDocNo(fmt, year, no);
 
 // 금액 한글(지출결의서 "금 일십이만삼천원정")
 const DIG = ["", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"];

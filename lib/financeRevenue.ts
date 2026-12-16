@@ -10,6 +10,7 @@ import { createAndSubmitLinkedDoc, runApprovalAction, type ApprovalMe } from "@/
 import { accountLabelOf, amountKorean, isAccountingUser } from "@/lib/financeExpense";
 import { listBankAccounts, listFundingSources } from "@/lib/financeBudget";
 import { kstTodayYmd } from "@/lib/trainings";
+import { assertActiveOrg, roleHolders, type OrgCode } from "@/lib/financeSettings";
 import { revResolutionLabel, type RevenueLineInput, type RevenueRow, type RevenueStatus } from "@/lib/financeRevenue.shared";
 
 export * from "@/lib/financeRevenue.shared";
@@ -35,7 +36,7 @@ async function hydrate(rows: Raw[]): Promise<RevenueRow[]> {
   return rows.map((r) => ({
     id: String(r.id),
     batch_id: str(r.batch_id),
-    org_unit: (r.org_unit === "G3" ? "G3" : "G1") as "G1" | "G3",
+    org_unit: String(r.org_unit) as OrgCode,
     fiscal_year: num(r.fiscal_year),
     account_id: String(r.account_id),
     account_label: accountLabelOf(accMap.get(String(r.account_id))) ?? "",
@@ -114,7 +115,7 @@ export async function loadRevenueFormData(year: number) {
 
 export type BatchInput = {
   batch_id: string | null;
-  org_unit: "G1" | "G3";
+  org_unit: OrgCode;
   fiscal_year: number;
   account_id: string;
   funding_source_id: string | null;
@@ -141,7 +142,7 @@ export async function saveBatch(me: ApprovalMe, input: BatchInput): Promise<{ ba
     if (!l.amount) throw new Error(`${i + 1}번째 줄 금액을 적어 주세요(환불은 −).`);
     if (!l.summary) throw new Error(`${i + 1}번째 줄 적요를 적어 주세요.`);
   }
-  if (input.org_unit !== "G1" && input.org_unit !== "G3") throw new Error("회계를 골라 주세요.");
+  await assertActiveOrg(input.org_unit);
   const { data: acc } = await supabaseAdmin.from("finance_accounts").select("id, org_unit, side, fiscal_year").eq("id", input.account_id).maybeSingle();
   if (!acc || (acc as Raw).side !== "revenue" || (acc as Raw).org_unit !== input.org_unit || num((acc as Raw).fiscal_year) !== input.fiscal_year)
     throw new Error("이 회계·연도의 세입과목을 골라 주세요.");
@@ -243,6 +244,10 @@ export async function submitBatch(me: ApprovalMe, batchId: string, approvers: st
   ]);
   const bankLabel = bank ? `${(bank as Raw).alias}${(bank as Raw).account_last4 ? ` (${(bank as Raw).account_last4})` : ""}` : null;
   const first = rows[0].summary;
+  // 수입원(직무, 회계 설정)이 지정돼 있으면 마지막 결재자 앞에 넣음. 비어 있으면 기본 결재선 그대로.
+  const officer = (await roleHolders("revenue_officer"))[0];
+  let line = approvers.filter(Boolean);
+  if (officer && officer.id !== me.driverId && !line.includes(officer.id)) line = line.length ? [...line.slice(0, -1), officer.id, line[line.length - 1]] : [officer.id];
   const made = await createAndSubmitLinkedDoc(me, {
     title: `[수입결의] ${first}${rows.length > 1 ? ` 외 ${rows.length - 1}건` : ""} — ${total.toLocaleString()}원`.slice(0, 200),
     html: batchHtml(rows, bankLabel, prog ? String((prog as Raw).name) : null),
@@ -250,7 +255,7 @@ export async function submitBatch(me: ApprovalMe, batchId: string, approvers: st
     org_unit: f.org_unit,
     retention: "5y",
     meta: { source: "finance_revenue", batch_id: batchId },
-    approvers,
+    approvers: line,
   });
   if ("error" in made) throw new Error(made.error);
   if (f.business_program_id) await supabaseAdmin.from("approval_documents").update({ business_program_id: f.business_program_id }).eq("id", made.id);

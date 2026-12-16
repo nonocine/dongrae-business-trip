@@ -4,12 +4,12 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import type { BudgetChange } from "@/lib/financeBudget";
-import { CHANGE_KIND_LABEL, REQUEST_KINDS, TRANSFER_LEVEL_ORDER, TRANSFER_LEVEL_RULE, transferLevel, type AccountRef, type OrgUnit, type RequestKind, type TransferLevel } from "@/lib/financeBudget.shared";
+import { CHANGE_KIND_LABEL, REQUEST_KINDS, TRANSFER_LEVEL_ORDER, transferLevel, type AccountRef, type OrgUnit, type RequestKind, type TransferLevel } from "@/lib/financeBudget.shared";
 import { btnPrimary, btnSecondary, cardCls, inputCls, labelCls, noticeError, noticeSuccess, tableHeadCls, tableRowCls } from "@/lib/ui";
 import { submitChangeAction } from "../actions";
 
 type Cell = { account_id: string; funding_source_id: string | null; budget: number; available: number };
-type Props = { year: number; org: OrgUnit; changes: BudgetChange[]; accounts: AccountRef[]; sources: { id: string; name: string }[]; cells: Cell[]; canEdit: boolean };
+type Props = { year: number; org: OrgUnit; changes: BudgetChange[]; accounts: AccountRef[]; sources: { id: string; name: string }[]; cells: Cell[]; canEdit: boolean; rules: Record<TransferLevel, string> };
 type Row = { k: number; account_id: string; funding_source_id: string; delta: number };
 const won = (n: number) => n.toLocaleString();
 const accLabel = (a: AccountRef | undefined) =>
@@ -18,7 +18,7 @@ const STATUS: Record<string, string> = { pending: "결재 중", applied: "반영
 const KIND_HELP: Record<RequestKind, string> = {
   subsidy_change: "보조금·공모사업 교부액이 바뀔 때 — 세입과 세출을 같이 늘리거나 줄입니다.",
   transfer: "과목 사이에 예산을 옮길 때 — 늘리는 금액과 줄이는 금액이 같아야 합니다.",
-  reserve: "예비비를 다른 과목으로 쓸 때 — 예비비를 줄이고 쓸 과목을 늘립니다(관장 승인, 운영규정 제22조).",
+  reserve: "예비비를 다른 과목으로 쓸 때 — 예비비를 줄이고 쓸 과목을 늘립니다.",
   correction: "잘못 입력한 금액을 바로잡을 때.",
 };
 
@@ -155,7 +155,7 @@ export default function ChangesClient(p: Props) {
                 </button>
                 <p className={`text-sm ${(kind === "transfer" || kind === "reserve") && total !== 0 ? "text-stamp" : "text-ink-body"}`}>증감 합계 {won(total)}원</p>
               </div>
-              {level && <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">{TRANSFER_LEVEL_RULE[level]}</p>}
+              {level && <p className="rounded-lg bg-warning-soft px-3 py-2 text-sm text-warning">{p.rules[level]}</p>}
               <label className="block space-y-1">
                 <span className={labelCls}>사유</span>
                 <textarea className={`${inputCls} min-h-16`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="예) 2027년 통합방과후학교사업 교부결정액 변경(80,000,000 → 100,000,000)" />

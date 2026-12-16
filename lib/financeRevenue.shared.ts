@@ -9,12 +9,13 @@ export const REVENUE_STATUS_LABEL: Record<RevenueStatus, string> = {
   rejected: "반려",
   canceled: "취소",
 };
-export const revResolutionLabel = (year: number, no: number | null) => (no ? `증${year}-수결${no}호` : null);
+import { DEFAULT_FINANCE_SETTINGS, formatDocNo, type OrgCode } from "@/lib/financeSettings.shared";
+export const revResolutionLabel = (year: number, no: number | null, fmt = DEFAULT_FINANCE_SETTINGS.rev_resolution_format) => formatDocNo(fmt, year, no);
 
 export type RevenueRow = {
   id: string;
   batch_id: string | null;
-  org_unit: "G1" | "G3";
+  org_unit: OrgCode;
   fiscal_year: number;
   account_id: string;
   account_label: string;
