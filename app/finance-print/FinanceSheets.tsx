@@ -269,40 +269,40 @@ export function RevenueSheet({ d }: { d: RevenueSheetData }) {
       </table>
       <table className="h-full w-full flex-1 border-collapse">
         <tbody>
-          <tr className="h-10">
-            <th className={`${head} w-[96px]`}>세입과목</th>
-            <td className={cell} colSpan={3}>
+          <tr className="h-16">
+            <th className={`${head} w-[110px]`}>세입과목</th>
+            <td className={`${cell} px-4`} colSpan={3}>
               {d.orgName} · 관 {d.account.gwan ?? ""} · 항 {d.account.hang ?? ""} · 목 {d.account.mok ?? ""}
               {semokOf(d.account.semok) ? ` · 세목 ${semokOf(d.account.semok)}` : ""}
             </td>
           </tr>
           {(d.fundingName || d.bankLabel) && (
-            <tr>
+            <tr className="h-14">
               <th className={head}>예산출처</th>
-              <td className={cell}>{d.fundingName ?? ""}</td>
-              <th className={`${head} w-[96px]`}>입금 통장</th>
-              <td className={cell}>{d.bankLabel ?? ""}</td>
+              <td className={`${cell} px-4`}>{d.fundingName ?? ""}</td>
+              <th className={`${head} w-[110px]`}>입금 통장</th>
+              <td className={`${cell} px-4`}>{d.bankLabel ?? ""}</td>
             </tr>
           )}
-          <tr>
+          <tr className="h-20">
             <th className={head}>금 액</th>
-            <td className={`${cell} text-[15px] font-bold`} colSpan={3}>
+            <td className={`${cell} px-4 text-[18px] font-bold`} colSpan={3}>
               {d.amountKorean} (₩{d.amount.toLocaleString()})
             </td>
           </tr>
-          <tr>
+          <tr className="h-20">
             <th className={head}>적 요</th>
-            <td className={cell} colSpan={3}>
+            <td className={`${cell} px-4 text-[16px]`} colSpan={3}>
               {d.summary}
             </td>
           </tr>
           <tr className="h-full">
             <th className={head}>비 고</th>
-            <td className={`${cell} h-full align-top`} colSpan={3}>
+            <td className={`${cell} h-full px-6 pt-10 align-top text-[15px] leading-8`} colSpan={3}>
               {d.applicant && <div>신청자: {d.applicant}</div>}
               {d.payer && <div>입금자: {d.payer}</div>}
-              {d.note && <div>{d.note}</div>}
-              <div className="text-ink-muted">{d.electronic ? "전자(계좌이체·카드)" : "비전자"}</div>
+              {d.note && <div>내　용: {d.note}</div>}
+              <div className="text-ink-muted">구　분: {d.electronic ? "전자(계좌이체·카드)" : "비전자"}</div>
             </td>
           </tr>
         </tbody>
