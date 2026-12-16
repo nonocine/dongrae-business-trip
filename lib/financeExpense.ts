@@ -5,12 +5,14 @@
 //     ② 지출     — 회계 담당 → 지출원(부장) → 관장. 'expense_pay'. 승인 → 지급명령 번호(제YYYY-N호)
 //   상태: draft → cause_pending → cause_approved → payment_pending → approved → (통장 대조 뒤) paid
 //   결재 결과는 결재 엔진이 finance_expense_sync 로 반영(여러 번 불러도 같음).
-//   예산: 사업 예산 줄을 고르면 남은 돈(v_budget_line_available)을 넘을 수 없음. 과목만 고르면 그 과목 예산 합계 기준.
+//   예산: 세목 × 예산출처 예산 칸(finance_budgets)의 현액 − 계약 − 결재 중 = 잔액. 원인행위 결재에 올릴 때 넘으면 막음(운영규정 제16조).
+//   사업 예산 줄은 어느 사업 돈인지 표시용(선택).
 //   계좌번호는 암호화(credentialCrypto)해 두고 화면에는 끝 4자리만.
 // =====================================================================
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { encryptSecret, isCredentialKeyConfigured } from "@/lib/credentialCrypto";
 import { hasRole } from "@/lib/employeeRolesServer";
+import { availableFor, listBankAccounts, listFundingSources, loadExecution, type BankAccount, type FundingSource } from "@/lib/financeBudget";
 import { createAndSubmitLinkedDoc, isUuid, runApprovalAction, type ApprovalMe } from "@/lib/approvalServer";
 import { kstTodayYmd } from "@/lib/trainings";
 
@@ -20,7 +22,7 @@ import { resolutionLabel } from "@/lib/financeExpense.shared";
 import { amountKorean } from "@/lib/financeExpense.shared";
 
 const COLS =
-  "id, org_unit, fiscal_year, kind, status, business_program_id, budget_line_id, account_id, amount, summary, content, details, payee_name, payee_bank, payee_account_last4, payment_method, needs_contract, needs_inspection, draft_document_id, round_id, attachments, resolution_no, payment_order_no, cause_document_id, payment_document_id, initiated_on, cause_recorded_on, payment_initiated_on, ledger_recorded_on, payment_ordered_on, drafter_driver_id, drafter_name, created_at, updated_at";
+  "id, org_unit, fiscal_year, kind, status, business_program_id, budget_line_id, account_id, funding_source_id, bank_account_id, amount, summary, content, details, payee_name, payee_bank, payee_account_last4, payment_method, needs_contract, needs_inspection, draft_document_id, round_id, attachments, resolution_no, payment_order_no, cause_document_id, payment_document_id, initiated_on, cause_recorded_on, payment_initiated_on, ledger_recorded_on, payment_ordered_on, drafter_driver_id, drafter_name, created_at, updated_at";
 
 type Raw = Record<string, unknown>;
 const num = (v: unknown) => (typeof v === "number" ? v : Number(v ?? 0) || 0);
@@ -35,6 +37,9 @@ async function hydrate(rows: Raw[]): Promise<Expense[]> {
   const accIds = [...new Set(rows.map((r) => str(r.account_id)).filter((x): x is string => !!x))];
   const docIds = [...new Set(rows.map((r) => str(r.draft_document_id)).filter((x): x is string => !!x))];
   const lineIds = [...new Set(rows.map((r) => str(r.budget_line_id)).filter((x): x is string => !!x))];
+  const fsIds = [...new Set(rows.map((r) => str(r.funding_source_id)).filter((x): x is string => !!x))];
+  const fsRes = fsIds.length ? await supabaseAdmin.from("finance_funding_sources").select("id, name").in("id", fsIds) : { data: [] };
+  const fsMap = new Map(((fsRes.data ?? []) as Raw[]).map((f) => [String(f.id), String(f.name)]));
   const [acc, docs, lines] = await Promise.all([
     accIds.length ? supabaseAdmin.from("finance_accounts").select("id, hang_name, mok_name, semok_name").in("id", accIds) : Promise.resolve({ data: [] }),
     docIds.length ? supabaseAdmin.from("approval_documents").select("id, doc_no_label, title").in("id", docIds) : Promise.resolve({ data: [] }),
@@ -56,6 +61,9 @@ async function hydrate(rows: Raw[]): Promise<Expense[]> {
       budget_line_id: str(r.budget_line_id),
       account_id: str(r.account_id),
       account_label: accountLabelOf(accMap.get(String(r.account_id))),
+      funding_source_id: str(r.funding_source_id),
+      funding_name: fsMap.get(String(r.funding_source_id)) ?? null,
+      bank_account_id: str(r.bank_account_id),
       amount: num(r.amount),
       summary: String(r.summary ?? ""),
       content: str(r.content),
@@ -123,7 +131,9 @@ export type BudgetLineOption = {
   current_amount: number;
   available: number;
 };
-export type AccountOption = { id: string; org_unit: string; label: string; budget: number; committed: number };
+export type AccountOption = { id: string; org_unit: string; label: string };
+export type BudgetCellOption = { account_id: string; funding_source_id: string | null; budget: number; available: number };
+export type { FundingSource, BankAccount };
 export type DraftDocOption = { id: string; label: string; program_id: string | null };
 
 export async function loadExpenseFormData(me: ApprovalMe, year: number) {
@@ -167,22 +177,20 @@ export async function loadExpenseFormData(me: ApprovalMe, year: number) {
       current_amount: num(l.current_amount),
       available: availMap.get(String(l.id)) ?? num(l.current_amount),
     }));
-  // 과목별 예산 합계·집행(결재 중 포함)
-  const budgetByAcc = new Map<string, number>();
-  for (const l of budgetLines) if (l.account_id) budgetByAcc.set(l.account_id, (budgetByAcc.get(l.account_id) ?? 0) + l.current_amount);
-  const { data: used } = await supabaseAdmin
-    .from("finance_expenditures")
-    .select("account_id, amount")
-    .eq("fiscal_year", year)
-    .in("status", ["cause_pending", "cause_approved", "payment_pending", "approved", "paid"]);
-  const usedByAcc = new Map<string, number>();
-  for (const u of (used ?? []) as Raw[]) usedByAcc.set(String(u.account_id), (usedByAcc.get(String(u.account_id)) ?? 0) + num(u.amount));
+  // 과목 목록 + 예산 칸(세목 × 예산출처)별 잔액
+  const [execG1, execG3, fundingSources, bankAccounts] = await Promise.all([
+    loadExecution(year, "G1", "expenditure"),
+    loadExecution(year, "G3", "expenditure"),
+    listFundingSources(year),
+    listBankAccounts(),
+  ]);
+  const cells: BudgetCellOption[] = [...execG1.rows, ...execG3.rows]
+    .filter((r) => r.budget !== 0 || r.committed !== 0)
+    .map((r) => ({ account_id: r.account.id, funding_source_id: r.funding_source_id, budget: r.budget, available: r.budget - r.committed - r.pending }));
   const accounts: AccountOption[] = ((accs.data ?? []) as Raw[]).map((a) => ({
     id: String(a.id),
     org_unit: String(a.org_unit),
     label: accountLabelOf(a) ?? "",
-    budget: budgetByAcc.get(String(a.id)) ?? 0,
-    committed: usedByAcc.get(String(a.id)) ?? 0,
   }));
   const programs = [...pyMap.entries()].map(([id, v]) => ({ id, program_id: v.program_id, name: v.name })).sort((a, b) => a.name.localeCompare(b.name, "ko"));
   const draftDocs: DraftDocOption[] = ((docs.data ?? []) as Raw[]).map((d) => ({
@@ -190,7 +198,7 @@ export async function loadExpenseFormData(me: ApprovalMe, year: number) {
     label: `${d.doc_no_label ?? "번호 없음"} ${d.title ?? ""}`.trim(),
     program_id: str(d.business_program_id),
   }));
-  return { programs, budgetLines, accounts, draftDocs };
+  return { programs, budgetLines, accounts, draftDocs, cells, fundingSources: fundingSources.filter((f) => f.is_active), bankAccounts: bankAccounts.filter((b) => b.is_active) };
 }
 
 // --- 저장 ----------------------------------------------------------------
@@ -202,6 +210,8 @@ export type ExpenseInput = {
   program_year_id: string | null;
   budget_line_id: string | null;
   account_id: string | null;
+  funding_source_id: string | null;
+  bank_account_id: string | null;
   summary: string;
   content: string;
   details: ExpenseItem[];
@@ -252,6 +262,12 @@ export async function saveExpense(me: ApprovalMe, input: ExpenseInput): Promise<
     programId = str((py as Raw | null)?.program_id);
   }
   if (!accountId) throw new Error("세출과목(또는 사업 예산 줄)을 골라 주세요.");
+  // 예산출처: 이 회계·연도에 예산출처가 등록돼 있으면 꼭 고름. 통장은 고르지 않으면 예산출처의 통장.
+  const sources = (await listFundingSources(input.fiscal_year, input.org_unit)).filter((f) => f.is_active);
+  let fundingSourceId: string | null = input.funding_source_id && sources.some((f) => f.id === input.funding_source_id) ? input.funding_source_id : null;
+  if (!fundingSourceId && sources.length === 1) fundingSourceId = sources[0].id;
+  if (!fundingSourceId && sources.length > 1) throw new Error("예산출처(재원)를 골라 주세요.");
+  const bankAccountId = isUuid(input.bank_account_id) ? input.bank_account_id : (sources.find((f) => f.id === fundingSourceId)?.bank_account_id ?? null);
 
   let enc: Record<string, unknown> = {};
   const acct = input.payee_account.replace(/[^0-9-]/g, "");
@@ -267,6 +283,8 @@ export async function saveExpense(me: ApprovalMe, input: ExpenseInput): Promise<
     business_program_id: programId,
     budget_line_id: input.budget_line_id || null,
     account_id: accountId,
+    funding_source_id: fundingSourceId,
+    bank_account_id: bankAccountId,
     amount,
     summary: input.summary.trim().slice(0, 200),
     content: input.content.trim().slice(0, 4000) || null,
@@ -303,25 +321,26 @@ export async function saveExpense(me: ApprovalMe, input: ExpenseInput): Promise<
   return { id, warn };
 }
 
-// 예산 확인 — 예산 줄을 골랐으면 그 줄의 남은 돈, 아니면 과목 예산 합계 기준.
-//   반환: 막아야 하면 throw 하지 않고 문구(상신 때 막음), 예산이 아직 없으면 안내.
+// 예산 확인 — 세목 × 예산출처 예산 칸의 현액 − (계약 + 결재 중). 반납(−)은 확인하지 않음.
+//   예산 칸이 없을 때: 이 회계·연도 본예산이 확정됐으면 막고, 아직이면(2027 편성 전) 경고만.
 export async function budgetCheck(e: Expense): Promise<{ block: string | null; warn: string | null }> {
-  if (e.kind === "refund") return { block: null, warn: null };
-  const committedStatuses = ["cause_pending", "cause_approved", "payment_pending", "approved", "paid"];
-  if (e.budget_line_id) {
-    const { data: line } = await supabaseAdmin.from("business_program_budget_lines").select("current_amount, item_name").eq("id", e.budget_line_id).maybeSingle();
-    const { data: used } = await supabaseAdmin.from("finance_expenditures").select("amount").eq("budget_line_id", e.budget_line_id).in("status", committedStatuses).neq("id", e.id);
-    const left = num((line as Raw | null)?.current_amount) - ((used ?? []) as Raw[]).reduce((s, u) => s + num(u.amount), 0);
-    if (e.amount > left) return { block: `예산 줄 「${(line as Raw | null)?.item_name ?? ""}」 남은 돈 ${left.toLocaleString()}원을 넘습니다(${e.amount.toLocaleString()}원).`, warn: null };
-    return { block: null, warn: null };
-  }
+  if (e.kind === "refund" || e.amount <= 0) return { block: null, warn: null };
   if (!e.account_id) return { block: "세출과목이 없습니다.", warn: null };
-  const { data: lines } = await supabaseAdmin.from("business_program_budget_lines").select("current_amount").eq("account_id", e.account_id).eq("side", "expenditure");
-  const budget = ((lines ?? []) as Raw[]).reduce((s, l) => s + num(l.current_amount), 0);
-  if (budget === 0) return { block: null, warn: "이 과목에 등록된 예산이 아직 없습니다(2027 예산 입력 전). 예산이 들어오면 남은 돈을 넘으면 올릴 수 없습니다." };
-  const { data: used } = await supabaseAdmin.from("finance_expenditures").select("amount").eq("account_id", e.account_id).eq("fiscal_year", e.fiscal_year).in("status", committedStatuses).neq("id", e.id);
-  const left = budget - ((used ?? []) as Raw[]).reduce((s, u) => s + num(u.amount), 0);
-  if (e.amount > left) return { block: `과목 예산 남은 돈 ${left.toLocaleString()}원을 넘습니다(${e.amount.toLocaleString()}원).`, warn: null };
+  const a = await availableFor(e.account_id, e.funding_source_id, e.id);
+  if (!a.hasBudget) {
+    const { count } = await supabaseAdmin
+      .from("finance_budget_versions")
+      .select("id", { count: "exact", head: true })
+      .eq("source", "app")
+      .eq("year", e.fiscal_year)
+      .eq("org_unit", e.org_unit)
+      .eq("kind", "original")
+      .eq("status", "confirmed");
+    if (count) return { block: `이 과목·예산출처(${e.funding_name ?? "미지정"})에는 편성된 예산이 없습니다. 예산 변경(전용·교부액 변경)을 먼저 하세요.`, warn: null };
+    return { block: null, warn: "아직 본예산이 확정되지 않아 잔액을 확인하지 않았습니다. 본예산이 확정되면 잔액을 넘으면 올릴 수 없습니다." };
+  }
+  if (e.amount > a.available)
+    return { block: `잔액 ${a.available.toLocaleString()}원을 넘습니다(${e.amount.toLocaleString()}원). 현액 ${a.budget.toLocaleString()}원 · 계약·결재 중 ${a.used.toLocaleString()}원.`, warn: null };
   return { block: null, warn: null };
 }
 
@@ -381,6 +400,7 @@ export function expenseHtml(e: Expense, stage: "cause" | "pay"): string {
     `<p>${stage === "cause" ? "1. 아래와 같이 지출(원인행위)하고자 합니다." : `1. 아래 지출결의(${resolutionLabel(e.fiscal_year, e.resolution_no) ?? ""})에 대하여 지출하고자 합니다.`}</p>`,
     "<table><tbody>",
     row("세출과목", esc(e.account_label ?? "")),
+    e.funding_name ? row("예산출처", esc(e.funding_name)) : "",
     row("금액", `<strong>${esc(amountKorean(e.amount))}</strong> (${e.amount.toLocaleString()}원)`),
     row("적요", esc(e.summary)),
     e.content ? row("내용", esc(e.content).replace(/\n/g, "<br>")) : "",

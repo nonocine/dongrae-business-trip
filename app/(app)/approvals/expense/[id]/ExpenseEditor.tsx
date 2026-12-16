@@ -5,7 +5,7 @@ import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import type { AccountOption, BudgetLineOption, DraftDocOption, Expense, ExpenseItem } from "@/lib/financeExpense";
+import type { AccountOption, BankAccount, BudgetCellOption, BudgetLineOption, DraftDocOption, Expense, ExpenseItem, FundingSource } from "@/lib/financeExpense";
 import { EXPENSE_STATUS_LABEL, PAYMENT_METHODS, amountKorean, payOrderLabel, resolutionLabel } from "@/lib/financeExpense.shared";
 import {
   confirmExpenseAttachmentAction,
@@ -37,6 +37,9 @@ type Props = {
   budgetLines: BudgetLineOption[];
   accounts: AccountOption[];
   draftDocs: DraftDocOption[];
+  cells: BudgetCellOption[];
+  fundingSources: FundingSource[];
+  bankAccounts: BankAccount[];
 };
 
 export default function ExpenseEditor(p: Props) {
@@ -48,6 +51,8 @@ export default function ExpenseEditor(p: Props) {
   const [programYear, setProgramYear] = useState<string>(e?.program_year_id ?? "");
   const [lineId, setLineId] = useState<string>(e?.budget_line_id ?? "");
   const [accountId, setAccountId] = useState<string>(e?.account_id ?? "");
+  const [fundingId, setFundingId] = useState<string>(e?.funding_source_id ?? "");
+  const [bankId, setBankId] = useState<string>(e?.bank_account_id ?? "");
   const [summary, setSummary] = useState(e?.summary ?? "");
   const [content, setContent] = useState(e?.content ?? "");
   const [items, setItems] = useState<ExpenseItem[]>(e?.details.length ? e.details : [blankItem()]);
@@ -66,7 +71,12 @@ export default function ExpenseEditor(p: Props) {
   const linesForProgram = useMemo(() => p.budgetLines.filter((l) => l.program_year_id === programYear), [p.budgetLines, programYear]);
   const accountsForOrg = useMemo(() => p.accounts.filter((a) => a.org_unit === org), [p.accounts, org]);
   const chosenLine = p.budgetLines.find((l) => l.id === lineId) ?? null;
-  const chosenAcc = p.accounts.find((a) => a.id === (chosenLine?.account_id ?? accountId)) ?? null;
+  const chosenAccId = chosenLine?.account_id ?? accountId;
+  const sourcesForOrg = useMemo(() => p.fundingSources.filter((f) => f.org_unit === org), [p.fundingSources, org]);
+  const banksForOrg = useMemo(() => p.bankAccounts.filter((b) => b.org_unit === org), [p.bankAccounts, org]);
+  const cell = p.cells.find((c) => c.account_id === chosenAccId && (c.funding_source_id ?? "") === fundingId) ?? null;
+  const cellsForAcc = p.cells.filter((c) => c.account_id === chosenAccId);
+  const srcName = (id: string | null) => sourcesForOrg.find((f) => f.id === id)?.name ?? "(미지정)";
   const draftDocsShown = useMemo(() => {
     const pid = p.programs.find((x) => x.id === programYear)?.program_id;
     const list = pid ? p.draftDocs.filter((d) => d.program_id === pid) : p.draftDocs;
@@ -91,6 +101,8 @@ export default function ExpenseEditor(p: Props) {
     program_year_id: programYear || null,
     budget_line_id: lineId || null,
     account_id: lineId ? null : accountId || null,
+    funding_source_id: fundingId || null,
+    bank_account_id: bankId || null,
     summary,
     content,
     details: items,
@@ -248,11 +260,57 @@ export default function ExpenseEditor(p: Props) {
             </select>
           </label>
         )}
-        {chosenAcc && (
-          <p className="text-xs text-ink-muted md:col-span-4">
-            과목 예산 {chosenAcc.budget.toLocaleString()}원 · 결재 중·집행 {chosenAcc.committed.toLocaleString()}원 · 남은{" "}
-            {(chosenAcc.budget - chosenAcc.committed).toLocaleString()}원{chosenAcc.budget === 0 ? " (예산 입력 전 — 경고만 하고 올릴 수 있음)" : ""}
-          </p>
+        {sourcesForOrg.length > 0 && (
+          <label className="space-y-1 md:col-span-2">
+            <span className={labelCls}>예산출처(재원)</span>
+            <select
+              className={inputCls}
+              value={fundingId}
+              disabled={ro}
+              onChange={(ev) => {
+                setFundingId(ev.target.value);
+                const f = sourcesForOrg.find((x) => x.id === ev.target.value);
+                if (f?.bank_account_id) setBankId(f.bank_account_id);
+              }}
+            >
+              <option value="">— 고르세요 —</option>
+              {sourcesForOrg.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {banksForOrg.length > 0 && (
+          <label className="space-y-1 md:col-span-2">
+            <span className={labelCls}>출금 통장</span>
+            <select className={inputCls} value={bankId} disabled={ro} onChange={(ev) => setBankId(ev.target.value)}>
+              <option value="">— 예산출처의 통장 —</option>
+              {banksForOrg.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.alias}
+                  {b.account_last4 ? ` (${b.account_last4})` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {chosenAccId && (
+          <div className="text-xs text-ink-muted md:col-span-4">
+            {cell ? (
+              <p>
+                이 과목·예산출처 현액 {cell.budget.toLocaleString()}원 · 쓸 수 있는 잔액 <strong className={cell.available < total ? "text-stamp" : "text-ink"}>{cell.available.toLocaleString()}원</strong>
+              </p>
+            ) : (
+              <p>이 과목·예산출처에는 편성된 예산이 없습니다{cellsForAcc.length ? "" : " (본예산 확정 전이면 경고만 하고 올릴 수 있음)"}.</p>
+            )}
+            {cellsForAcc.length > 0 && !cell && (
+              <p>
+                이 과목에 예산이 있는 예산출처: {cellsForAcc.map((c) => `${srcName(c.funding_source_id)} ${c.available.toLocaleString()}원`).join(" · ")}
+              </p>
+            )}
+          </div>
         )}
       </section>
 

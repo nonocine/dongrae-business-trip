@@ -94,7 +94,7 @@ const EXPECT_DOORS: Record<string, string[]> = {
     "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
   ],
   bangka: ["bangka-members", "bangka-enroll", "bangka-posts", "bangka-meals", "bangka-events", "bangka-absences"],
-  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "hr-leave-payout"],
+  accounting: ["accounting-salary", "accounting-payouts", "accounting-budget-match", "accounting-budget", "accounting-budget-plan", "accounting-budget-changes", "accounting-funding-sources", "hr-leave-payout"],
   people: [
     "admin-records", "hr-certificates", "hr-discipline", "hr-evaluations", "hr-contracts", "hr-leave-promotion",
     "hr-duty-dashboard", "hr-trainings", "admin-external-judges", "mutual-manage", "recruitment-manage",
@@ -269,14 +269,15 @@ assert(sees(ctx(false, ["business_admin", "facility"]), "audit-visit-stats"), "b
 // 과목 맞춤 검사 — 가드 canManageBusinessPrograms(M0·business_admin). 회계 문 '예산' 은 그 화면으로 연결.
 {
   assert(hrefOf("accounting-budget-match") === "/business-years/budget-match", "과목 맞춤 검사 주소가 다릅니다.");
-  assert(!item("accounting-budget").pending && hrefOf("accounting-budget") === "/business-years/budget-match", "회계 문 '예산' 은 과목 맞춤 검사로 연결돼야 합니다.");
+  assert(!item("accounting-budget").pending && hrefOf("accounting-budget") === "/finance/budget", "회계 문 '예산집행내역' 은 /finance/budget 이어야 합니다.");
+  assert(hrefOf("accounting-budget-plan") === "/finance/budget/plan" && hrefOf("accounting-budget-changes") === "/finance/budget/changes" && hrefOf("accounting-funding-sources") === "/finance/budget/sources", "예산 화면 주소가 다릅니다.");
   assert(item("audit-budget-match").shortcutOf === "accounting-budget-match", "감사·평가 문의 과목 맞춤 검사는 바로가기여야 합니다.");
   for (const key of ["accounting-budget-match", "audit-budget-match"]) {
     assert(sees(ctx(true, []), key) && sees(ctx(false, ["business_admin"]), key), `${key}: M0·business_admin 에게 보여야 합니다.`);
     assert(!sees(ctx(false, ["accounting"]), key) && !sees(ctx(false, ["hr"], true), key), `${key}: 그 밖의 직원에게는 안 보입니다(화면 가드).`);
   }
-  assert(sees(ctx(true, []), "accounting-budget") && sees(ctx(false, ["accounting", "business_admin"]), "accounting-budget"), "'예산' 은 M0·(회계+사업 관리)에게 보여야 합니다.");
-  assert(!sees(ctx(false, ["accounting"]), "accounting-budget"), "회계 직무만으로는 '예산'(과목 맞춤 검사 가드에 막힘)이 안 보여야 합니다.");
+  assert(sees(ctx(true, []), "accounting-budget") && sees(ctx(false, ["accounting"]), "accounting-budget"), "'예산집행내역' 은 M0·회계 직무에게 보여야 합니다.");
+  assert(!sees(ctx(false, []), "accounting-budget") && !sees(ctx(false, ["business_admin"]), "accounting-budget-plan"), "회계 직무가 없으면 예산 화면이 안 보여야 합니다.");
   const bossCtx: MenuContext = { ...ctx(true, [], true), isManagerAdmin: true };
   const at = findActive(buildMenuTree(bossCtx, {}), "/business-years/budget-match", new URLSearchParams());
   assert(at.key === "accounting-budget-match" && at.door === "accounting", `과목 맞춤 검사에서는 회계 문이 켜져야 합니다: ${at.key}`);

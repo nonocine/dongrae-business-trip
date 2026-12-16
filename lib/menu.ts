@@ -508,16 +508,41 @@ export const MENU_ITEMS: MenuItem[] = [
     show: BUDGET_MATCH,
   },
   {
-    // '예산'(예전 준비 중) — 과목 맞춤 검사로 연결합니다. 예전 조건(M0·회계 직무)과 화면 가드를 함께 봅니다(all) —
-    //   회계 직무만 있고 business_admin 이 아니면 화면에서 막히므로 숨깁니다.
+    // 예산집행내역 — 가드: lib/financeBudget canViewBudget(관장·부장·회계 직무). 메뉴는 M0·회계 직무.
     key: "accounting-budget",
     door: "accounting",
-    label: "예산",
-    href: "/business-years/budget-match",
+    label: "예산집행내역",
+    href: "/finance/budget",
     icon: "📊",
-    desc: "예산 — 과목별 사업 예산 합계와 연간 예산 맞춰 보기",
-    show: { kind: "all", of: [{ kind: "m0OrRole", role: "accounting" }, BUDGET_MATCH] },
-    shortcutOf: "accounting-budget-match",
+    desc: "세목·예산출처별 현액·계약·잔액·지출·월별 — 지결·수결 결재가 끝나면 바로 반영",
+    show: { kind: "m0OrRole", role: "accounting" },
+  },
+  {
+    key: "accounting-budget-plan",
+    door: "accounting",
+    label: "본예산·추경",
+    href: "/finance/budget/plan",
+    icon: "🗂️",
+    desc: "본예산 편성·추경(차수) — 결재 → 이사회 승인일 → 확정, 기정액↔추경액 비교",
+    show: { kind: "m0OrRole", role: "accounting" },
+  },
+  {
+    key: "accounting-budget-changes",
+    door: "accounting",
+    label: "예산 변경(수시)",
+    href: "/finance/budget/changes",
+    icon: "🔁",
+    desc: "교부액 변경·전용·예비비·정정 결재와 변경 기록",
+    show: { kind: "m0OrRole", role: "accounting" },
+  },
+  {
+    key: "accounting-funding-sources",
+    door: "accounting",
+    label: "예산출처·통장",
+    href: "/finance/budget/sources",
+    icon: "🏦",
+    desc: "보조금·공모사업·수익금 예산출처와 통장 연결",
+    show: { kind: "m0OrRole", role: "accounting" },
   },
   {
     // 연차수당 산정 — 가드(lib/leavePayoutServer)와 같은 M0·hr·erp_finance.

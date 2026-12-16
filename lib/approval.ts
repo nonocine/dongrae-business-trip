@@ -19,7 +19,7 @@ export type ApprovalRole = "draft" | "approve" | "cooperate";
 export type LineStatus = "waiting" | "pending" | "approved" | "rejected" | "skipped";
 export type DocStatus = "draft" | "pending" | "approved" | "rejected" | "withdrawn" | "canceled";
 export type ActedAs = "normal" | "final" | "proxy";
-export type DocSubtype = "general" | "round_report" | "expense_cause" | "expense_pay" | `seal_${string}`; // seal_<직인 증서 종류> = 직인사용대장 발급 결재
+export type DocSubtype = "general" | "round_report" | "expense_cause" | "expense_pay" | "budget_change" | "budget_version" | `seal_${string}`; // seal_<직인 증서 종류> = 직인사용대장 발급 결재
 export type Retention = "permanent" | "10y" | "5y" | "1y";
 export type OrgUnit = "G1" | "G3";
 
@@ -34,19 +34,22 @@ export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
 export const DOC_SUBTYPE_LABEL: Record<"general" | "round_report", string> = { general: "내부기안", round_report: "회차 결과보고" };
 // DB 값 → 화면 종류(모르는 값은 일반 기안).
 export function normalizeSubtype(v: unknown): DocSubtype {
-  if (v === "round_report" || v === "expense_cause" || v === "expense_pay") return v;
+  if (v === "round_report" || v === "expense_cause" || v === "expense_pay" || v === "budget_change" || v === "budget_version") return v;
   if (typeof v === "string" && /^seal_[a-z_]{2,30}$/.test(v)) return v as DocSubtype;
   return "general";
 }
 export const isSealSubtype = (s: string | null | undefined): boolean => !!s && s.startsWith("seal_");
 export const isExpenseSubtype = (s: string | null | undefined): boolean => s === "expense_cause" || s === "expense_pay";
 // 다른 기능이 만든 문서(직인·지출결의) — 결재판에서 재기안하지 않고 그 기능 화면에서 고쳐 다시 올림.
-export const isLinkedSubtype = (s: string | null | undefined): boolean => isSealSubtype(s) || isExpenseSubtype(s);
+export const isBudgetSubtype = (s: string | null | undefined): boolean => s === "budget_change" || s === "budget_version";
+export const isLinkedSubtype = (s: string | null | undefined): boolean => isSealSubtype(s) || isExpenseSubtype(s) || isBudgetSubtype(s);
 export function subtypeLabel(s: string): string {
   if (s === "round_report" || s === "general") return DOC_SUBTYPE_LABEL[s];
   if (isSealSubtype(s)) return `직인 발급 · ${sealDocTypeLabel(s.slice(5))}`;
   if (s === "expense_cause") return "지출결의 · 원인행위";
   if (s === "expense_pay") return "지출결의 · 지출";
+  if (s === "budget_change") return "예산 변경";
+  if (s === "budget_version") return "예산안(본예산·추경)";
   return s;
 }
 export const RETENTIONS: { value: Retention; label: string }[] = [

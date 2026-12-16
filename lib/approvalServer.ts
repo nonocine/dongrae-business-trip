@@ -16,6 +16,7 @@ import { loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/appr
 import { kstYm, prevYm, rollMonth, squashTitle } from "@/lib/approvalTemplate";
 import {
   availableActions,
+  isBudgetSubtype,
   isExpenseSubtype,
   isLinkedSubtype,
   isSealSubtype,
@@ -394,6 +395,9 @@ export async function runApprovalAction(
       .or(`cause_document_id.eq.${doc.id},payment_document_id.eq.${doc.id}`);
     for (const x of (ex ?? []) as { id: string }[]) await supabaseAdmin.rpc("finance_expense_sync", { p_id: x.id });
   }
+  // 예산 — 수시 변경은 승인되면 바로 반영, 예산안은 결재 상태만(확정은 회계 담당이 이사회 승인일 입력 뒤).
+  if (doc.doc_subtype === "budget_change") await supabaseAdmin.rpc("finance_budget_change_sync", { p_doc: doc.id });
+  if (doc.doc_subtype === "budget_version") await supabaseAdmin.rpc("finance_budget_version_sync", { p_doc: doc.id });
   await notifyAll(plan.notify, { ...doc, doc_no_label: docNoLabel }, me, opts.comment ?? null).catch(() => undefined);
   return { ok: true, docNoLabel };
 }
@@ -581,6 +585,7 @@ export async function resubmitCopy(me: ApprovalMe, id: string): Promise<{ id: st
   if (doc.status !== "rejected" && doc.status !== "withdrawn") return { error: "반려·회수된 문서만 재기안할 수 있습니다." };
   if (isSealSubtype(doc.doc_subtype)) return { error: "직인 발급 문서는 직인사용대장의 신청에서 고쳐 다시 올리세요." };
   if (isExpenseSubtype(doc.doc_subtype)) return { error: "지출결의 문서는 지출결의서 화면에서 고쳐 다시 올리세요." };
+  if (isBudgetSubtype(doc.doc_subtype)) return { error: "예산 문서는 예산 화면에서 고쳐 다시 올리세요." };
   const { data: raw } = await supabaseAdmin.from("approval_documents").select("body_fields, meta").eq("id", doc.id).maybeSingle();
   const { data, error } = await supabaseAdmin
     .from("approval_documents")

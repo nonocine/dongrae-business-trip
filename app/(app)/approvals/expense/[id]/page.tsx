@@ -40,6 +40,9 @@ export default async function ExpensePage({ params, searchParams }: { params: Pr
         budgetLines={form.budgetLines}
         accounts={form.accounts}
         draftDocs={form.draftDocs}
+        cells={form.cells}
+        fundingSources={form.fundingSources}
+        bankAccounts={form.bankAccounts}
       />
     </div>
   );

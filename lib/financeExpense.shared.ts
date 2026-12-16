@@ -26,6 +26,9 @@ export type Expense = {
   budget_line_id: string | null;
   account_id: string | null;
   account_label: string | null;
+  funding_source_id: string | null;
+  funding_name: string | null;
+  bank_account_id: string | null;
   amount: number;
   summary: string;
   content: string | null;
