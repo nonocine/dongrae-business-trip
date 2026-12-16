@@ -89,7 +89,7 @@ for (const i of MENU_ITEMS) {
 const EXPECT_DOORS: Record<string, string[]> = {
   mine: ["my-profile", "my-contracts", "my-certificates", "my-trainings", "my-password", "my-pin", "my-mail-settings"],
   tools: ["common-duty-board", "common-announcements", "common-credentials", "common-cards", "common-partners", "common-mutual"],
-  docs: ["docs-approvals", "docs-draft", "docs-doc-templates", "docs-approval-admin", "common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-inbound", "docs-outbound"],
+  docs: ["docs-approvals", "docs-draft", "docs-doc-templates", "docs-approval-admin", "common-seal-register", "common-org-records", "admin-seal", "docs-expense", "docs-revenue", "docs-inbound", "docs-outbound"],
   business: [
     "common-business-years", "business-survey-templates", "common-business-results", "common-clubs", "saem-instructors",
   ],
@@ -415,6 +415,7 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   assert(!docsItems.some((i) => i.pending && i.label.startsWith("내부기안")), "'내부기안' 준비 중 칸은 실제 메뉴로 바뀌어야 합니다.");
   assert(["docs-inbound", "docs-outbound"].every((k) => docsItems.some((i) => i.key === k && i.pending)), "수신·발신공문 준비 중 칸은 유지해야 합니다.");
   assert(docsItems.some((i) => i.key === "docs-expense" && !i.pending && i.href === "/approvals/expense"), "지출결의서는 실제 메뉴(/approvals/expense)여야 합니다.");
+  assert(docsItems.some((i) => i.key === "docs-revenue" && !i.pending && i.href === "/approvals/revenue"), "수입결의서는 실제 메뉴(/approvals/revenue)여야 합니다.");
 }
 
 // --- 8) 상단 검색 — 관리 동작 찾기·초성·권한 ----------------------------------------
