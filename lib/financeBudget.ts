@@ -28,13 +28,13 @@ const str = (v: unknown) => (v == null ? null : String(v));
 const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f-]{36}$/i.test(v);
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-// 보기: 관장·부장·회계 직무 / 고치기: 관장·회계 직무
+// 보기·고치기 모두: 관장 + 회계 설정의 직급(기본 관장·부장) + 회계 직무 — 지금은 관장·노미현 부장·김혜지(회계) 3명.
 export async function canViewBudget(me: ApprovalMe) {
   const s = await loadFinanceSettings();
   return me.isDirector || (!!me.rank && s.budget_viewer_ranks.includes(me.rank)) || (await hasRole(me.driverId, "accounting"));
 }
 export async function canEditBudget(me: ApprovalMe) {
-  return me.isDirector || (await hasRole(me.driverId, "accounting"));
+  return canViewBudget(me);
 }
 
 // ---------------------------------------------------------------------

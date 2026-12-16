@@ -25,7 +25,7 @@ const fail = (e: unknown): { ok: false; message: string } => ({ ok: false, messa
 async function editor() {
   const me = await resolveApprovalMe();
   if (!me) throw new Error("재직 중인 직원만 쓸 수 있습니다.");
-  if (!(await canEditBudget(me))) throw new Error("예산은 관장·회계 담당만 고칠 수 있습니다.");
+  if (!(await canEditBudget(me))) throw new Error("예산은 관장·부장·회계 담당만 고칠 수 있습니다.");
   return me;
 }
 const refresh = () => revalidatePath("/finance/budget", "layout");

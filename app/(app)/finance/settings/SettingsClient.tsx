@@ -72,7 +72,7 @@ export default function SettingsClient(p: Props) {
   return (
     <div className="space-y-4">
       {msg && <p className={msg.ok ? noticeSuccess : noticeError}>{msg.text}</p>}
-      {ro && <p className={noticeWarning}>보기만 할 수 있습니다. 고치기는 관장·회계 담당만 할 수 있습니다.</p>}
+      {ro && <p className={noticeWarning}>보기만 할 수 있습니다.</p>}
 
       <section className={`${cardCls} space-y-3`}>
         <h3 className="text-base font-bold text-ink">회계 단위</h3>
@@ -150,9 +150,9 @@ export default function SettingsClient(p: Props) {
             {!p.headFound && <span className="text-xs text-stamp">이 직급의 재직 직원이 없습니다.</span>}
           </label>
           <label className="space-y-1">
-            <span className={labelCls}>예산·회계 화면을 볼 수 있는 직급(쉼표로)</span>
+            <span className={labelCls}>예산·회계 화면을 보고 고칠 수 있는 직급(쉼표로)</span>
             <input className={inputCls} value={ranks} readOnly={ro} onChange={(e) => setRanks(e.target.value)} />
-            <span className="text-xs text-ink-muted">이 직급이 아니어도 「회계」 직무가 있으면 봅니다. 고치기는 관장·회계 직무만.</span>
+            <span className="text-xs text-ink-muted">이 직급이 아니어도 「회계」 직무가 있으면 보고 고칠 수 있습니다.</span>
           </label>
         </div>
       </section>

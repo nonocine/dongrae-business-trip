@@ -196,6 +196,11 @@ export default function ExpenseEditor(p: Props) {
           )}
         </div>
         <div className="flex flex-wrap gap-2">
+          {e && (
+            <a href={`/finance-print/expense/${e.id}`} target="_blank" rel="noreferrer" className={btnSecondary}>
+              🖨 인쇄
+            </a>
+          )}
           {e?.cause_document_id && (
             <Link href={`/approvals/${e.cause_document_id}`} className={btnSecondary}>
               원인행위 결재 문서

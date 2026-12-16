@@ -114,11 +114,18 @@ export default function RevenueEditor(p: Props) {
             </p>
           )}
         </div>
-        {docId && (
-          <Link href={`/approvals/${docId}`} className={btnSecondary}>
-            결재 문서
-          </Link>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {p.batchId && (
+            <a href={`/finance-print/revenue/${p.batchId}`} target="_blank" rel="noreferrer" className={btnSecondary}>
+              🖨 인쇄
+            </a>
+          )}
+          {docId && (
+            <Link href={`/approvals/${docId}`} className={btnSecondary}>
+              결재 문서
+            </Link>
+          )}
+        </div>
       </div>
       {msg && <p className={msg.tone === "ok" ? noticeSuccess : msg.tone === "warn" ? noticeWarning : noticeError}>{msg.text}</p>}
       {status === "rejected" && editable && <p className={noticeWarning}>반려되었습니다. 결재 문서의 의견을 보고 고친 뒤 다시 올리세요.</p>}
