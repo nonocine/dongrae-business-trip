@@ -16,6 +16,8 @@ import { loadApprovalCounts, myInboxRefs, type ApprovalCounts } from "@/lib/appr
 import { kstYm, prevYm, rollMonth, squashTitle } from "@/lib/approvalTemplate";
 import {
   availableActions,
+  isExpenseSubtype,
+  isLinkedSubtype,
   isSealSubtype,
   normalizeSubtype,
   canViewDoc,
@@ -342,7 +344,7 @@ export async function loadApprovalView(id: string, me: ApprovalMe): Promise<Appr
     finalRank: rules.finalRank,
     canEdit: doc.status === "draft" && doc.drafter_driver_id === me.driverId,
     // 직인 발급 문서는 직인사용대장에서 고쳐 다시 올립니다(신청과 짝이 맞아야 함).
-    canResubmit: (doc.status === "rejected" || doc.status === "withdrawn") && doc.drafter_driver_id === me.driverId && !isSealSubtype(doc.doc_subtype),
+    canResubmit: (doc.status === "rejected" || doc.status === "withdrawn") && doc.drafter_driver_id === me.driverId && !isLinkedSubtype(doc.doc_subtype),
     round: (round.data as { id: string; title: string } | null) ?? null,
     program: (program.data as { id: string; name: string } | null) ?? null,
   };
@@ -384,6 +386,14 @@ export async function runApprovalAction(
   // 직인 발급 문서 — 결재 결과를 직인 신청에 바로 반영(완료 = 번호 발급). 실패해도 결재는 그대로이고,
   //   직인 신청 화면을 열 때 다시 맞춥니다(seal_sync_approval 은 여러 번 불러도 같음).
   if (isSealSubtype(doc.doc_subtype)) await syncSealForDoc(doc.id).catch(() => undefined);
+  // 지출결의 — 원인행위 승인 → 결의 번호, 지출 승인 → 지급명령 번호(finance_expense_sync).
+  if (isExpenseSubtype(doc.doc_subtype)) {
+    const { data: ex } = await supabaseAdmin
+      .from("finance_expenditures")
+      .select("id")
+      .or(`cause_document_id.eq.${doc.id},payment_document_id.eq.${doc.id}`);
+    for (const x of (ex ?? []) as { id: string }[]) await supabaseAdmin.rpc("finance_expense_sync", { p_id: x.id });
+  }
   await notifyAll(plan.notify, { ...doc, doc_no_label: docNoLabel }, me, opts.comment ?? null).catch(() => undefined);
   return { ok: true, docNoLabel };
 }
@@ -570,6 +580,7 @@ export async function resubmitCopy(me: ApprovalMe, id: string): Promise<{ id: st
   if (doc.drafter_driver_id !== me.driverId) return { error: "기안자만 재기안할 수 있습니다." };
   if (doc.status !== "rejected" && doc.status !== "withdrawn") return { error: "반려·회수된 문서만 재기안할 수 있습니다." };
   if (isSealSubtype(doc.doc_subtype)) return { error: "직인 발급 문서는 직인사용대장의 신청에서 고쳐 다시 올리세요." };
+  if (isExpenseSubtype(doc.doc_subtype)) return { error: "지출결의 문서는 지출결의서 화면에서 고쳐 다시 올리세요." };
   const { data: raw } = await supabaseAdmin.from("approval_documents").select("body_fields, meta").eq("id", doc.id).maybeSingle();
   const { data, error } = await supabaseAdmin
     .from("approval_documents")
