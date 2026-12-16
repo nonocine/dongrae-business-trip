@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import { canEditBudget, canViewBudget, listVersions } from "@/lib/financeBudget";
 import { VERSION_STATUS_LABEL } from "@/lib/financeBudget.shared";
@@ -12,6 +13,7 @@ export const dynamic = "force-dynamic";
 
 // 본예산 · 추경 — 작성 → 내부결재 → (추경) 이사회 승인일 → 확정 → 예산 반영
 export default async function PlanListPage({ searchParams }: { searchParams: Promise<{ year?: string; org?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me || !(await canViewBudget(me))) return <p className={`${noticeError} m-6`}>예산은 관장·부장·회계 담당만 볼 수 있습니다.</p>;

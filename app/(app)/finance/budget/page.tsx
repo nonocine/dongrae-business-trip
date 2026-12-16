@@ -1,4 +1,5 @@
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import { canViewBudget, loadExecution } from "@/lib/financeBudget";
 import { noticeError } from "@/lib/ui";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 
 // 회계 > 예산집행내역 — ERP budget_plan_result 와 같은 표. 지결·수결 결재가 끝나면 바로 반영.
 export default async function BudgetExecPage({ searchParams }: { searchParams: Promise<{ year?: string; org?: string; side?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me || !(await canViewBudget(me))) return <p className={`${noticeError} m-6`}>예산은 관장·부장·회계 담당만 볼 수 있습니다.</p>;

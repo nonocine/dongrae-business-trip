@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import { canEditBudget, canViewBudget, compareVersion, currentBudgetLines, listAccounts, listFundingSources, loadVersion, loadVersionLines } from "@/lib/financeBudget";
 import { noticeError } from "@/lib/ui";
@@ -10,6 +11,7 @@ import VersionEditor from "./VersionEditor";
 export const dynamic = "force-dynamic";
 
 export default async function VersionPage({ params }: { params: Promise<{ id: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me || !(await canViewBudget(me))) return <p className={`${noticeError} m-6`}>예산은 관장·부장·회계 담당만 볼 수 있습니다.</p>;

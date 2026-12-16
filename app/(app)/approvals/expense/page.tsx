@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import {
   EXPENSE_STATUS_LABEL,
@@ -18,6 +19,7 @@ type Tab = "mine" | "all" | "pay" | "ledger";
 
 // 결재·문서 > 지출결의서 — 내 지출결의 / (회계) 전체 · 지출 결재 대기 · 원인행위부·지출부
 export default async function ExpenseListPage({ searchParams }: { searchParams: Promise<{ tab?: string; year?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   const sp = await searchParams;

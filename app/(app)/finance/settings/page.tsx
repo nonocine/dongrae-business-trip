@@ -1,4 +1,5 @@
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import { canEditBudget, canViewBudget } from "@/lib/financeBudget";
 import { headId, listSettingsLog, loadFinanceSettings, loadOrgUnits, roleHolders } from "@/lib/financeSettings";
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 
 // 회계 설정 — 회계 단위 · 결재 역할(지출원·수입원) · 결제방법 · 번호 모양 · 예산 보기 직급 · 전용 규칙 문구
 export default async function FinanceSettingsPage({ searchParams }: { searchParams: Promise<{ year?: string; org?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me || !(await canViewBudget(me))) return <p className={`${noticeError} m-6`}>회계 설정은 관장·부장·회계 담당만 볼 수 있습니다.</p>;

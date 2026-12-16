@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { resolveApprovalMe } from "@/lib/approvalServer";
 import { isAccountingUser, thisFiscalYear } from "@/lib/financeExpense";
 import { listRevenues, type RevenueStatus } from "@/lib/financeRevenue";
@@ -13,6 +14,7 @@ type Tab = "mine" | "deposit" | "all" | "ledger";
 
 // 결재·문서 > 수입결의서 — 내 수입결의 / (회계) 예치 대기 · 전체 · 수입 접수대장
 export default async function RevenueListPage({ searchParams }: { searchParams: Promise<{ tab?: string; year?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const me = await resolveApprovalMe();
   if (!me) return <p className={`${noticeError} m-6`}>재직 중인 직원만 쓸 수 있습니다.</p>;

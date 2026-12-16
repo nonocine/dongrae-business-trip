@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { composeDefaults, resolveApprovalMe } from "@/lib/approvalServer";
 import { isAccountingUser, thisFiscalYear } from "@/lib/financeExpense";
 import { canViewBatch, loadBatch, loadRevenueFormData } from "@/lib/financeRevenue";
@@ -17,6 +18,7 @@ function withOfficer(line: string[], officer: string | null, meId: string) {
 }
 
 export default async function RevenueBatchPage({ params, searchParams }: { params: Promise<{ batch: string }>; searchParams: Promise<{ year?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const { batch } = await params;
   const sp = await searchParams;

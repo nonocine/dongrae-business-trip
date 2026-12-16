@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { enforcePasswordChange } from "@/app/actions";
+import { requireLogin } from "@/lib/requireLogin";
 import { composeDefaults, isUuid, resolveApprovalMe } from "@/lib/approvalServer";
 import { canViewExpense, isAccountingUser, loadExpense, loadExpenseFormData, thisFiscalYear } from "@/lib/financeExpense";
 import { noticeError } from "@/lib/ui";
@@ -10,6 +11,7 @@ import ExpenseEditor from "./ExpenseEditor";
 export const dynamic = "force-dynamic";
 
 export default async function ExpensePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ year?: string }> }) {
+  await requireLogin();
   await enforcePasswordChange();
   const { id } = await params;
   const sp = await searchParams;
