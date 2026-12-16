@@ -28,6 +28,9 @@ import { applyRetention, retentionIsLive, retentionNote } from "@/lib/backupRete
 // ⑥ 2026-10 관장 지시 — 동래방카 콘텐츠(공지·알림장·급식·연간일정) 5개
 // ⑦ 2026-11 백업 점검(관장 지시) — 연차정산·재무·강사계약·ERP 사본 20개
 // ⑧ 2026-11 백업 점검 후속(관장 지시) — 직접 입력 데이터 23개
+// ⑨ 2026-12 백업 점검(관장 지시) — 전자결재·문서번호·감사기록·사업·재무 등 36개
+//    finance_bank_accounts·finance_expenditures 의 계좌는 암호문(_enc)과 끝 4자리뿐입니다.
+//    shared_credentials 와 같이 암호문 그대로 백업하고, 복호화 키는 DB 에 없습니다.
 // 개인정보 칸은 아래 BACKUP_MASKED_COLUMNS 에서 가립니다.
 // 백업하지 않는 public 테이블은 아래 BACKUP_EXCLUDED 에 이유와 함께 적습니다.
 //   둘 다에 없는 테이블이 생기면 백업 Cron 이 관장에게 DM(lib/backupCoverage).
@@ -194,6 +197,47 @@ export const BACKUP_TABLES: readonly string[] = [
   "sms_contact_groups", // ⑧ 연락처 그룹
   "sms_contact_group_members", // ⑧ 연락처 그룹 구성원
   "sms_templates", // ⑧ 문자 서식
+  // --- 전자결재(결재판) ---
+  "approval_documents", // ⑨ 결재 문서
+  "approval_lines", // ⑨ 결재선·결재 칸
+  "approval_events", // ⑨ 결재 이력
+  "approval_viewers", // ⑨ 공람·열람자
+  "approval_absences", // ⑨ 부재·대리 결재 지정
+  "approval_delegation_rules", // ⑨ 전결 규정
+  "approval_doc_templates", // ⑨ 문서 양식
+  "approval_line_templates", // ⑨ 결재선 서식
+  "doc_number_counters", // ⑨ 연도별 문서번호 — 번호 연속성(doc_number_next)
+  "doc_number_voids", // ⑨ 문서번호 결번 기록(사유)
+  // --- 감사·열람 기록 ---
+  "audit_logs", // ⑨ 변경 전후 감사 기록(결재 엔진이 씀)
+  "sensitive_access_logs", // ⑨ 개인정보 열람 기록(접속기록 보관)
+  // --- 연도별 사업·회차·설문·사업 예산 ---
+  "business_year_goals", // ⑨ 연도별 사업 분류
+  "business_program_years", // ⑨ 사업 × 연도
+  "business_program_budget_lines", // ⑨ 사업 예산 줄
+  "business_program_budget_changes", // ⑨ 사업 예산 변경 이력
+  "business_rounds", // ⑨ 사업 회차
+  "business_round_sessions", // ⑨ 회차 세션
+  "business_participants", // ⑨ 회차 참여자 명단(개인정보)
+  "business_attendance", // ⑨ 회차 출석
+  "business_round_photos", // ⑨ 회차 사진(파일은 Storage)
+  "business_survey_templates", // ⑨ 만족도 설문 서식
+  "business_survey_template_versions", // ⑨ 설문 서식 버전
+  "business_survey_responses", // ⑨ 설문 응답
+  // --- 재무(예산·수입·지출·통장) ---
+  "finance_accounts", // ⑨ 예산 과목
+  "finance_subsidies", // ⑨ 재원·보조사업
+  "finance_budgets", // ⑨ 과목별 예산
+  "finance_budget_changes", // ⑨ 예산 변경 이력
+  "finance_revenues", // ⑨ 수입
+  "finance_expenditures", // ⑨ 지출 — 계좌는 암호문·끝 4자리
+  "finance_bank_accounts", // ⑨ 통장 — 계좌는 암호문·끝 4자리
+  "finance_bank_transactions", // ⑨ 통장 거래내역
+  "finance_bank_tx_links", // ⑨ 거래내역 ↔ 수입·지출 연결
+  // --- 기타 직접 입력 ---
+  "recruitment_application_snapshots", // ⑨ 채용 지원서 제출본(개인정보)
+  "saem_monthly_fee_checks", // ⑨ 수강료 월별 납부 확인
+  "user_menu_favorites", // ⑨ 메뉴 즐겨찾기
 ];
 
 // --- 칸 단위 가림 -------------------------------------------------------
@@ -315,6 +359,18 @@ export const BACKUP_EXCLUDED: Readonly<Record<string, string>> = {
   yangjeong_drivers: "양정 차량 앱 소유",
   yangjeong_driving_logs: "양정 차량 앱 소유",
   yangjeong_settings: "양정 차량 앱 소유",
+  // 2026-12 백업 점검(관장 지시)
+  v_account_budget_match: "뷰 — 과목 예산 대조(원본 finance_* 는 백업됨)",
+  v_program_year_budget: "뷰 — 사업 연도 예산 집계(원본 business_*·finance_* 는 백업됨)",
+  v_round_summary: "뷰 — 회차 요약(원본 business_* 는 백업됨)",
+  essays: "다른 앱 소감문(이 저장소 코드 미사용, 기관·참가자 구조 — 스탬프투어 쪽으로 보임)",
+  gift_allocations: "다른 앱 기념품 배정(이 저장소 코드 미사용)",
+  gift_config: "다른 앱 기념품 설정(이 저장소 코드 미사용)",
+  gift_recipients: "다른 앱 기념품 수령(이 저장소 코드 미사용)",
+  mail_bulk_done_20261212: "메일 일괄 처리 전 상태 임시 사본(2026-12-12) — 원본은 mail_messages",
+  mail_accounts: "메일 연동 계정·토큰(암호문) — 다시 연결하면 됨, integration_tokens 와 같은 이유",
+  menu_visit_logs: "메뉴 접속 기록(로그)",
+  recruitment_notify_log: "채용 로그인 알림 30분 중복 방지 기록(로그)",
 };
 
 // backup_logs 는 이 엔진이 유일하게 쓰는 테이블입니다.
