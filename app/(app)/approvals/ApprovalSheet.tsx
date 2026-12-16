@@ -157,6 +157,7 @@ export default function ApprovalSheet({
   drafterEmail = null,
   relatedText = null,
   showStamp = true,
+  fill = false,
 }: {
   doc: ApprovalDoc;
   stampUrls: StampMap;
@@ -164,10 +165,11 @@ export default function ApprovalSheet({
   drafterEmail?: string | null;
   relatedText?: string | null; // 본문에 관련근거가 아직 없을 때만 위에 덧붙임(옛 문서)
   showStamp?: boolean;
+  fill?: boolean; // 인쇄: A4 틀 전체를 채움(본문이 늘어나고 결재 줄·시행 번호는 바닥에)
 }) {
   const execDay = ymdDot(doc.completed_at, true);
   return (
-    <article className="approval-doc mx-auto max-w-[180mm] bg-white text-[14px] leading-relaxed text-ink">
+    <article className={`approval-doc mx-auto max-w-[180mm] bg-white text-[14px] leading-relaxed text-ink ${fill ? "flex h-full flex-col" : ""}`}>
       <Letterhead />
       <div className="mt-3 border-t-2 border-ink" />
 
@@ -182,7 +184,7 @@ export default function ApprovalSheet({
       <div className="mt-2 border-t border-ink/70" />
 
       {relatedText && <p className="mt-3">{relatedText}</p>}
-      <div className="approval-body mt-3 min-h-32" dangerouslySetInnerHTML={{ __html: doc.html }} />
+      <div className={`approval-body mt-3 min-h-32 ${fill ? "flex-1" : ""}`} dangerouslySetInnerHTML={{ __html: doc.html }} />
 
       <SheetAttachments names={doc.attachments.map((a) => a.name)} />
       <SheetApprovalLines lines={doc.lines} stampUrls={stampUrls} postStampUrls={postStampUrls} showStamp={showStamp} docStatus={doc.status} />

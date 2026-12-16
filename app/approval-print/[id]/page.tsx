@@ -53,6 +53,7 @@ export default async function ApprovalPrintPage({
         drafterEmail={v.drafterEmail}
         relatedText={related}
         showStamp={sp.stamp !== "0"}
+        fill
       />
       </A4Page>
     </main>

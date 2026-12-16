@@ -30,6 +30,7 @@ export default function A4Page({ children }: { children: React.ReactNode }) {
       const heightAt = (sc: number) => {
         el.style.zoom = "";
         el.style.transform = "none";
+        el.style.height = "auto";
         el.style.width = `${base / sc}px`;
         return el.scrollHeight * sc;
       };
@@ -47,6 +48,7 @@ export default function A4Page({ children }: { children: React.ReactNode }) {
       el.style.transform = "";
       el.style.zoom = best < 1 ? String(best) : "";
       el.style.width = best < 1 ? `calc((210mm - 28mm) / ${best})` : "";
+      el.style.height = `calc((297mm - 24mm) / ${best})`;
       setScale(best);
     };
     fit();
@@ -55,7 +57,8 @@ export default function A4Page({ children }: { children: React.ReactNode }) {
   return (
     <div className="a4-sheet">
       <div className="a4-sheet-inner">
-        <div ref={inner} style={{ zoom: scale < 1 ? scale : undefined, width: scale < 1 ? `calc((210mm - 28mm) / ${scale})` : undefined }}>
+        {/* 높이를 종이 안쪽 전체로 — 양식이 h-full 로 A4 틀을 채웁니다(칸이 늘어나고 끝줄은 바닥에). */}
+        <div ref={inner} style={{ zoom: scale < 1 ? scale : undefined, width: scale < 1 ? `calc((210mm - 28mm) / ${scale})` : undefined, height: `calc((297mm - 24mm) / ${scale})` }}>
           {children}
         </div>
       </div>

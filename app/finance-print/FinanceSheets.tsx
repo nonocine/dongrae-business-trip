@@ -30,7 +30,7 @@ function ApprovalBoxes({ data, fallback }: { data: SheetLines; fallback: string[
       {boxes.map((b, i) => (
         <td key={i} className={`${box} w-[60px]`}>
           <div className="border-b border-ink/70 bg-[#f3f4f6] py-0.5 text-center text-[11px] font-semibold">{b.label}</div>
-          <div className="flex h-[46px] flex-col items-center justify-center">
+          <div className="flex h-[56px] flex-col items-center justify-center">
             {b.stamp ? (
               // eslint-disable-next-line @next/next/no-img-element -- 비공개 버킷 도장(짧은 서명 URL)
               <img src={b.stamp} alt={`${b.name} 도장`} className="h-8 w-8 object-contain" />
@@ -52,7 +52,7 @@ function ActionBoxes({ items }: { items: { label: string; date: string | null; a
       {items.map((it) => (
         <td key={it.label} className={`${box} w-[86px]`}>
           <div className="border-b border-ink/70 bg-[#f3f4f6] py-0.5 text-center text-[10px] font-semibold whitespace-nowrap">{it.label}</div>
-          <div className="flex h-[46px] flex-col items-center justify-center text-[11px]">
+          <div className="flex h-[56px] flex-col items-center justify-center text-[11px]">
             <span>{it.text ?? dot(it.date)}</span>
             {it.actor && <span className="text-[10px] text-ink-muted">{it.actor}</span>}
           </div>
@@ -66,7 +66,7 @@ function ActionBoxes({ items }: { items: { label: string; date: string | null; a
 function Title({ text, no }: { text: string; no: string | null }) {
   return (
     <div className="mb-3 flex items-end justify-between">
-      <h1 className="text-[26px] font-bold tracking-[0.6em]">{text}</h1>
+      <h1 className="text-[30px] font-bold tracking-[0.6em]">{text}</h1>
       <div className="border border-ink/70 px-3 py-1 text-sm">{no ?? "번호 없음(결재 전)"}</div>
     </div>
   );
@@ -99,7 +99,7 @@ export type ExpenseSheetData = {
 
 export function ExpenseSheet({ d }: { d: ExpenseSheetData }) {
   return (
-    <section className="finance-a4 text-[13px] leading-snug text-ink">
+    <section className="finance-a4 flex h-full flex-col text-[14px] leading-snug text-ink">
       {d.sample && <p className="mb-2 text-center text-xs font-bold text-stamp">예시 자료 — ERP 지결을 옮겨 만든 양식 확인용입니다(결재 없음).</p>}
       <Title text="지출결의서" no={d.no} />
       <table className="mb-2 w-full border-collapse">
@@ -165,7 +165,7 @@ export function ExpenseSheet({ d }: { d: ExpenseSheetData }) {
           </tr>
           <tr>
             <th className={head}>내 용</th>
-            <td className={`${cell} h-[64px] whitespace-pre-wrap align-top`} colSpan={3}>
+            <td className={`${cell} h-[110px] whitespace-pre-wrap align-top`} colSpan={3}>
               {d.content ?? ""}
             </td>
           </tr>
@@ -180,10 +180,11 @@ export function ExpenseSheet({ d }: { d: ExpenseSheetData }) {
         </tbody>
       </table>
       <p className="mt-3 mb-1 text-sm font-semibold">지출명세</p>
-      <table className="w-full border-collapse text-[12px]">
+      <div className="min-h-0 flex-1">
+      <table className="h-full w-full border-collapse text-[13px]">
         <thead>
-          <tr>
-            <th className={`${head} w-[40px]`}>연번</th>
+          <tr className="h-8">
+            <th className={`${head} w-[48px] whitespace-nowrap`}>연번</th>
             <th className={head}>품목</th>
             <th className={`${head} w-[56px]`}>수량</th>
             <th className={`${head} w-[96px]`}>단가</th>
@@ -193,7 +194,7 @@ export function ExpenseSheet({ d }: { d: ExpenseSheetData }) {
         </thead>
         <tbody>
           {(d.items.length ? d.items : [{ item: d.summary, qty: 1, unit_price: d.amount, amount: d.amount, note: "" }]).map((it, i) => (
-            <tr key={i}>
+            <tr key={i} className="h-7">
               <td className={`${cell} text-center`}>{i + 1}</td>
               <td className={cell}>{it.item}</td>
               <td className={`${cell} text-right`}>{it.qty}</td>
@@ -202,7 +203,16 @@ export function ExpenseSheet({ d }: { d: ExpenseSheetData }) {
               <td className={cell}>{it.note}</td>
             </tr>
           ))}
-          <tr>
+          {/* 빈 줄 — 남는 높이를 채워 표가 바닥까지 내려옵니다 */}
+          <tr className="h-full">
+            <td className={cell} />
+            <td className={cell} />
+            <td className={cell} />
+            <td className={cell} />
+            <td className={cell} />
+            <td className={cell} />
+          </tr>
+          <tr className="h-8">
             <td className={`${head}`} colSpan={4}>
               합 계
             </td>
@@ -211,8 +221,9 @@ export function ExpenseSheet({ d }: { d: ExpenseSheetData }) {
           </tr>
         </tbody>
       </table>
-      <p className="mt-3 text-[12px]">첨부: {d.attachments.length ? d.attachments.join(", ") : "없음"}</p>
-      <p className="mt-6 text-center text-[17px] font-bold tracking-widest">{CENTER.name}</p>
+      </div>
+      <p className="mt-3 text-[13px]">첨부: {d.attachments.length ? d.attachments.join(", ") : "없음"}</p>
+      <p className="mt-6 text-center text-[19px] font-bold tracking-widest">{CENTER.name}</p>
     </section>
   );
 }
@@ -237,7 +248,7 @@ export type RevenueSheetData = {
 
 export function RevenueSheet({ d }: { d: RevenueSheetData }) {
   return (
-    <section className="finance-a4 text-[13px] leading-snug text-ink">
+    <section className="finance-a4 flex h-full flex-col text-[14px] leading-snug text-ink">
       {d.sample && <p className="mb-2 text-center text-xs font-bold text-stamp">예시 자료 — 양식 확인용입니다(결재 없음).</p>}
       <Title text="수입결의서" no={d.no} />
       <table className="mb-3 w-full border-collapse">
@@ -256,9 +267,9 @@ export function RevenueSheet({ d }: { d: RevenueSheetData }) {
           </tr>
         </tbody>
       </table>
-      <table className="w-full border-collapse">
+      <table className="h-full w-full flex-1 border-collapse">
         <tbody>
-          <tr>
+          <tr className="h-10">
             <th className={`${head} w-[96px]`}>세입과목</th>
             <td className={cell} colSpan={3}>
               {d.orgName} · 관 {d.account.gwan ?? ""} · 항 {d.account.hang ?? ""} · 목 {d.account.mok ?? ""}
@@ -285,9 +296,9 @@ export function RevenueSheet({ d }: { d: RevenueSheetData }) {
               {d.summary}
             </td>
           </tr>
-          <tr>
+          <tr className="h-full">
             <th className={head}>비 고</th>
-            <td className={`${cell} h-[80px] align-top`} colSpan={3}>
+            <td className={`${cell} h-full align-top`} colSpan={3}>
               {d.applicant && <div>신청자: {d.applicant}</div>}
               {d.payer && <div>입금자: {d.payer}</div>}
               {d.note && <div>{d.note}</div>}
@@ -296,7 +307,7 @@ export function RevenueSheet({ d }: { d: RevenueSheetData }) {
           </tr>
         </tbody>
       </table>
-      <p className="mt-6 text-center text-[17px] font-bold tracking-widest">{CENTER.name}</p>
+      <p className="mt-6 text-center text-[19px] font-bold tracking-widest">{CENTER.name}</p>
     </section>
   );
 }
