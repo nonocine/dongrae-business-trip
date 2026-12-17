@@ -25,6 +25,13 @@ import {
   type EmployeeTraining,
 } from "@/lib/supabase";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
+import {
+  assignInterviewSlots,
+  DEFAULT_INTERVIEW_NOTE,
+  fmtInterviewDate,
+  isInterviewTarget,
+  parseInterviewSchedule,
+} from "@/lib/recruitmentInterviewSchedule";
 import { verifyPayload } from "@/lib/signedCookie";
 import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import { sendPlainMail, isMailerConfigured } from "@/lib/mailer";
@@ -1467,5 +1474,70 @@ export async function getMyApplicationSummary(slug: string): Promise<{
     name: String(row.name ?? "").trim(),
     lastSubmittedAt: app.last_submitted_at ?? app.submitted_at,
     updatedAt: app.updated_at,
+  };
+}
+
+// ---------------------------------------------------------------------
+// 내 지원서 — 서류전형 결과(2026-12).
+//   * 공고에 screening_result_published_at 이 있을 때만 결과를 보입니다(채점 중 상태가 새지 않게).
+//   * 서류 합격 이후 단계(면접 합격·불합격, 최종)는 모두 "서류 합격·면접 대상자"로만 보입니다 —
+//     면접·최종 결과는 따로 발표하므로 여기서 미리 드러나지 않게.
+//   * 면접 시간은 면접 일정(interview_schedule)으로 가나다순 배정 — 공고·문자와 같은 계산.
+// ---------------------------------------------------------------------
+export type MyScreeningResult =
+  | { kind: "passed"; dateLabel: string | null; time: string | null; place: string | null; note: string | null }
+  | { kind: "failed" }
+  | null;
+
+export async function getMyScreeningResult(slug: string): Promise<MyScreeningResult> {
+  const session = await getKakaoSession();
+  if (!session || !slug) return null;
+  const { data: p, error: pe } = await supabaseAdmin
+    .from("recruitment_postings")
+    .select("id, status, screening_result_published_at, interview_schedule, interview_location")
+    .eq("slug", slug)
+    .eq("status", "published")
+    .maybeSingle();
+  if (pe) throw new Error(pe.message);
+  const post = p as Record<string, unknown> | null;
+  if (!post || !post.screening_result_published_at) return null;
+
+  const person = await findPerson(session.kakaoId);
+  if (!person) return null;
+  const row = await findExistingApplication(String(post.id), person.id);
+  if (!row) return null;
+  const status = String(row.status ?? "");
+  if (status === "screening_failed") return { kind: "failed" };
+  if (!isInterviewTarget(status)) return null;
+
+  const schedule = parseInterviewSchedule(post.interview_schedule);
+  const location = String(post.interview_location ?? "").trim() || null;
+  if (!schedule) return { kind: "passed", dateLabel: null, time: null, place: location, note: null };
+
+  const { data: apps, error: ae } = await supabaseAdmin
+    .from("recruitment_applications")
+    .select("id, name, status, person:recruitment_applicants(applicant_number)")
+    .eq("posting_id", String(post.id))
+    .neq("status", "draft");
+  if (ae) throw new Error(ae.message);
+  const people = ((apps ?? []) as Record<string, unknown>[]).map((a) => {
+    const pr = (Array.isArray(a.person) ? a.person[0] : a.person) as
+      | { applicant_number?: string | null }
+      | null
+      | undefined;
+    return {
+      id: String(a.id),
+      name: String(a.name ?? ""),
+      status: String(a.status ?? ""),
+      applicant_number: pr?.applicant_number ?? null,
+    };
+  });
+  const mine = assignInterviewSlots(people, schedule).find((s) => s.person.id === String(row.id));
+  return {
+    kind: "passed",
+    dateLabel: fmtInterviewDate(schedule.date),
+    time: mine?.time ?? null,
+    place: schedule.place || location,
+    note: schedule.note || DEFAULT_INTERVIEW_NOTE,
   };
 }

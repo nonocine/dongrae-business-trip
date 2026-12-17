@@ -192,6 +192,7 @@ export default function ScreeningDashboard({
             canEdit={canManageAuth}
             saved={posting.interview_schedule}
             defaultPlace={posting.interview_location ?? ""}
+            publishedAt={posting.screening_result_published_at}
             people={applicants.map((a) => ({
               name: a.name,
               status: a.status,

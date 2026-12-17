@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { applicantNumberLast4 } from "@/lib/applicantNumber";
 import { kstMonthDayTime, kstSlashDateTime } from "@/lib/recruitmentPublicFormat";
-import type { MyApplicationFile } from "../apply/actions";
+import type { MyApplicationFile, MyScreeningResult } from "../apply/actions";
 import { AccountMenu, MyFilesCard } from "../ApplicantSession";
 import {
   Badge,
@@ -37,6 +37,8 @@ export type MyApplicationProps = {
   justSubmitted: boolean; // 제출 직후(?submitted=1)
   accountName: string; // "○○님으로 로그인됨" 표시용
   files: MyApplicationFile[]; // 내가 올린 사진·첨부서류(제출본)
+  // 서류전형 결과(공개된 공고만, 2026-12) — null이면 "접수 완료"만.
+  result?: MyScreeningResult;
 };
 
 export default function MyApplicationView(p: MyApplicationProps) {
@@ -97,8 +99,41 @@ export default function MyApplicationView(p: MyApplicationProps) {
             <Icon name="check" size={28} strokeWidth={2.5} />
           </span>
           <h1 className="text-[26px] font-extrabold leading-[1.38] tracking-[-0.5px]">지원서를 냈어요</h1>
-          <p className="text-[15px] leading-[1.6] text-[#4E5968]">결과는 문자로 알려 드릴게요.</p>
+          {!p.result && <p className="text-[15px] leading-[1.6] text-[#4E5968]">결과는 문자로 알려 드릴게요.</p>}
         </div>
+
+        {p.result?.kind === "passed" && (
+          <Card className="flex flex-col gap-3.5 border-2 border-[#1B64DA]">
+            <div className="flex items-center gap-2">
+              <Badge tone="blue">서류전형 합격</Badge>
+              <span className="text-[15px] font-bold text-[#191F28]">면접 대상자입니다</span>
+            </div>
+            <p className="text-[15px] leading-[1.6] text-[#4E5968]">
+              서류전형에 합격하신 것을 축하드립니다. 아래 시간에 면접이 있어요.
+            </p>
+            {p.result.time && p.result.dateLabel ? (
+              <InfoRow label="면접 일시" strong>
+                {p.result.dateLabel} {p.result.time}
+              </InfoRow>
+            ) : (
+              <InfoRow label="면접 일시">문자로 따로 안내해 드릴게요</InfoRow>
+            )}
+            {p.result.place && <InfoRow label="장소">{p.result.place}</InfoRow>}
+            {p.result.note && (
+              <p className="rounded-2xl bg-[#F2F4F6] px-4 py-3 text-sm leading-[1.6] text-[#4E5968]">{p.result.note}</p>
+            )}
+          </Card>
+        )}
+
+        {p.result?.kind === "failed" && (
+          <Card className="flex flex-col gap-3">
+            <Badge tone="gray">서류전형 결과</Badge>
+            <p className="text-[15px] leading-[1.7] text-[#333D4B]">
+              아쉽게도 이번 서류전형에서는 함께하지 못하게 되었습니다. 소중한 시간을 내어 지원해 주셔서 진심으로
+              감사드립니다. 앞으로 더 좋은 기회로 다시 만나기를 바라며, 늘 응원하겠습니다.
+            </p>
+          </Card>
+        )}
 
         <Card className="flex flex-col gap-3.5">
           <InfoRow label="공고">{p.postingTitle}</InfoRow>

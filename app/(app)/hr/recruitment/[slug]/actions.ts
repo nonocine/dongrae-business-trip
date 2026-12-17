@@ -85,6 +85,8 @@ export type AdminPosting = {
   // 면접 개인별 시간 배정(2026-12) — 없으면 null. 장소 기본값은 공고의 면접 장소.
   interview_schedule: InterviewSchedule | null;
   interview_location: string | null;
+  // 서류 결과를 지원자 "내 지원서"에 공개한 시각(없으면 비공개).
+  screening_result_published_at: string | null;
 };
 
 export type RequiredDoc = {
@@ -253,7 +255,7 @@ export async function getPostingForAdmin(slug: string): Promise<
   const { data, error } = await supabaseAdmin
     .from("recruitment_postings")
     .select(
-      "id,slug,title,field,recruit_count,status,application_end,view_count,required_documents,interview_schedule,interview_location"
+      "id,slug,title,field,recruit_count,status,application_end,view_count,required_documents,interview_schedule,interview_location,screening_result_published_at"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -272,6 +274,7 @@ export async function getPostingForAdmin(slug: string): Promise<
       view_count: Number(r.view_count ?? 0),
       interview_schedule: parseInterviewSchedule(r.interview_schedule),
       interview_location: (r.interview_location as string | null) ?? null,
+      screening_result_published_at: (r.screening_result_published_at as string | null) ?? null,
     },
     requiredDocs: normalizeRequiredDocs(r.required_documents),
   };

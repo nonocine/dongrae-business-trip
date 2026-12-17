@@ -14,7 +14,7 @@ import {
   validateInterviewSchedule,
   type InterviewSchedule,
 } from "@/lib/recruitmentInterviewSchedule";
-import { saveInterviewSchedule } from "./scheduleActions";
+import { saveInterviewSchedule, setScreeningResultPublished } from "./scheduleActions";
 
 type Person = { name: string; status: string; applicant_number: string | null; phone: string };
 
@@ -32,8 +32,10 @@ export function InterviewScheduleButton({
   saved,
   defaultPlace,
   people,
+  publishedAt,
 }: {
   slug: string;
+  publishedAt: string | null;
   canEdit: boolean;
   saved: InterviewSchedule | null;
   defaultPlace: string;
@@ -233,6 +235,31 @@ export function InterviewScheduleButton({
                 </span>
               )}
             </div>
+            {canEdit && (
+              <div className="mt-4 rounded-lg border border-line bg-surface p-3">
+                <p className="text-xs font-bold text-ink">
+                  지원자 화면에 서류 결과 {publishedAt ? "공개 중" : "비공개"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-muted">
+                  공개하면 지원자가 &quot;내 지원서&quot;에서 합격(본인 면접 시간) 또는 불합격 안내를 봅니다. 발표 전에는 비공개로 두세요.
+                </p>
+                <button
+                  type="button"
+                  disabled={pending}
+                  className={`${btnSecondary} mt-2`}
+                  onClick={() => {
+                    if (!publishedAt && !window.confirm("지원자 화면에 서류 결과를 공개할까요?")) return;
+                    startTransition(async () => {
+                      const r = await setScreeningResultPublished(slug, !publishedAt);
+                      if (r.ok) router.refresh();
+                      else setError(r.message);
+                    });
+                  }}
+                >
+                  {publishedAt ? "결과 숨기기" : "결과 공개하기"}
+                </button>
+              </div>
+            )}
             <p className="mt-3 text-[11px] text-ink-hint">
               ※ 공고를 올리고 문자를 보낸 뒤에는 서류 합격·불합격을 바꾸지 마세요. 사람이 바뀌면 뒤 순서의 시간이 함께 밀립니다.
             </p>
