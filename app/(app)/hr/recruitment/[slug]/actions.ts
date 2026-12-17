@@ -52,6 +52,7 @@ import {
   type ApplicationSnapshotEntry,
 } from "@/lib/recruitmentSnapshotsServer";
 import { checkStatusChange } from "@/lib/recruitmentDecision";
+import { parseInterviewSchedule, type InterviewSchedule } from "@/lib/recruitmentInterviewSchedule";
 
 // =====================================================================
 // 채용 심사 관리 — /hr/recruitment/[slug]
@@ -81,6 +82,9 @@ export type AdminPosting = {
   status: string;
   application_end: string;
   view_count: number;
+  // 면접 개인별 시간 배정(2026-12) — 없으면 null. 장소 기본값은 공고의 면접 장소.
+  interview_schedule: InterviewSchedule | null;
+  interview_location: string | null;
 };
 
 export type RequiredDoc = {
@@ -249,7 +253,7 @@ export async function getPostingForAdmin(slug: string): Promise<
   const { data, error } = await supabaseAdmin
     .from("recruitment_postings")
     .select(
-      "id,slug,title,field,recruit_count,status,application_end,view_count,required_documents"
+      "id,slug,title,field,recruit_count,status,application_end,view_count,required_documents,interview_schedule,interview_location"
     )
     .eq("slug", slug)
     .maybeSingle();
@@ -266,6 +270,8 @@ export async function getPostingForAdmin(slug: string): Promise<
       status: String(r.status ?? ""),
       application_end: String(r.application_end ?? ""),
       view_count: Number(r.view_count ?? 0),
+      interview_schedule: parseInterviewSchedule(r.interview_schedule),
+      interview_location: (r.interview_location as string | null) ?? null,
     },
     requiredDocs: normalizeRequiredDocs(r.required_documents),
   };

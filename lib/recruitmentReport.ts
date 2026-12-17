@@ -108,6 +108,8 @@ export async function loadReportData(
     status: String(pr.status ?? ""),
     appointment_date: (pr.appointment_date as string | null) ?? null,
     salary_grade: (pr.salary_grade as string | null) ?? null,
+    interview_schedule: pr.interview_schedule ?? null,
+    interview_location: (pr.interview_location as string | null) ?? null,
   };
 
   // 필수 증빙서류 key 목록 — 지원자별 미제출 판정에 사용.

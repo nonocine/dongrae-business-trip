@@ -56,6 +56,13 @@ import {
 import { fmtKstDate, fmtKstDateTime } from "./datetime";
 // 접수번호 뒷4자리 — 지원 화면(ApplyForm)과 반드시 같은 값이어야 합니다.
 import { applicantNumberLast4 } from "./applicantNumber";
+import {
+  assignInterviewSlots,
+  DEFAULT_INTERVIEW_NOTE,
+  fmtInterviewDate,
+  parseInterviewSchedule,
+  type InterviewSchedule,
+} from "./recruitmentInterviewSchedule";
 
 // 휴대전화 11자리면 010-1234-5678 형태로. 그 외는 원문.
 function fmtPhone(raw: string): string {
@@ -977,6 +984,9 @@ export async function buildInterviewNoticeDoc(
   opts: { date?: string; time?: string; place?: string } = {}
 ): Promise<Buffer> {
   const { posting, applicants } = data;
+  // 2026-12 — 면접 일정(개인별 시간)이 저장돼 있으면 시간표가 들어간 공고로.
+  const schedule = parseInterviewSchedule(posting.interview_schedule);
+  if (schedule) return buildScheduledInterviewNotice(data, schedule);
   const interviewDate = (opts.date ?? "").trim();
   const interviewTime = (opts.time ?? "").trim();
   const interviewPlace = (opts.place ?? "").trim();
@@ -1076,6 +1086,176 @@ export async function buildInterviewNoticeDoc(
   });
 
   return Packer.toBuffer(doc);
+}
+
+// =====================================================================
+// [4-1] 면접 대상자 공고(개인별 시간표) — 2026-12.
+//   2026-02 홈페이지 공고(1차 서류 심사 결과 및 면접심사 대상자 공고) 형식.
+//   이름 가운데 ○ + 접수번호 뒷4자리, 가나다순, 시작 시각부터 간격대로 시간 배정.
+// =====================================================================
+async function buildScheduledInterviewNotice(
+  data: ReportData,
+  schedule: InterviewSchedule
+): Promise<Buffer> {
+  const { posting, applicants } = data;
+  const slots = assignInterviewSlots(applicants, schedule);
+  const totalCount = applicants.length;
+  const missingDocsCount = applicants.filter((a) => a.missingRequiredDocs).length;
+  const place = schedule.place || (posting.interview_location ?? "").trim();
+  const dateLabel = fmtInterviewDate(schedule.date);
+  const field = posting.field || "-";
+
+  const intro =
+    `동래구청소년센터 직원 채용 공고에 ${totalCount}명이 지원하였으며` +
+    (missingDocsCount > 0 ? `(증빙서류 미제출 ${missingDocsCount}명 포함)` : "") +
+    ` 서류전형 합격자 ${slots.length}명이 선정되었습니다.`;
+
+  const cell = (text: string, opts: { bold?: boolean; rowSpan?: number; width?: number } = {}) =>
+    new TableCell({
+      rowSpan: opts.rowSpan,
+      width: opts.width ? { size: opts.width, type: WidthType.PERCENTAGE } : undefined,
+      verticalAlign: VerticalAlign.CENTER,
+      borders: {
+        top: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+        bottom: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+        left: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+        right: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+      },
+      margins: { top: 70, bottom: 70, left: 80, right: 80 },
+      children: [
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text, bold: opts.bold, size: 22, font: DOC_FONT })],
+        }),
+      ],
+    });
+  const head = (text: string, width: number) =>
+    new TableCell({
+      width: { size: width, type: WidthType.PERCENTAGE },
+      verticalAlign: VerticalAlign.CENTER,
+      shading: { type: ShadingType.CLEAR, fill: "E8ECF2", color: "auto" },
+      borders: {
+        top: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+        bottom: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+        left: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+        right: { style: BorderStyle.SINGLE, size: 4, color: "000000" },
+      },
+      margins: { top: 70, bottom: 70, left: 80, right: 80 },
+      children: [
+        new Paragraph({
+          alignment: AlignmentType.CENTER,
+          children: [new TextRun({ text, bold: true, size: 22, font: DOC_FONT })],
+        }),
+      ],
+    });
+
+  const rows: TableRow[] = [
+    new TableRow({
+      tableHeader: true,
+      children: [head("분야", 24), head("인원수", 11), head("이름(접수번호)", 27), head("심사일시", 38)],
+    }),
+  ];
+  slots.forEach((s, i) => {
+    const nameCell = cell(
+      `${maskName(s.person.name)}(${applicantNumberLast4(s.person.applicant_number)})`
+    );
+    const timeCell = cell(`${dateLabel} ${s.time}`);
+    rows.push(
+      new TableRow({
+        children:
+          i === 0
+            ? [
+                cell(field, { bold: true, rowSpan: slots.length }),
+                cell(`${slots.length}명`, { rowSpan: slots.length }),
+                nameCell,
+                timeCell,
+              ]
+            : [nameCell, timeCell],
+      })
+    );
+  });
+  if (slots.length === 0) {
+    rows.push(
+      new TableRow({
+        children: [cell(field, { bold: true }), cell("0명"), cell("-"), cell("-")],
+      })
+    );
+  }
+
+  const doc = new Document({
+    sections: [
+      {
+        properties: {
+          page: {
+            margin: {
+              top: convertMillimetersToTwip(20),
+              bottom: convertMillimetersToTwip(20),
+              left: convertMillimetersToTwip(20),
+              right: convertMillimetersToTwip(20),
+            },
+          },
+        },
+        children: [
+          para("동래구청소년센터 직원 채용", {
+            bold: true,
+            size: 16,
+            align: AlignmentType.CENTER,
+            spacing: { after: 60 },
+          }),
+          para("1차 서류 심사 결과 및 면접심사 대상자 공고", {
+            bold: true,
+            size: 18,
+            align: AlignmentType.CENTER,
+            spacing: { after: 360 },
+          }),
+          para(intro, { size: 12, spacing: { after: 120, line: 360 } }),
+          para("1차 서류전형 합격자를 다음과 같이 공고합니다.", {
+            size: 12,
+            spacing: { after: 360 },
+          }),
+          para(kstDotDate(new Date()), { size: 12, align: AlignmentType.CENTER, spacing: { after: 120 } }),
+          para("동래구청소년센터장", {
+            bold: true,
+            size: 15,
+            align: AlignmentType.CENTER,
+            spacing: { after: 480 },
+          }),
+          para("1. 면접심사 대상자 명단", { bold: true, size: 12.5, spacing: { after: 120 } }),
+          new Table({
+            width: { size: convertMillimetersToTwip(170), type: WidthType.DXA },
+            columnWidths: [41, 19, 46, 64].map((mm) => convertMillimetersToTwip(mm)),
+            layout: TableLayoutType.FIXED,
+            rows,
+          }),
+          para("2. 면접 장소", { bold: true, size: 12.5, spacing: { before: 360, after: 80 } }),
+          para(`  ${place || "추후 안내"}`, { size: 12, spacing: { after: 240 } }),
+          para("3. 유의사항", { bold: true, size: 12.5, spacing: { after: 80 } }),
+          para(`  ○ ${schedule.note || DEFAULT_INTERVIEW_NOTE}`, {
+            size: 12,
+            spacing: { after: 60, line: 340 },
+          }),
+          para("  ○ 면접 시간은 성명 가나다순으로 정하였습니다.", { size: 12, spacing: { after: 60 } }),
+          para(
+            "  ○ 응시자 보호를 위해 성명 일부를 가리고 접수번호 뒷 4자리를 함께 적었습니다.",
+            { size: 12, spacing: { after: 60 } }
+          ),
+        ],
+      },
+    ],
+  });
+  return Packer.toBuffer(doc);
+}
+
+// "2026. 12. 17." — KST.
+function kstDotDate(d: Date): string {
+  const parts = new Intl.DateTimeFormat("ko-KR", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(d);
+  const g = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${g("year")}. ${g("month")}. ${g("day")}.`;
 }
 
 // =====================================================================

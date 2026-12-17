@@ -10,6 +10,7 @@
 //   · 지원자 번호는 화면으로 내려보내지 않습니다.
 // =====================================================================
 
+import { assignInterviewSlots, parseInterviewSchedule } from "@/lib/recruitmentInterviewSchedule";
 import { revalidatePath } from "next/cache";
 import { requireHrAdmin } from "@/app/(app)/hr/actions";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
@@ -104,7 +105,7 @@ async function computeBulk(input: {
 
   const { data: posting, error: pErr } = await supabaseAdmin
     .from("recruitment_postings")
-    .select("title, interview_datetime, interview_location")
+    .select("title, interview_datetime, interview_location, interview_schedule")
     .eq("id", adm.posting.id)
     .maybeSingle();
   if (pErr) throw new Error(pErr.message);
@@ -112,14 +113,34 @@ async function computeBulk(input: {
     title?: string;
     interview_datetime?: string | null;
     interview_location?: string | null;
+    interview_schedule?: unknown;
   };
+  const schedule = parseInterviewSchedule(p.interview_schedule);
 
   const { data: apps, error } = await supabaseAdmin
     .from("recruitment_applications")
-    .select("id, status, name, phone, anonymized_at")
+    .select("id, status, name, phone, anonymized_at, person:recruitment_applicants(applicant_number)")
     .eq("posting_id", adm.posting.id)
     .neq("status", "draft");
   if (error) throw new Error(error.message);
+
+  // 면접 개인별 시간 — 일정이 저장돼 있으면 서류 합격자 전체를 가나다순으로 배정.
+  const slotTime = new Map<string, string>();
+  if (schedule) {
+    const people = ((apps ?? []) as Record<string, unknown>[]).map((a) => {
+      const person = (Array.isArray(a.person) ? a.person[0] : a.person) as
+        | { applicant_number?: string | null }
+        | null
+        | undefined;
+      return {
+        id: String(a.id),
+        name: String(a.name ?? ""),
+        status: String(a.status ?? ""),
+        applicant_number: person?.applicant_number ?? null,
+      };
+    });
+    for (const s of assignInterviewSlots(people, schedule)) slotTime.set(s.person.id, s.time);
+  }
 
   const selected = new Set(input.selectedIds);
   const target = input.target;
@@ -154,10 +175,11 @@ async function computeBulk(input: {
     else {
       const phoneProblem = smsPhoneProblem(phone);
       if (phoneProblem) skip = SMS_SKIP_LABEL[phoneProblem];
-      const t = bulkSmsText(template, { name, status }, {
+      const t = bulkSmsText(template, { name, status, slotTime: slotTime.get(id) ?? null }, {
         title: p.title ?? adm.posting.title,
         interview_datetime: p.interview_datetime ?? null,
         interview_location: p.interview_location ?? null,
+        schedule,
       });
       if ("skip" in t) skip = skip ?? t.skip;
       else text = t.text;

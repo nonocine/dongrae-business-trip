@@ -65,7 +65,8 @@
     "test:applicant-upload-actions": "node --experimental-test-module-mocks --import tsx scripts/test-applicant-upload-actions.mts",
     "test:bangka-access": "node --experimental-test-module-mocks --import tsx scripts/test-bangka-access.mts",
     "test:budget": "node --import tsx scripts/test-budget.ts",
-    "test:recruitment-memo": "node --import tsx scripts/test-recruitment-memo.ts"
+    "test:recruitment-memo": "node --import tsx scripts/test-recruitment-memo.ts",
+    "test:interview-schedule": "node --import tsx scripts/test-interview-schedule.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.116.0",

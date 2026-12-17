@@ -1,3 +1,4 @@
+import { DEFAULT_INTERVIEW_NOTE, fmtInterviewDate, type InterviewSchedule } from "./recruitmentInterviewSchedule";
 // =====================================================================
 // 채용 문자 (2026-12) — 문구 서식·대상 고르기 (순수 함수, 서버·화면·테스트 공용)
 //
@@ -87,6 +88,8 @@ export type SmsPostingInfo = {
   title: string;
   interview_datetime: string | null;
   interview_location: string | null;
+  // 면접 개인별 시간 배정(2026-12) — 있으면 면접 안내에 그 사람 시간이 들어갑니다.
+  schedule?: InterviewSchedule | null;
 };
 
 const HEAD = "[동래구청소년센터]";
@@ -101,7 +104,7 @@ export function smsHead(kind: string): string {
 // 서식 → 그 사람에게 보낼 문구. 상태에 맞는 문구가 없으면 { skip }.
 export function bulkSmsText(
   template: BulkSmsTemplate,
-  person: { name: string; status: string },
+  person: { name: string; status: string; slotTime?: string | null },
   posting: SmsPostingInfo
 ): { text: string } | { skip: string } {
   const name = person.name.trim() || "지원자";
@@ -119,6 +122,18 @@ export function bulkSmsText(
   }
   if (template === "interview_notice") {
     if (!PASSED_SCREENING.includes(person.status)) return { skip: "서류 합격자가 아님" };
+    const sch = posting.schedule ?? null;
+    if (sch) {
+      if (!person.slotTime) return { skip: "면접 시간이 배정되지 않음" };
+      const place = sch.place || (posting.interview_location ?? "").trim();
+      return {
+        text:
+          `${smsHead("면접")}${name}님, ${title} 서류전형에 합격하셨습니다. 면접을 안내해 드립니다.\n` +
+          `일시: ${fmtInterviewDate(sch.date)} ${person.slotTime}\n` +
+          (place ? `장소: ${place}\n` : "") +
+          (sch.note || DEFAULT_INTERVIEW_NOTE),
+      };
+    }
     const when = (posting.interview_datetime ?? "").trim();
     const where = (posting.interview_location ?? "").trim();
     if (!when) return { skip: "공고에 면접 일시가 없음" };

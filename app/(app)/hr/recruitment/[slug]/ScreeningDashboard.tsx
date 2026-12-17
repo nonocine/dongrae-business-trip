@@ -42,6 +42,7 @@ import Tabs from "@/app/components/Tabs";
 import { useUrlTab } from "@/app/components/UrlTabs";
 import Pager, { useResetPageOn, useUrlPageSlice } from "@/app/components/Pager";
 import { BulkSmsButton, SmsHistoryCard } from "./RecruitmentSms";
+import { InterviewScheduleButton } from "./InterviewSchedule";
 import { DraftHistoryCard } from "./DraftHistory";
 import { ReopenCard } from "./ReopenCard";
 import type { RecruitmentSmsLogEntry } from "./smsActions";
@@ -185,7 +186,18 @@ export default function ScreeningDashboard({
             · 👁 조회 {posting.view_count.toLocaleString()}회
           </span>
         </div>
-        <div className="mt-3">
+        <div className="mt-3 flex flex-wrap gap-2">
+          <InterviewScheduleButton
+            slug={posting.slug}
+            canEdit={canManageAuth}
+            saved={posting.interview_schedule}
+            defaultPlace={posting.interview_location ?? ""}
+            people={applicants.map((a) => ({
+              name: a.name,
+              status: a.status,
+              applicant_number: a.applicant_number,
+            }))}
+          />
           <BulkSmsButton
             slug={posting.slug}
             canSend={canManageAuth}

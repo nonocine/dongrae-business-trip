@@ -284,6 +284,9 @@ export type ReportPosting = {
   // 기준급수(직위/직급) — 공고문 빌더와 동일한 salary_grade 컬럼. 없으면 null.
   //   면접 심사표 "모집분야 / 직위" 표기에 사용. (컬럼 자체가 없을 수도 있음)
   salary_grade?: string | null;
+  // 면접 개인별 시간 배정(jsonb 원본) · 면접 장소 — 면접 대상자 공고에 사용(2026-12).
+  interview_schedule?: unknown;
+  interview_location?: string | null;
 };
 
 export type ReportData = {
