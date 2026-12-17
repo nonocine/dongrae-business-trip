@@ -131,7 +131,8 @@ export function bulkSmsText(
           `${smsHead("면접")}${name}님, ${title} 서류전형에 합격하셨습니다. 면접을 안내해 드립니다.\n` +
           `일시: ${fmtInterviewDate(sch.date)} ${person.slotTime}\n` +
           (place ? `장소: ${place}\n` : "") +
-          (sch.note || DEFAULT_INTERVIEW_NOTE),
+          (sch.note || DEFAULT_INTERVIEW_NOTE) +
+          "\n면접일정은 동래구청소년센터 홈페이지 채용공고 게시판을 확인해 주세요.",
       };
     }
     const when = (posting.interview_datetime ?? "").trim();
