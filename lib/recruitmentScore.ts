@@ -81,6 +81,8 @@ export const SCREENING_ITEMS: ScreeningItem[] = [
     title: "자기소개서",
     options: [
       { label: "우수", value: 10 },
+      // 2026-12 — 10과 5 사이 간격이 커서 중간 단계(양호 7) 추가. 만점 10 그대로.
+      { label: "양호", value: 7 },
       { label: "보통", value: 5 },
       { label: "미흡", value: 3 },
     ],
