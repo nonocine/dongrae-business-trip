@@ -23,7 +23,7 @@ import {
   SCREENING_GROUPS,
   INTERVIEW_ITEMS,
   screeningItemMax,
-  preferenceNotes,
+  memoNotes,
 } from "@/lib/recruitmentScore";
 import {
   saveScreeningScore,
@@ -144,15 +144,13 @@ export default function ScreeningDashboard({
   // 공고에 등장한 심사위원 명단(단계별) — 위원별 분리 표시의 컬럼/순서.
   const reviewers = useMemo(() => collectReviewers(scores), [scores]);
 
-  // 채점 메모의 "우대" 구절 — 지원자별(목록·최종 집계 표에 표시).
+  // 채점 메모 — 지원자별(목록·최종 집계 표의 메모 칸).
   const prefs = useMemo(() => {
-    const m = new Map<string, string[]>();
+    const m = new Map<string, MemoNote[]>();
     for (const a of applicants) {
       m.set(
         a.application_id,
-        preferenceNotes(
-          scores.filter((s) => s.application_id === a.application_id).map((s) => s.memo)
-        )
+        memoNotes(scores.filter((s) => s.application_id === a.application_id))
       );
     }
     return m;
@@ -438,7 +436,7 @@ function ApplicantListView({
   applicants: AdminApplicant[];
   aggregated: Map<string, Aggregate>;
   reviewers: { screening: string[]; interview: string[] };
-  prefs: Map<string, string[]>;
+  prefs: Map<string, MemoNote[]>;
   onOpen: (applicationId: string) => void;
   canManageAuth: boolean;
 }) {
@@ -525,7 +523,7 @@ function ApplicantListView({
               <th className="px-3 py-2 text-left font-medium">접수번호</th>
               <th className="px-3 py-2 text-left font-medium">접수일시</th>
               <th className="px-3 py-2 text-left font-medium">상태</th>
-              <th className="px-3 py-2 text-left font-medium">우대</th>
+              <th className="px-3 py-2 text-left font-medium">메모</th>
               <th className="px-3 py-2 text-right font-medium">서류 (/35)</th>
               <th className="px-3 py-2 text-right font-medium">면접 (/65)</th>
               <th className="px-3 py-2 text-right font-medium">작업</th>
@@ -611,17 +609,16 @@ function ApplicantListView({
   );
 }
 
-// 우대 칸 — 채점 메모에 "우대" 구절이 있으면 "적용" 배지 + 구절, 없으면 "-".
-function PrefCell({ notes }: { notes: string[] }) {
+type MemoNote = { short: string; full: string };
+
+// 메모 칸 — 채점 메모를 그대로(없으면 "-"). 전체 내용은 마우스를 올리면 보임.
+function PrefCell({ notes }: { notes: MemoNote[] }) {
   if (notes.length === 0) return <span className="text-xs text-ink-hint">-</span>;
   return (
-    <div className="min-w-[7rem]" title={notes.join("\n")}>
-      <span className="inline-flex rounded-full bg-[#E7F7EE] px-2 py-0.5 text-[11px] font-semibold text-[#0B7A3B]">
-        적용
-      </span>
+    <div className="min-w-[8rem] max-w-[16rem]" title={notes.map((n) => n.full).join("\n")}>
       {notes.map((n) => (
-        <p key={n} className="mt-0.5 text-[11px] leading-tight text-ink-body">
-          {n}
+        <p key={n.full} className="text-xs leading-snug text-ink-body">
+          {n.short}
         </p>
       ))}
     </div>
@@ -1185,7 +1182,7 @@ function ScreeningScoreCard({
             value={memo}
             onChange={(e) => setMemo(e.target.value)}
             rows={3}
-            placeholder="채점 메모 (선택) — 예: 교원자격 우대 (우대를 적으면 표의 우대 칸에 보입니다)"
+            placeholder="채점 메모 (선택) — 적은 내용은 지원자 목록 표의 메모 칸에 보입니다"
             className={`${inputCls} resize-y`}
           />
         </div>
@@ -1693,7 +1690,7 @@ function FinalSummaryView({
   aggregated: Map<string, Aggregate>;
   reviewers: { screening: string[]; interview: string[] };
   scores: ScoreEntry[];
-  prefs: Map<string, string[]>;
+  prefs: Map<string, MemoNote[]>;
   canManageAuth: boolean;
   judges: JudgeRef[];
 }) {
@@ -1733,7 +1730,7 @@ function FinalSummaryView({
               <th className="px-3 py-2 text-left font-medium">순위</th>
               <th className="px-3 py-2 text-left font-medium">이름</th>
               <th className="px-3 py-2 text-left font-medium">상태</th>
-              <th className="px-3 py-2 text-left font-medium">우대</th>
+              <th className="px-3 py-2 text-left font-medium">메모</th>
               {reviewers.screening.map((nm) => (
                 <th
                   key={`hs-${nm}`}
@@ -2004,7 +2001,7 @@ function FinalRow({
   interviewCount: number;
   totalAvg: number | null;
   canManageAuth: boolean;
-  prefNotes: string[];
+  prefNotes: MemoNote[];
   decision: DecisionContext;
 }) {
   const [pending, startTransition] = useTransition();

@@ -415,29 +415,28 @@ export function joinMemos(reviewers: Map<string, ReviewerScore>): string {
 }
 
 // ---------------------------------------------------------------------
-// 우대사항 메모 표시(2026-12) — 채점 메모에 "우대"가 들어간 구절을 뽑아 표에 보입니다.
-//   * 메모를 줄바꿈·쉼표·/·;·· 로 나눠 "우대"가 들어간 조각만 모읍니다.
-//   * "우대 없음", "우대 해당없음", "우대 미해당", "우대 아님", "우대X" 는 적용 안 함으로 봅니다.
-//   * 여러 위원이 같은 내용을 적으면 한 번만 보입니다(공백 무시 비교).
+// 채점 메모 표시(2026-12) — 지원자 목록·최종 집계 표의 "메모" 칸.
+//   * 위원이 적은 메모를 그대로 보입니다(빈 메모는 뺌, 같은 내용은 한 번만).
+//   * 메모를 적은 위원이 둘 이상이면 "관장: …"처럼 이름을 앞에 붙입니다.
+//   * 한 줄이 길면 60자에서 줄이고, 전체는 칸에 마우스를 올리면 보입니다.
 // ---------------------------------------------------------------------
-const PREF_NEGATIVE = /우대\s*(사항\s*)?(없음|없다|해당\s*없음|미해당|아님|x|X|✕|×)/;
-
-export function preferenceNotes(
-  memos: ReadonlyArray<string | null | undefined>
-): string[] {
-  const out: string[] = [];
+export function memoNotes(
+  entries: ReadonlyArray<{ reviewer_name: string; memo: string | null | undefined }>
+): { short: string; full: string }[] {
+  const items: { name: string; text: string }[] = [];
   const seen = new Set<string>();
-  for (const memo of memos) {
-    if (!memo) continue;
-    for (const raw of memo.split(/[\n,，/;·]+/)) {
-      const part = raw.trim();
-      if (!part.includes("우대") || PREF_NEGATIVE.test(part)) continue;
-      const short = part.length > 30 ? `${part.slice(0, 30)}…` : part;
-      const key = short.replace(/\s+/g, "");
-      if (seen.has(key)) continue;
-      seen.add(key);
-      out.push(short);
-    }
+  for (const e of entries) {
+    const text = (e.memo ?? "").trim();
+    if (!text) continue;
+    const key = text.replace(/\s+/g, "");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push({ name: e.reviewer_name, text });
   }
-  return out;
+  const withName = new Set(items.map((x) => x.name)).size > 1;
+  return items.map(({ name, text }) => {
+    const full = withName ? `${name}: ${text}` : text;
+    const oneLine = full.replace(/\s*\n\s*/g, " / ");
+    return { short: oneLine.length > 60 ? `${oneLine.slice(0, 60)}…` : oneLine, full };
+  });
 }
