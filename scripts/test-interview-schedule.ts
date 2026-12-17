@@ -46,3 +46,7 @@ const t2 = bulkSmsText(
 );
 assert.ok("skip" in t2);
 console.log("interview sms: ok");
+import { phoneLast4 } from "../lib/recruitmentInterviewSchedule";
+assert.equal(phoneLast4("010-1234-5678"), "5678");
+assert.equal(phoneLast4(""), "----");
+console.log("phone last4: ok");

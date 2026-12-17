@@ -196,6 +196,7 @@ export default function ScreeningDashboard({
               name: a.name,
               status: a.status,
               applicant_number: a.applicant_number,
+              phone: a.phone,
             }))}
           />
           <BulkSmsButton

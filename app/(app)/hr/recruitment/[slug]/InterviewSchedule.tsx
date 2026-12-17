@@ -10,13 +10,13 @@ import {
   assignInterviewSlots,
   DEFAULT_INTERVIEW_NOTE,
   fmtInterviewDate,
+  phoneLast4,
   validateInterviewSchedule,
   type InterviewSchedule,
 } from "@/lib/recruitmentInterviewSchedule";
 import { saveInterviewSchedule } from "./scheduleActions";
-import { applicantNumberLast4 as last4 } from "@/lib/applicantNumber";
 
-type Person = { name: string; status: string; applicant_number: string | null };
+type Person = { name: string; status: string; applicant_number: string | null; phone: string };
 
 function maskName(name: string): string {
   const n = name.trim();
@@ -199,7 +199,7 @@ export function InterviewScheduleButton({
                       <tr key={`${s.person.name}-${s.order}`}>
                         <td className="px-2 py-1.5 text-ink-muted">{s.order}</td>
                         <td className="px-2 py-1.5 font-semibold text-ink">
-                          {maskName(s.person.name)}({last4(s.person.applicant_number)})
+                          {maskName(s.person.name)}({phoneLast4(s.person.phone)})
                         </td>
                         <td className="px-2 py-1.5 text-xs text-ink-muted">{s.person.name}</td>
                         <td className="px-2 py-1.5">

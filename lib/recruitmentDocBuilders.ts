@@ -61,6 +61,7 @@ import {
   DEFAULT_INTERVIEW_NOTE,
   fmtInterviewDate,
   parseInterviewSchedule,
+  phoneLast4,
   type InterviewSchedule,
 } from "./recruitmentInterviewSchedule";
 
@@ -1091,7 +1092,7 @@ export async function buildInterviewNoticeDoc(
 // =====================================================================
 // [4-1] 면접 대상자 공고(개인별 시간표) — 2026-12.
 //   2026-02 홈페이지 공고(1차 서류 심사 결과 및 면접심사 대상자 공고) 형식.
-//   이름 가운데 ○ + 접수번호 뒷4자리, 가나다순, 시작 시각부터 간격대로 시간 배정.
+//   이름 가운데 ○ + 전화번호 뒷4자리, 가나다순, 시작 시각부터 간격대로 시간 배정.
 // =====================================================================
 async function buildScheduledInterviewNotice(
   data: ReportData,
@@ -1152,12 +1153,12 @@ async function buildScheduledInterviewNotice(
   const rows: TableRow[] = [
     new TableRow({
       tableHeader: true,
-      children: [head("분야", 24), head("인원수", 11), head("이름(접수번호)", 27), head("심사일시", 38)],
+      children: [head("분야", 24), head("인원수", 11), head("이름(전화번호 뒷자리)", 27), head("심사일시", 38)],
     }),
   ];
   slots.forEach((s, i) => {
     const nameCell = cell(
-      `${maskName(s.person.name)}(${applicantNumberLast4(s.person.applicant_number)})`
+      `${maskName(s.person.name)}(${phoneLast4(s.person.phone)})`
     );
     const timeCell = cell(`${dateLabel} ${s.time}`);
     rows.push(
@@ -1236,7 +1237,7 @@ async function buildScheduledInterviewNotice(
           }),
           para("  ○ 면접 시간은 성명 가나다순으로 정하였습니다.", { size: 12, spacing: { after: 60 } }),
           para(
-            "  ○ 응시자 보호를 위해 성명 일부를 가리고 접수번호 뒷 4자리를 함께 적었습니다.",
+            "  ○ 응시자 보호를 위해 성명 일부를 가리고 전화번호 뒷 4자리를 함께 적었습니다.",
             { size: 12, spacing: { after: 60 } }
           ),
         ],

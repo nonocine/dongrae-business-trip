@@ -59,6 +59,12 @@ export function validateInterviewSchedule(s: InterviewSchedule): string | null {
   return null;
 }
 
+// 전화번호 뒷 4자리 — 면접 대상자 공고에서 본인 확인용(2026-12, 관장 결정: 접수번호 대신).
+export function phoneLast4(phone: string | null | undefined): string {
+  const d = String(phone ?? "").replace(/\D/g, "");
+  return d.length >= 4 ? d.slice(-4) : "----";
+}
+
 const WEEK = ["일", "월", "화", "수", "목", "금", "토"];
 
 // "2026-12-22" → "2026. 12. 22. (화)"
