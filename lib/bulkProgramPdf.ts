@@ -23,13 +23,15 @@ import {
   type AttendanceSheetData,
 } from "@/lib/attendancePdfDraw";
 import { periodLabel, periodQuery, type WorkLogPeriod } from "@/lib/workLogPeriod";
+import { drawProgramPlan, type ProgramPlanData } from "@/lib/programPlanPdfDraw";
 
-export type BulkDoc = "worklog" | "attendance" | "attendance-blank";
+export type BulkDoc = "worklog" | "attendance" | "attendance-blank" | "plan";
 
 export const BULK_DOC_LABEL: Record<BulkDoc, string> = {
   worklog: "강사근무일지",
   attendance: "출석부",
   "attendance-blank": "출석부_빈양식",
+  plan: "프로그램계획서",
 };
 
 export type BulkItem = { id: string; name: string };
@@ -69,13 +71,22 @@ function loadFonts() {
 
 type Loaded =
   | { kind: "worklog"; data: WorkLogData }
-  | { kind: "attendance"; data: AttendanceSheetData };
+  | { kind: "attendance"; data: AttendanceSheetData }
+  | { kind: "plan"; data: ProgramPlanData };
 
 async function fetchData(
   id: string,
   doc: BulkDoc,
   period: WorkLogPeriod
 ): Promise<Loaded> {
+  if (doc === "plan") {
+    const r = await fetch(`/hr/saems/programs/${encodeURIComponent(id)}/print-data?doc=plan`, { cache: "no-store" });
+    if (!r.ok) {
+      const msg = (await r.text().catch(() => "")).slice(0, 80);
+      throw new Error(msg || `서버 오류 ${r.status}`);
+    }
+    return { kind: "plan", data: (await r.json()) as ProgramPlanData };
+  }
   const kind = doc === "worklog" ? "worklog" : "attendance";
   const q = kind === "worklog" && period ? `&${periodQuery(period)}` : "";
   const r = await fetch(
@@ -134,6 +145,7 @@ export async function buildBulkProgramPdf(
         skipped.push(items[i].name);
       } else {
         if (got.kind === "worklog") await drawWorkLog(pdf, embedded, got.data);
+        else if (got.kind === "plan") await drawProgramPlan(pdf, embedded, got.data);
         else
           await drawAttendance(pdf, embedded, got.data, {
             blank: doc === "attendance-blank",

@@ -2,6 +2,7 @@ import { requireSaemAccess } from "@/lib/saemAccess";
 import { canBulkPrint } from "@/lib/bulkPrintAccess";
 import { loadProgramWorkLog } from "@/lib/workLogPdf";
 import { loadAttendanceSheet } from "@/lib/attendancePdf";
+import { loadProgramPlan } from "@/lib/programPlanPdf";
 import { parsePeriodParams } from "@/lib/workLogPeriod";
 
 // 일괄 출력(프로그램 관리 "선택 출력")용 — PDF 대신 양식에 들어갈 데이터를 JSON 으로 준다.
@@ -51,5 +52,10 @@ export async function GET(
       staffStamps[name] = bytes ? Buffer.from(bytes).toString("base64") : null;
     return new Response(JSON.stringify({ ...data, staffStamps }), { headers });
   }
-  return new Response("doc 는 worklog 또는 attendance 입니다.", { status: 400 });
+  if (doc === "plan") {
+    const data = await loadProgramPlan(id);
+    if (!data) return new Response("프로그램을 찾을 수 없습니다.", { status: 404 });
+    return new Response(JSON.stringify(data), { headers });
+  }
+  return new Response("doc 는 worklog·attendance·plan 중 하나입니다.", { status: 400 });
 }

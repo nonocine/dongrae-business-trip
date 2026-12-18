@@ -276,7 +276,7 @@ function SessionPreview({
 //   (비품관리 AssetManager 의 ⋯ 메뉴와 같은 방식). 목록 끝 행에서는 위로 편다.
 // =====================================================================
 const MENU_W = 216;
-const MENU_H = 148;
+const MENU_H = 196;
 
 function OutputMenu({ programId }: { programId: string }) {
   const [open, setOpen] = useState(false);
@@ -315,7 +315,7 @@ function OutputMenu({ programId }: { programId: string }) {
         className={outBtn}
         aria-haspopup="menu"
         aria-expanded={open}
-        title="PDF 출력 — 근무일지 / 출석부"
+        title="PDF 출력 — 근무일지 / 출석부 / 프로그램 계획서"
       >
         출력
         <span aria-hidden className="ml-1 text-[8px]">
@@ -358,6 +358,17 @@ function OutputMenu({ programId }: { programId: string }) {
               >
                 출석부 · 빈 양식
                 <span className={sub}>출결 칸이 빈 — 손으로 체크</span>
+              </a>
+              <div className="my-1 border-t border-line/70" />
+              <a
+                href={`/hr/saems/programs/${programId}/plan`}
+                role="menuitem"
+                className={item}
+                onClick={() => setOpen(false)}
+                data-testid="plan-download"
+              >
+                프로그램 계획서
+                <span className={sub}>강사가 쓴 주차별 계획 · A4 1장</span>
               </a>
             </div>
           </div>,
@@ -528,6 +539,7 @@ const BULK_DOCS: { key: BulkDocKey; label: string; sub: string }[] = [
   { key: "worklog", label: "강사 근무일지", sub: "강사 서명 자동 · 프로그램당 A4 1장" },
   { key: "attendance", label: "출석부 · 출결 포함", sub: "체크된 출결이 채워진 출석부" },
   { key: "attendance-blank", label: "출석부 · 빈 양식", sub: "출결 칸이 빈 — 손으로 체크" },
+  { key: "plan", label: "프로그램 계획서", sub: "강사가 쓴 주차별 계획 · 프로그램당 A4 1장" },
 ];
 
 function BulkPrintModal({
