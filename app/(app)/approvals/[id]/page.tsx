@@ -42,6 +42,8 @@ export default async function ApprovalBoardPage({
   if (typeof v === "string") return shell(<p className={noticeError}>{v === "forbidden" ? "이 문서를 볼 권한이 없습니다." : `불러오지 못했습니다: ${v}`}</p>);
   if (!v) return shell(<p className={noticeError}>문서를 찾을 수 없습니다.</p>);
   const { doc } = v;
+  // 외부수신(메일 자동 접수) — 처리 전에는 수신공문 화면에서 공람·결재를 정한다.
+  if (doc.doc_type === "inbound" && doc.status === "draft") redirect(`/approvals/inbound/${doc.id}`);
   if (v.canEdit) redirect(`/approvals/new?id=${doc.id}`);
   const st = doc.status;
   const stCls = st === "approved" ? badgeSuccess : st === "rejected" ? badgeDanger : st === "pending" ? badgeNavy : st === "draft" ? badgeWarning : badgeNeutral;

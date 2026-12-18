@@ -160,6 +160,7 @@ export type ApprovalDoc = {
   is_electronic: boolean;
   recipient_text: string | null; // 수신(비면 '내부결재')
   via_text: string | null; // (경유)
+  sender_org: string | null; // 외부수신 — 보낸 기관
   submitted_at: string | null;
   completed_at: string | null;
   withdrawn_at: string | null;
@@ -169,7 +170,7 @@ export type ApprovalDoc = {
   viewers: { driver_id: string; name: string; read_at: string | null }[];
 };
 const DOC_COLS =
-  "id, org_unit, fiscal_year, doc_type, doc_subtype, title, body, body_fields, visibility, retention, status, doc_no_label, drafter_driver_id, drafter_name, drafter_department, related_document_id, business_program_id, round_id, attachments, is_electronic, recipient_text, via_text, submitted_at, completed_at, withdrawn_at, created_at, updated_at";
+  "id, org_unit, fiscal_year, doc_type, doc_subtype, title, body, body_fields, visibility, retention, status, doc_no_label, drafter_driver_id, drafter_name, drafter_department, related_document_id, business_program_id, round_id, attachments, is_electronic, recipient_text, via_text, sender_org, submitted_at, completed_at, withdrawn_at, created_at, updated_at";
 const LINE_COLS =
   "id, seq, role, slot_label, approver_driver_id, approver_name, approver_rank, status, acted_as, decided_at, comment, stamp_path, proxy_for_driver_id, proxy_for_name, post_confirmed_at, skip_reason";
 
@@ -199,6 +200,7 @@ function toDoc(r: Raw, lines: ApprovalLine[], viewers: ApprovalDoc["viewers"]): 
     is_electronic: r.is_electronic !== false,
     recipient_text: str(r.recipient_text)?.trim() || null,
     via_text: str(r.via_text)?.trim() || null,
+    sender_org: str(r.sender_org)?.trim() || null,
     submitted_at: str(r.submitted_at),
     completed_at: str(r.completed_at),
     withdrawn_at: str(r.withdrawn_at),
@@ -384,7 +386,9 @@ export async function runApprovalAction(
     if (/locked/.test(msg)) return { ok: false, message: "완료된 문서는 바꿀 수 없습니다." };
     throw new Error(error.message);
   }
-  const docNoLabel = ((data ?? {}) as { doc_no_label?: string | null }).doc_no_label ?? doc.doc_no_label;
+  let docNoLabel = ((data ?? {}) as { doc_no_label?: string | null }).doc_no_label ?? doc.doc_no_label;
+  // 외부수신 — 완료 때 나온 번호를 '접수 26-N'으로(ERP 외부수신: 완료 시 접수번호). 번호 자체(doc_no)는 그대로.
+  docNoLabel = await relabelInbound(doc.id, doc.doc_type, docNoLabel);
   // 직인 발급 문서 — 결재 결과를 직인 신청에 바로 반영(완료 = 번호 발급). 실패해도 결재는 그대로이고,
   //   직인 신청 화면을 열 때 다시 맞춥니다(seal_sync_approval 은 여러 번 불러도 같음).
   if (isSealSubtype(doc.doc_subtype)) await syncSealForDoc(doc.id).catch(() => undefined);
@@ -403,6 +407,13 @@ export async function runApprovalAction(
   if (isRevenueSubtype(doc.doc_subtype)) await supabaseAdmin.rpc("finance_revenue_sync", { p_doc: doc.id });
   await notifyAll(plan.notify, { ...doc, doc_no_label: docNoLabel }, me, opts.comment ?? null).catch(() => undefined);
   return { ok: true, docNoLabel };
+}
+
+export async function relabelInbound(docId: string, docType: string, label: string | null): Promise<string | null> {
+  if (docType !== "inbound" || !label || !label.startsWith("동래")) return label;
+  const next = `접수 ${label.slice(2)}`;
+  const { error } = await supabaseAdmin.from("approval_documents").update({ doc_no_label: next }).eq("id", docId);
+  return error ? label : next;
 }
 
 // 슬랙 DM — 내 차례·협조·반려·완료·공람·후결. 실패해도 결재는 그대로(throw 안 함).
@@ -544,7 +555,7 @@ async function copyAttachments(me: ApprovalMe, srcId: string, docId: string): Pr
   return { ok: list.length, failed };
 }
 
-async function replaceLines(docId: string, me: ApprovalMe, approvers: StaffRef[], cooperators: StaffRef[]) {
+export async function replaceLines(docId: string, me: ApprovalMe, approvers: StaffRef[], cooperators: StaffRef[]) {
   const del = await supabaseAdmin.from("approval_lines").delete().eq("target_kind", "document").eq("target_id", docId).eq("phase", "main");
   if (del.error) throw new Error(del.error.message);
   const base = { target_kind: "document", target_id: docId, phase: "main", status: "waiting" };
@@ -557,7 +568,7 @@ async function replaceLines(docId: string, me: ApprovalMe, approvers: StaffRef[]
   if (error) throw new Error(error.message);
 }
 
-async function replaceViewers(docId: string, me: ApprovalMe, ids: string[]) {
+export async function replaceViewers(docId: string, me: ApprovalMe, ids: string[]) {
   const del = await supabaseAdmin.from("approval_viewers").delete().eq("document_id", docId);
   if (del.error) throw new Error(del.error.message);
   if (!ids.length) return;

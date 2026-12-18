@@ -30,7 +30,7 @@ export const AUTO_ASSIGN_CONFIDENCE = 0.7;
 // 분류 목록·뱃지 색은 lib/mail.ts(클라이언트 안전) 에 있습니다.
 
 // 배정 규칙 — 프롬프트에 그대로 넣습니다. 담당자가 바뀌면 여기만 고치면 됩니다.
-const ASSIGNEE_RULES = [
+export const ASSIGNEE_RULES = [
   "방카·아카데미·강사·수강생·출석 관련 → 권수현",
   "토요늘봄·토요일 방과후·늘봄·통합방과후 관련 → 이민정",
   "공문·회계·세금·급여·계약·물품·정산 관련 → 김혜지",

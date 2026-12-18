@@ -413,7 +413,8 @@ assert(!sees(ctx(false, []), "my-trainings"), "교육 정보가 없으면 내 �
   assert(!notDir.doors.some((x) => x.items.some((i) => i.href === "/approvals/admin")), "관장 직급이 아니면 위임전결·부재 설정이 안 보여야 합니다.");
   assert(staffTree.doors.find((x) => x.door === "docs")?.badge === 4, "결재함 배지가 결재·문서 문 배지에 더해져야 합니다.");
   assert(!docsItems.some((i) => i.pending && i.label.startsWith("내부기안")), "'내부기안' 준비 중 칸은 실제 메뉴로 바뀌어야 합니다.");
-  assert(["docs-inbound", "docs-outbound"].every((k) => docsItems.some((i) => i.key === k && i.pending)), "수신·발신공문 준비 중 칸은 유지해야 합니다.");
+  assert(docsItems.some((i) => i.key === "docs-inbound" && !i.pending && i.href === "/approvals/inbound"), "수신공문은 실제 메뉴(/approvals/inbound)여야 합니다.");
+  assert(docsItems.some((i) => i.key === "docs-outbound" && i.pending), "발신공문 준비 중 칸은 유지해야 합니다.");
   assert(docsItems.some((i) => i.key === "docs-expense" && !i.pending && i.href === "/approvals/expense"), "지출결의서는 실제 메뉴(/approvals/expense)여야 합니다.");
   assert(docsItems.some((i) => i.key === "docs-revenue" && !i.pending && i.href === "/approvals/revenue"), "수입결의서는 실제 메뉴(/approvals/revenue)여야 합니다.");
 }

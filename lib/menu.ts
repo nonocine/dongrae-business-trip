@@ -363,7 +363,7 @@ export const MENU_ITEMS: MenuItem[] = [
   },
   { key: "docs-expense", door: "docs", label: "지출결의서", href: "/approvals/expense", icon: "🧾", desc: "지출결의서 작성 · 원인행위·지출 두 번 결재", show: { kind: "everyone" } },
   { key: "docs-revenue", door: "docs", label: "수입결의서", href: "/approvals/revenue", icon: "💵", desc: "수입결의서 작성 · 묶어서 결재 · 예치 확인", show: { kind: "everyone" } },
-  { key: "docs-inbound", door: "docs", label: "수신공문", href: "", icon: "📥", desc: "수신공문 접수·배부", show: { kind: "everyone" }, pending: true },
+  { key: "docs-inbound", door: "docs", label: "수신공문", href: "/approvals/inbound", icon: "📥", desc: "메일·문서24 공문 자동 접수 · 공람·결재", show: { kind: "everyone" } },
   { key: "docs-outbound", door: "docs", label: "발신공문", href: "", icon: "📤", desc: "발신공문 작성·발송", show: { kind: "everyone" }, pending: true },
 
   // ========== 🎯 사업 ==========
