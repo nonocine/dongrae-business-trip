@@ -22,42 +22,32 @@ function Stamp({ url, name, show }: { url?: string; name: string | null; show: b
   return null;
 }
 
-// 결재 칸(2026-12 관장 요청: 왼쪽으로 몰리지 않게) — 종이 폭 전체를 같은 너비 칸으로 나눈 표.
-//   위: 직급(담당·팀장·부장·관장) / 가운데: 도장(없으면 결재 시 이름)·전결·대결·후결·반려 표시 / 아래: 이름.
-function cellMark(t: string) {
-  return <span className="block text-[11px] font-bold leading-4 text-stamp">{t}</span>;
-}
-function slotParts(l: ApprovalLine, stamps: StampMap, postStamps: StampMap, show: boolean) {
+// 결재 줄(2026-12 관장: ERP 시행문처럼) — 굵은 회색 선 아래, 종이 폭을 결재자 수만큼 똑같이 나눠
+//   칸마다 가운데에 '직급 이름 [도장]'. 표 테두리 없음. 전결·대결·후결·반려는 이름 옆 빨간 글씨.
+function SlotInline({ l, stamps, postStamps, show }: { l: ApprovalLine; stamps: StampMap; postStamps: StampMap; show: boolean }) {
   const label = l.role === "draft" ? "담당" : (l.slot_label ?? l.approver_rank ?? "결재");
-  const stampOrName = (url: string | undefined, name: string | null) =>
-    show && url ? <Stamp url={url} name={name} show /> : <span className="text-[12px] font-semibold">{name}</span>;
-  let mid: React.ReactNode = null;
-  let name: React.ReactNode = l.approver_name;
-  if (l.status === "skipped") mid = <span className="text-[11px] text-ink-hint">—</span>;
-  else if (l.acted_as === "proxy") {
-    mid = (
-      <>
-        {cellMark("대결")}
-        {stampOrName(stamps[l.id], l.approver_name)}
-      </>
+  const tag = (t: string) => <span className="text-[11px] font-bold text-stamp">{t}</span>;
+  if (l.status === "skipped") return <span className="text-ink-muted">{label}</span>;
+  if (l.acted_as === "proxy")
+    return (
+      <span className="inline-flex flex-wrap items-center justify-center gap-1">
+        <span>{label}</span>
+        <b>{l.proxy_for_name}</b>
+        {l.post_confirmed_at ? <Stamp url={postStamps[l.id]} name={l.proxy_for_name} show={show} /> : tag("후결")}
+        {tag("대결")}
+        <b>{l.approver_name}</b>
+        <Stamp url={stamps[l.id]} name={l.approver_name} show={show} />
+      </span>
     );
-    name = (
-      <>
-        {l.proxy_for_name}
-        <span className="text-ink-muted"> (대결 {l.approver_name}</span>
-        {l.post_confirmed_at ? <span className="text-ink-muted"> · 후결)</span> : <span className="text-ink-muted">)</span>}
-      </>
-    );
-  } else if (l.status === "approved")
-    mid = (
-      <>
-        {l.acted_as === "final" && cellMark("전결")}
-        {stampOrName(stamps[l.id], l.approver_name)}
-      </>
-    );
-  else if (l.status === "rejected") mid = cellMark("반려");
-  void postStamps;
-  return { label, mid, name };
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <span>{label}</span>
+      <b>{l.approver_name}</b>
+      {l.acted_as === "final" && tag("전결")}
+      {l.status === "approved" && <Stamp url={stamps[l.id]} name={l.approver_name} show={show} />}
+      {l.status === "rejected" && tag("반려")}
+    </span>
+  );
 }
 
 // 결재 줄(담당·팀장·부장·관장) + 협조 줄 — 시행문·작성 화면 종이 미리보기가 함께 씀.
@@ -77,86 +67,70 @@ export function SheetApprovalLines({
   const d = draftLine(lines);
   const main = [...(d ? [d] : []), ...approveLines(lines)];
   const coops = cooperateLines(lines);
-  const cell = "border border-ink/60 px-1 text-center align-middle";
   return (
-    <div className="mt-10 text-[13px]">
-      <table className="w-full table-fixed border-collapse" aria-label="결재">
-        <tbody>
-          <tr className="bg-[#f4f5f7]">
-            {main.map((l) => (
-              <th key={l.id} className={`${cell} py-1 text-[12px] font-semibold`}>
-                {slotParts(l, stampUrls, postStampUrls, showStamp).label}
-              </th>
-            ))}
-          </tr>
-          <tr>
-            {main.map((l) => (
-              <td key={l.id} className={`${cell} h-14`}>
-                {slotParts(l, stampUrls, postStampUrls, showStamp).mid}
-              </td>
-            ))}
-          </tr>
-          <tr>
-            {main.map((l) => (
-              <td key={l.id} className={`${cell} py-1 text-[12px]`}>
-                {slotParts(l, stampUrls, postStampUrls, showStamp).name}
-              </td>
-            ))}
-          </tr>
-        </tbody>
-      </table>
+    <div className="mt-10 border-t-4 border-[#d9d9d9] pt-3 text-[14px]">
+      <div className="grid min-h-10 items-center" style={{ gridTemplateColumns: `repeat(${Math.max(main.length, 1)}, minmax(0, 1fr))` }} aria-label="결재">
+        {main.map((l) => (
+          <div key={l.id} className="flex justify-center">
+            <SlotInline l={l} stamps={stampUrls} postStamps={postStampUrls} show={showStamp} />
+          </div>
+        ))}
+      </div>
       {coops.length > 0 && (
-        <table className="mt-1.5 w-full table-fixed border-collapse" aria-label="협조">
-          <tbody>
-            <tr>
-              <th className={`${cell} w-16 bg-[#f4f5f7] py-1 text-[12px] font-semibold`}>협조</th>
-              {coops.map((c) => (
-                <td key={c.id} className={`${cell} py-1 text-[12px]`}>
-                  <span className="inline-flex items-center justify-center gap-1">
-                    {c.approver_rank} {c.approver_name}
-                    {c.status === "approved" ? (
-                      <Stamp url={stampUrls[c.id]} name={c.approver_name} show={showStamp} />
-                    ) : docStatus === "draft" ? null : (
-                      <span className="text-[11px] text-ink-muted">{docStatus === "pending" ? "(의견 대기)" : "(미응답)"}</span>
-                    )}
-                  </span>
-                </td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
+        <p className="mt-1 flex flex-wrap items-center gap-x-6 gap-y-1 text-[13px]" aria-label="협조">
+          <span className="font-semibold">협조</span>
+          {coops.map((c) => (
+            <span key={c.id} className="inline-flex items-center gap-1.5">
+              <span>{c.approver_rank}</span>
+              <b>{c.approver_name}</b>
+              {c.status === "approved" ? (
+                <Stamp url={stampUrls[c.id]} name={c.approver_name} show={showStamp} />
+              ) : docStatus === "draft" ? null : (
+                <span className="text-[11px] text-ink-muted">{docStatus === "pending" ? "(의견 대기)" : "(미응답)"}</span>
+              )}
+            </span>
+          ))}
+        </p>
       )}
     </div>
   );
 }
 
-// 시행 번호(날짜)·접수 / 주소·누리집 / 전화·전송·기안자 이메일·공개 여부.
+// 시행 번호(날짜)·접수 / 우편번호·주소·누리집 / 전화·전송·기안자 이메일·공개 — ERP 시행문 배치.
 export function SheetFooter({
   docNo,
   execDay,
   drafterEmail,
+  drafterName,
   secret,
 }: {
   docNo: string | null;
   execDay: string;
   drafterEmail: string | null;
+  drafterName?: string | null;
   secret: boolean;
 }) {
+  const zip = CENTER.address.match(/^우\s*(\d+)\s*(.*)$/);
   return (
-    <footer className="mt-4 border-t-2 border-ink pt-2 text-[12px] leading-6 text-ink-body">
-      <p className="flex justify-between">
-        <span>
-          시행 {docNo ?? "(완료 때 부여)"} ({execDay || "      .  .  ."})
-        </span>
-        <span className="w-1/2">접수</span>
-      </p>
-      <p>
-        {CENTER.address} / {CENTER.homepage}
-      </p>
-      <p>
-        전화 {CENTER.tel} / 전송 {CENTER.fax}
-        {drafterEmail ? ` / ${drafterEmail}` : ""} / {secret ? "비공개" : "공개"}
-      </p>
+    <footer className="mt-2 grid grid-cols-[3.5rem_9.5rem_1fr_auto] gap-x-2 text-[13px] leading-7 text-ink">
+      <span>시행</span>
+      <span>{docNo ?? "(완료 때)"}</span>
+      <span>
+        ({execDay || "      .  .  ."})<span className="ml-[22%]">접수</span>
+      </span>
+      <span />
+      <span>우</span>
+      <span>{zip?.[1] ?? ""}</span>
+      <span className="col-span-2">
+        {zip?.[2] ?? CENTER.address} / {CENTER.homepage}
+      </span>
+      <span>전화</span>
+      <span>{CENTER.tel}</span>
+      <span>
+        / 전송 {CENTER.fax}
+        {drafterEmail ? ` / ${drafterName ? `${drafterName} ` : ""}${drafterEmail}` : ""}
+      </span>
+      <span>/{secret ? "비공개" : "공개"}</span>
     </footer>
   );
 }
@@ -298,7 +272,7 @@ export default function ApprovalSheet({
 
       <SheetAttachments names={doc.attachments.map((a) => a.name)} />
       <SheetApprovalLines lines={doc.lines} stampUrls={stampUrls} postStampUrls={postStampUrls} showStamp={showStamp} docStatus={doc.status} />
-      <SheetFooter docNo={doc.doc_no_label} execDay={execDay} drafterEmail={drafterEmail} secret={doc.visibility === "secret"} />
+      <SheetFooter docNo={doc.doc_no_label} execDay={execDay} drafterEmail={drafterEmail} drafterName={doc.drafter_name} secret={doc.visibility === "secret"} />
     </article>
   );
 }
