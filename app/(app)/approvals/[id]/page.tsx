@@ -150,6 +150,20 @@ export default async function ApprovalBoardPage({
             </dl>
           </section>
 
+          {/* 내용 살짝 보기(2026-12 관장) — 미리보기를 안 눌러도 본문 윗부분이 보이게. 누르면 문서 보기 탭. */}
+          <Link
+            href={`/approvals/${doc.id}?view=doc`}
+            aria-label="문서 전체 보기"
+            className="group relative block max-h-[420px] overflow-hidden rounded-lg border border-line bg-white shadow-sm"
+          >
+            <div className="pointer-events-none origin-top p-6 [zoom:0.72] sm:p-10">
+              <ApprovalSheet doc={doc} stampUrls={v.stampUrls} postStampUrls={v.postStampUrls} drafterEmail={v.drafterEmail} />
+            </div>
+            <div className="absolute inset-x-0 bottom-0 flex h-28 items-end justify-center bg-gradient-to-t from-white via-white/90 to-transparent pb-3">
+              <span className="rounded-full bg-navy px-4 py-1.5 text-xs font-bold text-white shadow group-hover:bg-navy-strong">문서 전체 보기 ↓</span>
+            </div>
+          </Link>
+
           {coops.length > 0 && (
             <section className={cardCls} aria-label="협조 의견">
               <h2 className="text-sm font-bold text-ink">협조 의견</h2>
