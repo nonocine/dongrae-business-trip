@@ -124,7 +124,7 @@ export default async function RecruitmentAdminPage({
             href={`/hr/recruitment/${slug}/judges`}
             className="inline-flex items-center gap-1 rounded-lg border border-navy bg-card px-3 py-1.5 text-xs font-semibold text-navy hover:bg-navy-soft"
           >
-            👥 외부위원 배정
+            👥 심사위원 배정(내부·외부)
           </Link>
           <a
             href={`/recruitment/${slug}/interview`}
