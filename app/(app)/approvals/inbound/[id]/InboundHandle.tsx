@@ -31,6 +31,48 @@ function Picker({ staff, value, onChange, ordered }: { staff: S[]; value: string
   );
 }
 
+// 결재선 — 고른 순서대로 위 줄에 '1 → 2 → 3', 아래는 더할 수 있는 사람.
+function OrderedPicker({ staff, value, onChange }: { staff: S[]; value: string[]; onChange: (v: string[]) => void }) {
+  const byId = new Map(staff.map((s) => [s.id, s]));
+  return (
+    <div className="space-y-2">
+      <div className="flex min-h-10 flex-wrap items-center gap-1.5 rounded-lg border border-dashed border-navy/40 bg-navy-soft/30 p-2">
+        {value.length === 0 && <span className="text-xs text-ink-muted">아래에서 결재할 사람을 순서대로 누르세요.</span>}
+        {value.map((id, i) => {
+          const p = byId.get(id);
+          return (
+            <span key={id} className="inline-flex items-center gap-1">
+              {i > 0 && <span className="text-ink-hint">→</span>}
+              <span className="inline-flex items-center gap-1 rounded-full bg-navy px-2.5 py-1 text-xs font-semibold text-white">
+                <span className="grid h-4 w-4 place-items-center rounded-full bg-white text-[10px] font-bold text-navy">{i + 1}</span>
+                {p?.name} {p?.rank ?? ""}
+                <button type="button" aria-label={`${p?.name} 빼기`} className="ml-0.5 opacity-80 hover:opacity-100" onClick={() => onChange(value.filter((x) => x !== id))}>
+                  ✕
+                </button>
+              </span>
+            </span>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {staff
+          .filter((s) => !value.includes(s.id))
+          .map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => onChange([...value, s.id])}
+              className="rounded-full border border-line bg-card px-2.5 py-1 text-xs text-ink-body hover:bg-surface"
+            >
+              + {s.name}
+              {s.rank ? ` ${s.rank}` : ""}
+            </button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
 export default function InboundHandle({
   docId,
   isOwner,
@@ -104,9 +146,9 @@ export default function InboundHandle({
 
       {mode === "submit" && (
         <div className="space-y-2">
-          <p className="text-xs text-ink-muted">누른 순서가 결재 순서입니다(기본은 직급 기준). 결재가 끝나면 접수번호가 붙고 공람자에게 알림이 갑니다.</p>
-          <span className={labelCls}>결재선</span>
-          <Picker staff={staff} value={approvers} onChange={setApprovers} ordered />
+          <p className="text-xs text-ink-muted">누른 순서가 결재 순서입니다(기본은 직급 기준 팀장→부장→관장). 결재가 끝나면 접수번호가 붙고 공람자에게 알림이 갑니다.</p>
+          <span className={labelCls}>결재 순서</span>
+          <OrderedPicker staff={staff} value={approvers} onChange={setApprovers} />
           <span className={labelCls}>공람(완료 후 알림)</span>
           <Picker staff={staff.filter((s) => !approvers.includes(s.id))} value={viewers} onChange={setViewers} />
           <button

@@ -161,6 +161,86 @@ export function SheetFooter({
   );
 }
 
+// 외부수신 접수·처리 표지(2026-12) — 우리 기관 시행문(레터헤드·수신 우리 기관)이 아니라
+//   받은 공문의 접수 기록 + 결재 칸. 원문은 붙임 파일(PDF 등).
+function InboundSheet({
+  doc,
+  stampUrls,
+  postStampUrls,
+  showStamp,
+  fill,
+}: {
+  doc: ApprovalDoc;
+  stampUrls: StampMap;
+  postStampUrls: StampMap;
+  showStamp: boolean;
+  fill: boolean;
+}) {
+  // 화면용 본문(받은 메일 정보)에서 '요지'만 꺼냄.
+  const summary = (doc.body.match(/요지\s*:\s*(.*?)(?:\s+※|\s+메일 본문|$)/)?.[1] ?? "").trim();
+  const via = /문서24/.test(doc.body) ? "문서24" : "기관 메일";
+  const received = (doc.body.match(/받은 시각\s*:\s*([0-9.\s:]+)/)?.[1] ?? "").trim();
+  const th = "w-28 border border-ink/60 bg-[#f4f5f7] px-3 py-2 text-left text-[13px] font-semibold align-top";
+  const td = "border border-ink/60 px-3 py-2 text-[13px] align-top";
+  return (
+    <article className={`approval-doc mx-auto max-w-[180mm] bg-white text-[14px] leading-relaxed text-ink ${fill ? "flex h-full flex-col" : ""}`}>
+      <div className="flex items-end justify-between border-b-2 border-ink pb-2">
+        <h1 className="text-2xl font-extrabold tracking-[0.3em]">수 신 문 서</h1>
+        <p className="text-[12px] text-ink-muted">{CENTER.name} 접수·처리</p>
+      </div>
+      <table className="mt-5 w-full table-fixed border-collapse">
+        <tbody>
+          <tr>
+            <th className={th}>접수번호</th>
+            <td className={td}>{doc.doc_no_label ?? "(처리 완료 때 부여)"}</td>
+            <th className={th}>접수 경로</th>
+            <td className={td}>{via}</td>
+          </tr>
+          <tr>
+            <th className={th}>받은 날</th>
+            <td className={td}>{received || ymdDot(doc.created_at)}</td>
+            <th className={th}>처리일</th>
+            <td className={td}>{ymdDot(doc.completed_at) || "-"}</td>
+          </tr>
+          <tr>
+            <th className={th}>보낸 기관</th>
+            <td className={td} colSpan={3}>
+              {doc.sender_org ?? "-"}
+            </td>
+          </tr>
+          <tr>
+            <th className={th}>제목</th>
+            <td className={`${td} text-[15px] font-bold`} colSpan={3}>
+              {doc.title}
+            </td>
+          </tr>
+          <tr>
+            <th className={th}>담당</th>
+            <td className={td} colSpan={3}>
+              {doc.drafter_name}
+              {doc.drafter_department ? ` (${doc.drafter_department})` : ""}
+            </td>
+          </tr>
+          <tr>
+            <th className={th}>요지</th>
+            <td className={`${td} h-24`} colSpan={3}>
+              {summary || "붙임 원문을 확인하세요."}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      <div className={fill ? "flex-1" : ""}>
+        <SheetAttachments names={doc.attachments.map((a) => a.name)} />
+        <p className="mt-3 text-[12px] text-ink-muted">※ 원문은 붙임 파일입니다(전자결재 수신공문 화면에서 보기·받기).</p>
+      </div>
+      <SheetApprovalLines lines={doc.lines} stampUrls={stampUrls} postStampUrls={postStampUrls} showStamp={showStamp} docStatus={doc.status} />
+      <footer className="mt-4 border-t-2 border-ink pt-2 text-[12px] leading-6 text-ink-body">
+        {CENTER.name} · {CENTER.address} · 전화 {CENTER.tel}
+      </footer>
+    </article>
+  );
+}
+
 // 붙임 — 'n. 파일이름 1부.' 마지막에 '끝.'
 export function SheetAttachments({ names }: { names: string[] }) {
   if (!names.length) return null;
@@ -196,6 +276,8 @@ export default function ApprovalSheet({
   fill?: boolean; // 인쇄: A4 틀 전체를 채움(본문이 늘어나고 결재 줄·시행 번호는 바닥에)
 }) {
   const execDay = ymdDot(doc.completed_at, true);
+  if (doc.doc_type === "inbound")
+    return <InboundSheet doc={doc} stampUrls={stampUrls} postStampUrls={postStampUrls} showStamp={showStamp} fill={fill} />;
   return (
     <article className={`approval-doc mx-auto max-w-[180mm] bg-white text-[14px] leading-relaxed text-ink ${fill ? "flex h-full flex-col" : ""}`}>
       <Letterhead />

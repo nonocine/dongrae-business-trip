@@ -361,7 +361,8 @@ export async function runInboundIntake(opts: {
         res.skipped.push({ mailId: m.id, subject: m.subject, reason: j.reason || "공문 아님" });
         continue;
       }
-      const who = byName.get(j.assignee) ?? byName.get(m.assignee_name ?? "") ?? head;
+      // AI가 고른 이름이 재직자가 아니면(퇴직 등) 메일함 담당 → 공문 담당(김혜지) → 관장 순.
+      const who = byName.get(j.assignee) ?? byName.get(m.assignee_name ?? "") ?? byName.get("김혜지") ?? head;
       const year = Number(kstDateTime(m.received_at).slice(0, 4)) || new Date().getFullYear();
       const html = bodyHtml(m, j, src);
       const { data: ins, error: ie } = await supabaseAdmin

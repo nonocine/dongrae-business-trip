@@ -57,7 +57,15 @@ export default async function ApprovalBoardPage({
     <>
       <div className="flex flex-wrap items-center gap-2">
         <span className={stCls}>{LIST_STATUS_LABEL[st]}</span>
-        <span className={badgeNeutral}>기안문서{doc.doc_subtype !== "general" ? ` · ${subtypeLabel(doc.doc_subtype)}` : ""}</span>
+        <span className={badgeNeutral}>
+          {doc.doc_type === "inbound" ? "수신공문" : doc.doc_type === "outbound" ? "발신공문" : "기안문서"}
+          {doc.doc_subtype !== "general" ? ` · ${subtypeLabel(doc.doc_subtype)}` : ""}
+        </span>
+        {doc.doc_type === "inbound" && (
+          <Link href={`/approvals/inbound/${doc.id}`} className="rounded-md bg-navy px-2.5 py-1 text-xs font-bold text-white hover:bg-navy-strong">
+            원문 보기(PDF) →
+          </Link>
+        )}
         {doc.visibility === "secret" && <span className={badgeWarning}>보안</span>}
         {doc.doc_no_label && <span className="text-sm font-semibold text-ink">{doc.doc_no_label}</span>}
         <span className="ml-auto flex gap-3 text-sm">
