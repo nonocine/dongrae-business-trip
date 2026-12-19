@@ -350,7 +350,7 @@ function PostingRow({
             href={`/hr/recruitment/${posting.slug}/judges`}
             className="inline-flex grow items-center justify-center rounded-md border border-navy bg-card px-2.5 py-1.5 text-xs font-semibold text-navy hover:bg-navy-soft sm:grow-0 sm:py-1"
           >
-            위원 배정
+            위원 배정(내부·외부)
           </Link>
           <button
             type="button"
