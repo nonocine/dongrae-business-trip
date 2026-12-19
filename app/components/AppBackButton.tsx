@@ -60,9 +60,10 @@ export default function AppBackButton() {
       onClick={goBack}
       aria-label="뒤로"
       title="뒤로"
-      className="app-back-btn -ml-1 h-11 w-11 shrink-0 items-center justify-center rounded-md text-xl leading-none text-ink-muted hover:bg-surface active:bg-navy-soft"
+      className="app-back-btn -ml-1 h-9 shrink-0 items-center justify-center gap-1 rounded-full border-2 border-navy bg-white px-3 text-sm font-bold leading-none text-navy shadow-sm hover:bg-navy hover:text-white active:bg-navy-strong active:text-white"
     >
-      <span aria-hidden>←</span>
+      <span aria-hidden className="text-base">◀</span>
+      뒤로
     </button>
   );
 }

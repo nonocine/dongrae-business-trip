@@ -174,7 +174,13 @@ export async function loadPendingTaskSource(): Promise<PendingTaskSource> {
   const [appointments, certs, seals, ic, promo, empSign, salSign, lectureCerts, visitChecks] = await Promise.all([
     loadAppointmentsPending(),
     supabaseAdmin.from("certificate_requests").select("employee_name, cert_type").eq("status", "pending").order("requested_at"),
-    supabaseAdmin.from("seal_requests").select("requester_driver_id, requester_name, title").eq("status", "pending").order("updated_at"),
+    // 결재판 문서로 올린 신청은 결재함('결재할 문서')에서 내 차례일 때만 — 여기서 세면 차례가 아닌데도 뜸.
+    supabaseAdmin
+      .from("seal_requests")
+      .select("requester_driver_id, requester_name, title")
+      .eq("status", "pending")
+      .is("approval_document_id", null)
+      .order("updated_at"),
     supabaseAdmin
       .from("instructor_contracts")
       .select("id, contract_no, instructor_name_snapshot")

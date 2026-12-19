@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { MENU_HOME, favoriteItems, type MenuNavDoor, type MenuNavItem, type MenuTree } from "@/lib/menuTree";
 import { toggleFavorite, useFavoriteKeys } from "@/app/components/favoritesStore";
 import { findActive } from "@/lib/menuActive";
@@ -114,7 +114,15 @@ export default function DoorNav({
           업무 문
         </p>
         {work.map((d) => (
-          <DoorRow key={d.door} door={d} rowPad={rowPad} onOpen={() => setPicked({ door: d.door, at: here })} />
+          <DoorRow
+            key={d.door}
+            door={d}
+            rowPad={rowPad}
+            // 결재·문서는 펼치면서 바로 결재함으로(2026-12 관장 요청 — 결재함을 한 번 더 누르지 않게).
+            landing={d.door === "docs" ? d.items.find((i) => i.href && !i.pending)?.href : undefined}
+            onGo={onGo}
+            onOpen={() => setPicked({ door: d.door, at: here })}
+          />
         ))}
         {tools && (
           <div className="mt-2 border-t border-line pt-2">
@@ -138,7 +146,8 @@ export default function DoorNav({
         onClick={() => setPicked({ door: null, at: here })}
         className={`relative flex items-center gap-1.5 rounded-xl text-left text-[13px] font-semibold text-ink-muted transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
       >
-        <span aria-hidden>←</span> 전체 문
+        <span aria-hidden className="grid h-5 w-5 place-items-center rounded-md bg-surface text-[11px]">☰</span>
+        전체 메뉴 보기
       </button>
       <p className={`flex items-center gap-2.5 pt-1.5 pb-1 text-base font-bold text-ink ${variant === "drawer" ? "px-3" : "px-2.5"}`}>
         <DoorIcon door={door.door} icon={door.icon} size={28} />
@@ -178,12 +187,30 @@ export default function DoorNav({
 }
 
 // 문 목록의 한 줄 — 누르면 그 문의 메뉴를 펼칩니다(이동 없음).
-function DoorRow({ door, rowPad, onOpen }: { door: MenuNavDoor; rowPad: string; onOpen: () => void }) {
+function DoorRow({
+  door,
+  rowPad,
+  onOpen,
+  landing,
+  onGo,
+}: {
+  door: MenuNavDoor;
+  rowPad: string;
+  onOpen: () => void;
+  landing?: string;
+  onGo?: () => void;
+}) {
+  const router = useRouter();
   return (
     <button
       type="button"
       data-glide
-      onClick={onOpen}
+      onClick={() => {
+        if (landing) {
+          router.push(landing);
+          onGo?.();
+        } else onOpen();
+      }}
       title={door.desc}
       className={`relative flex w-full items-center gap-2.5 rounded-xl text-left text-[15px] font-semibold text-ink transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy ${rowPad}`}
     >

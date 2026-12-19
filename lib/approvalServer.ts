@@ -297,6 +297,23 @@ export type ApprovalView = {
   program: { id: string; name: string } | null;
 };
 
+// 목록에서 바로 결재(2026-12) — 진행 중 문서마다 '지금 내가 할 수 있는 동작'(승인·전결·대결·협조·후결).
+const QUICK: ActionKind[] = ["approve", "final", "proxy", "cooperate", "post_confirm"];
+export async function quickActionsFor(me: ApprovalMe, ids: string[]): Promise<Record<string, ActionKind[]>> {
+  const out: Record<string, ActionKind[]> = {};
+  const actor = { driverId: me.driverId, name: me.name, rank: me.rank, stampPath: me.stampPath };
+  await Promise.all(
+    ids.slice(0, 40).map(async (id) => {
+      const doc = await loadDoc(id).catch(() => null);
+      if (!doc || (doc.status !== "pending" && doc.status !== "approved")) return;
+      const rules = await engineRules(doc);
+      const acts = availableActions(stateOf(doc), actor, rules).filter((a) => QUICK.includes(a));
+      if (acts.length) out[id] = acts;
+    })
+  );
+  return out;
+}
+
 export async function loadApprovalView(id: string, me: ApprovalMe): Promise<ApprovalView | null | "forbidden"> {
   const doc = await loadDoc(id);
   if (!doc) return null;
@@ -717,6 +734,8 @@ export type ListLine = Pick<
 > & { stampUrl: string | null };
 export type InboxRow = {
   id: string;
+  doc_type: string; // draft 내부기안 · inbound 수신공문 · outbound 발신공문
+
   title: string;
   subtype: DocSubtype;
   status: DocStatus;
@@ -733,7 +752,7 @@ export type InboxRow = {
 };
 
 const ROW_COLS =
-  "id, title, doc_subtype, status, doc_no_label, drafter_name, drafter_driver_id, submitted_at, completed_at, created_at, updated_at, visibility, fiscal_year, is_electronic, recipient_text, retention, business_program_id";
+  "id, doc_type, title, doc_subtype, status, doc_no_label, drafter_name, drafter_driver_id, submitted_at, completed_at, created_at, updated_at, visibility, fiscal_year, is_electronic, recipient_text, retention, business_program_id";
 const LIST_LINE_COLS = "id, target_id, seq, role, slot_label, approver_name, approver_rank, status, acted_as, decided_at, proxy_for_name, post_confirmed_at, skip_reason, stamp_path";
 const LIST_MAX = 500;
 
@@ -774,6 +793,7 @@ async function withLines(raws: Raw[], tags: Map<string, string>): Promise<InboxR
   }
   return raws.map((r) => ({
     id: String(r.id),
+    doc_type: String(r.doc_type ?? "draft"),
     title: String(r.title ?? ""),
     subtype: normalizeSubtype(r.doc_subtype),
     status: String(r.status) as DocStatus,

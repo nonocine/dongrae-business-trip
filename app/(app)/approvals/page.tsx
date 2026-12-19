@@ -2,7 +2,9 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { enforcePasswordChange, getSession } from "@/app/actions";
 import { INBOX_TABS, LIST_STATUS_LABEL, YEAR_FILTERED_TABS, subtypeLabel, ymdDot, type InboxKey } from "@/lib/approval";
-import { loadInbox, loadInboxCounts, resolveApprovalMe, type InboxRow } from "@/lib/approvalServer";
+import { loadInbox, loadInboxCounts, quickActionsFor, resolveApprovalMe, type InboxRow } from "@/lib/approvalServer";
+import type { ActionKind } from "@/lib/approval";
+import QuickActions from "./QuickActions";
 import { kstTodayYmd } from "@/lib/trainings";
 import { btnPrimary, btnSecondary, inputCls, noticeError } from "@/lib/ui";
 import StampTable from "./StampTable";
@@ -40,6 +42,14 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   const year = yearRaw >= FIRST_YEAR && yearRaw <= thisYear + 1 ? yearRaw : thisYear;
   const q = one("q").slice(0, 60);
   const rows = await loadInbox(me, tab, { year, q }).catch((e: unknown) => (e instanceof Error ? e.message : String(e)));
+  // 목록에서 바로 결재 — 진행 중(후결은 완료) 문서마다 내가 지금 할 수 있는 동작.
+  const quick =
+    typeof rows === "string"
+      ? {}
+      : await quickActionsFor(
+          me,
+          rows.filter((r) => r.status === "pending" || (r.status === "approved" && r.tag)).map((r) => r.id)
+        ).catch(() => ({}) as Record<string, ActionKind[]>);
 
   const badge: Partial<Record<InboxKey, number>> = {
     turn: counts.turn,
@@ -127,7 +137,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
             {typeof rows === "string" ? "" : `${rows.length}건`}
             {q ? ` · '${q}' 검색` : ""}
           </p>
-          {typeof rows === "string" ? <p className={noticeError}>목록을 불러오지 못했습니다: {rows}</p> : <InboxList rows={rows} tab={tab} />}
+          {typeof rows === "string" ? <p className={noticeError}>목록을 불러오지 못했습니다: {rows}</p> : <InboxList rows={rows} tab={tab} quick={quick} />}
         </section>
       </div>
     </div>
@@ -155,15 +165,21 @@ const STATUS_CLS: Record<string, string> = {
 };
 const chip = "rounded border border-line bg-white px-1.5 py-px text-[11px] leading-4 text-ink-muted";
 
-function InboxList({ rows, tab }: { rows: InboxRow[]; tab: InboxKey }) {
+function rowHref(r: InboxRow): string {
+  if (r.status === "draft") return r.doc_type === "inbound" ? `/approvals/inbound/${r.id}` : `/approvals/new?id=${r.id}`;
+  return `/approvals/${r.id}`;
+}
+const KIND: Record<string, string> = { draft: "기안문서", inbound: "수신공문", outbound: "발신공문", duty: "복무" };
+
+function InboxList({ rows, tab, quick }: { rows: InboxRow[]; tab: InboxKey; quick: Record<string, ActionKind[]> }) {
   if (!rows.length) return <p className="rounded-lg border border-line bg-card p-6 text-center text-sm text-ink-muted">{EMPTY[tab]}</p>;
   return (
     <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line">
       {rows.map((r) => (
-        <li key={r.id} className={r.status === "pending" ? "bg-lime-50" : "bg-white"}>
+        <li key={r.id} className={`flex flex-col gap-1 sm:flex-row sm:items-center ${r.status === "pending" ? "bg-lime-50" : "bg-white"}`}>
           <Link
-            href={r.status === "draft" ? `/approvals/new?id=${r.id}` : `/approvals/${r.id}`}
-            className="flex items-center gap-3 px-3 py-2.5 hover:bg-navy-soft/40 focus-visible:bg-navy-soft/40"
+            href={rowHref(r)}
+            className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 hover:bg-navy-soft/40 focus-visible:bg-navy-soft/40"
           >
             <span className={`shrink-0 rounded border px-2 py-1 text-xs font-bold ${STATUS_CLS[r.status] ?? STATUS_CLS.canceled}`}>{LIST_STATUS_LABEL[r.status]}</span>
             <div className="min-w-0 flex-1">
@@ -172,7 +188,7 @@ function InboxList({ rows, tab }: { rows: InboxRow[]; tab: InboxKey }) {
                 {r.title || "(제목 없음)"}
               </p>
               <div className="mt-1 flex flex-wrap gap-1">
-                <span className={chip}>{r.subtype === "general" ? "기안문서" : `기안문서 · ${subtypeLabel(r.subtype)}`}</span>
+                <span className={chip}>{r.subtype === "general" ? (KIND[r.doc_type] ?? "기안문서") : `${KIND[r.doc_type] ?? "기안문서"} · ${subtypeLabel(r.subtype)}`}</span>
                 <span className={chip}>{r.electronic ? "전자" : "비전자"}</span>
                 {r.drafter_name && <span className={chip}>{r.drafter_name}</span>}
                 {r.date && <span className={chip}>{ymdDot(r.date)}</span>}
@@ -188,6 +204,11 @@ function InboxList({ rows, tab }: { rows: InboxRow[]; tab: InboxKey }) {
               <StampTable lines={r.lines} />
             </div>
           </Link>
+          {quick[r.id] && (
+            <div className="shrink-0 px-3 pb-2.5 sm:pb-0 sm:pl-0">
+              <QuickActions docId={r.id} actions={quick[r.id]} />
+            </div>
+          )}
         </li>
       ))}
     </ul>
